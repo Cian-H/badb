@@ -62,6 +62,7 @@
                                resolve-external-editor
                                build-editor-command
                                open-in-external-editor
+                               run-interactive-argv
                                read-via-external-editor
                                %session-filename-max-length
                                default-sessions-dir
@@ -736,6 +737,42 @@ Return (values ok? exit-code-or-error)."
                    (values (and (integer? rc) (zero? rc)) rc)))
                (lambda (key . args)
                  (values #f (format #f "Editor error (~a): ~s" key args)))))))
+
+(define*
+  (run-interactive-argv argv #:key (suspend-tty! #f) (resume-tty! #f) (runner #f))
+  "Run an interactive ARGV directly while the host TUI releases and restores its terminal.
+Return (values ok? exit-code-or-error)."
+  (if
+      (not (and (list? argv) (pair? argv) (every string? argv)))
+    (values #f "Invalid command argv")
+    (let
+        ((exec
+           (or runner
+               (lambda (args)
+                 (or (status:exit-val (apply system* args)) 1))))
+         (resumed? #f))
+      (catch #t
+        (lambda ()
+          (let
+              ((rc
+                 (dynamic-wind
+                   (lambda ()
+                     (when (procedure? suspend-tty!) (suspend-tty!)))
+                   (lambda ()
+                     (exec argv))
+                   (lambda ()
+                     (when (procedure? resume-tty!)
+                       (set! resumed? #t)
+                       (resume-tty!))))))
+            (values (and (integer? rc) (zero? rc)) rc)))
+        (lambda (key . args)
+          (unless resumed?
+            (when (procedure? resume-tty!)
+              (catch #t
+                resume-tty!
+                (lambda _
+                  #f))))
+          (values #f (format #f "Interactive program error (~a): ~s" key args)))))))
 
 (define* (read-via-external-editor #:key (initial-text "") (editor #f)
                                    (suspend-tty! #f) (resume-tty! #f) (runner #f))

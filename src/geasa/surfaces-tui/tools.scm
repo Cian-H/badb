@@ -61,6 +61,8 @@
                (pfds hamts)
                #:use-module
                (geasa capabilities-rtk plugin)
+               #:use-module
+               (geasa surfaces-tui-handoff plugin)
                #:export
                (spec-tool-format-failure spec-tool-lock
                                          spec-tool-verify
@@ -454,7 +456,8 @@ unbounded raw search on the next turn."
                                (client #f)
                                (config #f)
                                (policy #f)
-                               (workspace (getcwd)))
+                               (workspace (getcwd))
+                               (handoff-runner #f))
   "Register built-in autonomous agent tools, MCP kernel tools, and spec gate tools on REG."
   ;; 1. Core filesystem & editing tools (read_file, write_file, edit_file, bash)
   (register-fs-tools! reg
@@ -468,15 +471,23 @@ unbounded raw search on the next turn."
                       ctx-idx
                       #:bash-pre-hooks
                       (list (make-rtk-bash-pre-hook)))
-  (when (geis-tui-enabled? "capabilities-rtk" workspace)
+  (when
+      (geis-tui-enabled? "capabilities-rtk" workspace)
     (register-rtk-tools! reg))
   ;; 1b. Input macro expansion (@@, @file:PATH, @SHORTCUT directives)
-  (when (geis-tui-enabled? "capabilities-macro" workspace)
+  (when
+      (geis-tui-enabled? "capabilities-macro" workspace)
     (register-macro-tools! reg))
   ;; 2. Code navigation & persistent memories
-  (when (geis-tui-enabled? "capabilities-code-nav" workspace)
+  (when
+      (geis-tui-enabled? "capabilities-code-nav" workspace)
     (register-code-nav-tools! reg #:workspace (getcwd)))
-  (when (geis-tui-enabled? "capabilities-structural-editing" workspace)
+  (when
+      (and (procedure? handoff-runner)
+           (geis-tui-enabled? "surfaces-tui-handoff" workspace))
+    (register-tui-handoff-tool! reg #:config config #:runner handoff-runner))
+  (when
+      (geis-tui-enabled? "capabilities-structural-editing" workspace)
     (register-structural-editing-tools! reg
                                         #:workspace
                                         workspace
@@ -485,19 +496,23 @@ unbounded raw search on the next turn."
     (when (and verifier (semcp-available?))
       (add-verifier-validator! verifier (make-semcp-lint-validator))))
   ;; 3. Virtualized output & BM25 context indexing
-  (when (geis-tui-enabled? "capabilities-context-index" workspace)
+  (when
+      (geis-tui-enabled? "capabilities-context-index" workspace)
     (register-context-index-tools! reg
                                    ctx-idx
                                    #:shell-executor
                                    exec-shell-tool-impl))
   ;; 4. Skills registry & loader
-  (when (geis-tui-enabled? "capabilities-skills" workspace)
+  (when
+      (geis-tui-enabled? "capabilities-skills" workspace)
     (register-skill-tools! reg skill-reg))
   ;; 5. Delegated subagent investigation
-  (when (geis-tui-enabled? "agents-subagent" workspace)
+  (when
+      (geis-tui-enabled? "agents-subagent" workspace)
     (register-subagent-tools! reg #:client client))
   ;; 6. Sandboxed Scheme evaluation
-  (when (geis-tui-enabled? "capabilities-scheme-eval" workspace)
+  (when
+      (geis-tui-enabled? "capabilities-scheme-eval" workspace)
     (register-scheme-eval-tools! reg))
   ;; Backward-compatibility shell aliases
   (registry-attach! reg
