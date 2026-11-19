@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.11.19.4] - 2026-11-19
+## [2026.11.19.5] - 2026-11-19
 
 ### Bug Fixes
 
@@ -67,6 +67,9 @@ All notable changes to `badb` will be documented in this file.
 - *(surfaces)* Unify /geis manager, add table-widget, fix modal layout & scrolling
 - *(surfaces-tui)* Modular TUI overlays, themes, history, and /config UX
 - *(surfaces-tui)* Refactor(surfaces-tui): remove redundant components, duplicates, and dead code
+- *(policies-tui-handoff)* Enforce canonical path policy
+- *(surfaces-tui-handoff)* Add terminal handoff
+- *(runtimes-editor)* Add EDITOR handoff adapter
 
 ### Miscellaneous Tasks
 

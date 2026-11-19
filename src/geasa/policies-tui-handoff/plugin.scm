@@ -59,51 +59,11 @@
                          dir)
                        "/"
                        command))
-                   (string-split (or path-env "") #\:)))
-               (found (find executable-file? candidates)))
-             (and found
-                  (catch #t
-                    (lambda ()
-                      (canonicalize-path found))
-                    (lambda _
-                      #f))))))
-
-(define (canonical-paths policy)
-        (filter-map
-          (lambda (path)
-            (and (string? path)
-                 (catch #t
-                   (lambda ()
-                     (and (file-exists? path) (canonicalize-path path)))
-                   (lambda _
-                     #f))))
-          (let ((paths (prop policy 'paths '())))
-            (if (list? paths) paths '()))))
-
-(define (allowed? mode path paths)
-        (case mode
-          ((allow-all) #t)
-          ((whitelist) (member path paths))
-          ((blacklist) (not (member path paths)))
-          (else #f)))
-
-(define*
-  (tui-handoff-authorize-argv argv
-                              policy
-                              #:optional
-                              (path-env (or (getenv "PATH") "")))
-  (let
-      ((mode (policy-mode (prop policy 'mode 'disabled)))
-       (paths (canonical-paths policy)))
-    (cond
-      ((not (and (list? argv) (pair? argv) (every string? argv)))
-        (values #f "argv must be a non-empty list of strings"))
-      ((string-null? (car argv)) (values #f "executable must not be empty"))
-      (else
-        (let
-            ((resolved (resolve-command (car argv) path-env)))
-          (cond
-            ((not resolved) (values #f "executable not found or not executable"))
-            ((not (allowed? mode resolved paths))
-              (values #f (format #f "TUI handoff denied by ~a policy: ~a" mode resolved)))
-            (else (values (cons resolved (cdr argv)) #f))))))))
+                   (string-split (or path-env "") #\:))))
+             (found (find executable-file? candidates)))
+          (and found
+               (catch #t
+                 (lambda ()
+                   (canonicalize-path found))
+                 (lambda _
+                   #f)))))
