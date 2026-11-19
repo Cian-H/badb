@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.11.19.5] - 2026-11-19
+## [2026.11.19.6] - 2026-11-19
 
 ### Bug Fixes
 
@@ -27,6 +27,7 @@ All notable changes to `badb` will be documented in this file.
 - *(surfaces-tui)* Log catch #t failures in tools and daemon accept loop (ui-09q)
 - *(surfaces-tui)* Restore effective-demarcation-style and mode->badge-label
 - *(surfaces-geis-updater)* Persist cycled update mode across calls
+- *(policies-tui-handoff)* Fix executable resolver syntax
 
 ### CI
 

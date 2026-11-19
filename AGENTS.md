@@ -18,7 +18,9 @@ schema, kernel limits, test inventory):
    (`read_node` with `load_files` → `ast_*` edit tools → `commit_workspace`).
    Fall back to manual text edits only if absolutely necessary. If you **must**
    manually edit, carefully count parentheses before editing. This policy is
-   intended to prevent parenthesis counting errors.
+   intended to prevent parenthesis counting errors, but structural editing and
+   AST analysis do not guarantee that a form is valid Scheme or that its module
+   loads. Always perform the Guile load check in the post-edit sequence.
 3. **Format all Scheme code with `cl-indentify`**, via
    `./scripts/format-scheme`.
 4. **After code edits, run the structural-editing static-analysis tools** on the
@@ -43,7 +45,12 @@ schema, kernel limits, test inventory):
 3. Reload the MCP workspace from disk (`workspace_manage` action `reload`),
    because formatting changed the files. Then run the static analysis from
    preference 4 (dialect `:scheme` if it isn't inferred).
-4. Verify with the narrowest command that fits (see Testing).
+4. Verify with the narrowest command that fits (see Testing). For every changed
+   runtime module, resolve/load it with Guile in the project environment. This
+   catches malformed forms and dependency/import failures that structural edits
+   can still leave behind. For changes to TUI wiring or the entrypoint, also
+   launch the TUI in a terminal (or run the focused TUI e2e scenario) to check
+   startup end to end. AST analysis is not a substitute for these checks.
 
 ## Layout
 
@@ -85,6 +92,8 @@ schema, kernel limits, test inventory):
   | `./scripts/test`                                                | Stage 1: every `test/test-*.scm` (includes kernel design). If Stage 1 fails, exits before Stage 2. Stage 2: `./scripts/verify-geasa` |
   | `./scripts/verify-geasa`                                        | Validates manifests, locks, and replays `test/specs/*.geis.scm` plus every `src/geasa/*/spec.geis.scm` in parallel                   |
   | `./scripts/badb geis verify <fid>`                              | Verifies targeted bundle                                                                                                             |
+  | `./scripts/devenv -- guile --no-auto-compile -L src -c '(resolve-interface (quote (geasa <feature> plugin)))'` | Loads a bundle module and its imports; replace `<feature>` with the module path components and use this for changed runtime modules |
+  | `./scripts/badb --clean`                                         | Interactive TUI startup smoke check; run in a terminal after changing TUI wiring or entrypoint imports                               |
   | `./scripts/devenv -- ./scripts/test-e2e [--integration\|--tui]` | Integration suites plus `tui-test` scenarios against fake endpoint                                                                   |
 
 - `test`, `verify-geasa`, and `badb` re-run themselves through
