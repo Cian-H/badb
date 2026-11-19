@@ -695,7 +695,9 @@ when running in a live notcurses session. Returns #t if displayed, #f otherwise.
     ((current-warning-port (%make-void-port "w")))
     (let*
         ((ncurses-mod (resolve-module '(notcurses compat curses)))
-         (nref (lambda (s) (module-ref ncurses-mod s)))
+         (nref
+           (lambda (s)
+             (module-ref ncurses-mod s)))
          (initscr (nref 'initscr))
          (cbreak! (nref 'cbreak!))
          (noecho! (nref 'noecho!))
@@ -705,13 +707,20 @@ when running in a live notcurses session. Returns #t if displayed, #f otherwise.
          (key-defined (nref 'key-defined))
          (define-key (nref 'define-key))
          (drain-mouse-events (nref 'drain-mouse-events))
-         (input-pending? (%opt-nref ncurses-mod 'input-pending? (lambda _ #f)))
-         (drain-input-burst! (%opt-nref ncurses-mod 'drain-input-burst! (lambda () '())))
+         (input-pending?
+           (%opt-nref ncurses-mod
+                      'input-pending?
+                      (lambda _
+                        #f)))
+         (drain-input-burst!
+           (%opt-nref ncurses-mod
+                      'drain-input-burst!
+                      (lambda ()
+                        '())))
          (KEY_FIND (nref 'KEY_FIND))
          (KEY_OPEN (nref 'KEY_OPEN))
          (nodelay-proc
-           (or (%opt-nref ncurses-mod 'nodelay! #f)
-               (%opt-nref ncurses-mod 'nodelay #f)))
+           (or (%opt-nref ncurses-mod 'nodelay! #f) (%opt-nref ncurses-mod 'nodelay #f)))
          (cfg (or config (load-config)))
          (ui-theme
            (let ((configured (badb-config-ui-theme cfg)))
@@ -857,7 +866,16 @@ when running in a live notcurses session. Returns #t if displayed, #f otherwise.
                                    #:config
                                    cfg
                                    #:policy
-                                   policy)
+                                   policy
+                                   #:handoff-runner
+                                   (lambda (argv)
+                                     (run-interactive-argv argv
+                                                           #:suspend-tty!
+                                                           (lambda ()
+                                                             (tui-suspend-tty! st))
+                                                           #:resume-tty!
+                                                           (lambda ()
+                                                             (tui-resume-tty! st)))))
       (auto-start-mcp-servers! cfg mcp-mgr)
       (set-context-compactor-strategy! compactor
                                        (strategy-cascading #:keep-recent-turns
