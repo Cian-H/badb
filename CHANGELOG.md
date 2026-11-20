@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.11.20] - 2026-11-20
+## [2026.11.20.1] - 2026-11-20
 
 ### Bug Fixes
 
@@ -71,6 +71,7 @@ All notable changes to `badb` will be documented in this file.
 - *(policies-tui-handoff)* Enforce canonical path policy
 - *(surfaces-tui-handoff)* Add terminal handoff
 - *(runtimes-editor)* Add EDITOR handoff adapter
+- *(tui-handoff)* Add editor_edit_draft, +line jump, and capabilities-tui-git
 
 ### Miscellaneous Tasks
 

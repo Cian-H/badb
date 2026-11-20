@@ -25,16 +25,21 @@
 (test-group "editor-show-tool"
             (test-equal "passes configured editor argv and target to shared handoff"
                         '("nvim" ("--clean" "notes/with spaces.md"))
-                        (let ((reg (make-registry)))
-                          (registry-attach!
-                            reg
-                            "tui_handoff"
-                            (lambda (args)
-                              (list (assoc-ref args "program")
-                                    (vector->list (assoc-ref args "arguments")))))
-                          (register-editor-tools! reg)
-                          ((registry-lookup reg "editor_show")
-                           '(("file" . "notes/with spaces.md")))))
+                        (let ((prev (getenv "EDITOR"))
+                              (reg (make-registry)))
+                          (dynamic-wind
+                            (lambda () (setenv "EDITOR" "nvim --clean"))
+                            (lambda ()
+                              (registry-attach!
+                                reg
+                                "tui_handoff"
+                                (lambda (args)
+                                  (list (assoc-ref args "program")
+                                        (vector->list (assoc-ref args "arguments")))))
+                              (register-editor-tools! reg)
+                              ((registry-lookup reg "editor_show")
+                               '(("file" . "notes/with spaces.md"))))
+                            (lambda () (setenv "EDITOR" prev)))))
 
             (test-equal "reports unset EDITOR instead of defaulting to an editor"
                         "EDITOR is unset or empty. Set EDITOR to an executable command."
