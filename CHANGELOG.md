@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.11.19.6] - 2026-11-19
+## [2026.11.20] - 2026-11-20
 
 ### Bug Fixes
 
@@ -79,6 +79,7 @@ All notable changes to `badb` will be documented in this file.
 - *(calver)* Migrate repo and base geasa manifests to CalVer (ui-0uq)
 - Optimised AGENTS.md
 - Gitignore dist/ and untrack dist/badb
+- Updated AGENTS.md
 
 ### Refactor
 

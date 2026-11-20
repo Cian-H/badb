@@ -63,6 +63,10 @@
                (geasa capabilities-rtk plugin)
                #:use-module
                (geasa surfaces-tui-handoff plugin)
+               #:use-module
+               (geasa runtimes-editor plugin)
+               #:use-module
+               (geasa capabilities-tui-git plugin)
                #:export
                (spec-tool-format-failure spec-tool-lock
                                          spec-tool-verify
@@ -485,7 +489,11 @@ unbounded raw search on the next turn."
   (when
       (and (procedure? handoff-runner)
            (geis-tui-enabled? "surfaces-tui-handoff" workspace))
-    (register-tui-handoff-tool! reg #:config config #:runner handoff-runner))
+    (register-tui-handoff-tool! reg #:config config #:runner handoff-runner)
+    (when (geis-tui-enabled? "runtimes-editor" workspace)
+      (register-editor-tools! reg))
+    (when (geis-tui-enabled? "capabilities-tui-git" workspace)
+      (register-tui-git-tools! reg)))
   (when
       (geis-tui-enabled? "capabilities-structural-editing" workspace)
     (register-structural-editing-tools! reg
