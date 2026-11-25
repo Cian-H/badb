@@ -58,30 +58,57 @@
         (ensure-string (or (assq-ref entry 'name) "")))
 
 (define (default-list-servers scope workspace)
-        (let* ((path (if (eq? scope 'project)
-                       (if workspace
-                         (string-append workspace "/.badb/config.scm")
-                         (default-local-config-path))
-                       (default-global-config-path)))
-               (cfg (catch #t
-                      (lambda ()
-                        (if (file-exists? path)
-                          (load-config #:global-path #f #:local-path path)
-                          #f))
-                      (lambda _ #f)))
-               (servers (if cfg (badb-config-mcp-servers cfg) '())))
-          (map (lambda (s)
-                 (let* ((name (ensure-string (car s)))
-                        (plist (if (list? (cdr s)) (cdr s) '()))
-                        (cmd (or (assq-ref plist 'command) ""))
-                        (enabled? (if (assq 'enabled? plist) (assq-ref plist 'enabled?) #t)))
-                   `((name . ,name)
-                     (command . ,(if (list? cmd) (string-join (map ensure-string cmd) " ") (ensure-string cmd)))
-                     (transport . "stdio")
-                     (enabled? . ,enabled?)
-                     (status . ,(if enabled? 'stopped 'stopped))
-                     (tools . ()))))
-               servers)))
+        (let*
+            ((path
+               (if (eq? scope 'project)
+                 (if workspace
+                   (string-append workspace "/.badb/config.scm")
+                   (default-local-config-path))
+                 (default-global-config-path)))
+             (cfg
+               (catch #t
+                 (lambda ()
+                   (if (file-exists? path)
+                     (load-config #:global-path #f #:local-path path)
+                     #f))
+                 (lambda _
+                   #f)))
+             (servers
+               (if cfg
+                 (badb-config-mcp-servers cfg)
+                 '())))
+          (map
+            (lambda (s)
+              (let*
+                  ((name (ensure-string (car s)))
+                   (plist
+                     (if (list? (cdr s))
+                       (cdr s)
+                       '()))
+                   (cmd (or (assq-ref plist 'command) ""))
+                   (url (assq-ref plist 'url))
+                   (tr
+                     (or (assq-ref plist 'transport)
+                         (if url
+                           "http"
+                           "stdio")))
+                   (enabled?
+                     (if (assq 'enabled? plist)
+                       (assq-ref plist 'enabled?)
+                       #t)))
+                `((name . ,name)
+                  (command .
+                           ,(if url
+                              (ensure-string url)
+                              (if (list? cmd)
+                                (string-join (map ensure-string cmd) " ")
+                                (ensure-string cmd))))
+                  (transport . ,(ensure-string tr))
+                  (url . ,url)
+                  (enabled? . ,enabled?)
+                  (status . stopped)
+                  (tools . ()))))
+            servers)))
 
 (define (mcp-manager-ui-effective-list ov st)
         (let ((q (if (and ov (modal-overlay? ov)) (modal-filter-query ov) "")))

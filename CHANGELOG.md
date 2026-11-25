@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.11.25.2] - 2026-11-25
+## [2026.11.25.3] - 2026-11-25
 
 ### Bug Fixes
 
@@ -29,6 +29,7 @@ All notable changes to `badb` will be documented in this file.
 - *(surfaces-geis-updater)* Persist cycled update mode across calls
 - *(policies-tui-handoff)* Fix executable resolver syntax
 - *(kernel)* Ensure atomic transaction journaling and safe patch staging
+- *(security)* Harden shell guardrails, geis bundle validation, and handoff policy
 
 ### CI
 

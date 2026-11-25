@@ -1,21 +1,29 @@
 ;;; badb — MCP Client Test Suite (SRFI-64)
 
-(define-module (test test-mcp)
-               #:use-module (srfi srfi-64)
-               #:use-module (badb spec)
-               #:use-module (geasa capabilities-mcp plugin)
-               #:use-module (geasa foundation-config plugin)
-               #:use-module (geasa foundation-util plugin)
-               #:use-module (json)
-               #:use-module (ice-9 rdelim)
-               #:use-module (ice-9 threads))
+(define-module (test test-mcp) #:use-module
+               (srfi srfi-64)
+               #:use-module
+               (badb spec)
+               #:use-module
+               (geasa capabilities-mcp plugin)
+               #:use-module
+               (geasa capabilities-mcp auth)
+               #:use-module
+               (geasa foundation-config plugin)
+               #:use-module
+               (geasa foundation-util plugin)
+               #:use-module
+               (json)
+               #:use-module
+               (ice-9 rdelim)
+               #:use-module
+               (ice-9 threads))
 
 (spec-begin "capabilities-mcp")
 
 ;;;
 ;;; 1. Client Construction and Predicates
 ;;;
-
 (test-group "client-construction"
             (let* ((in-p (open-input-string ""))
                    (out-p (open-output-string))
@@ -44,7 +52,6 @@
 ;;;
 ;;; 2. JSON-RPC 2.0 Request Formatting
 ;;;
-
 (test-group "request-formatting"
             (let* ((in-p (open-input-string ""))
                    (out-p (open-output-string))
@@ -79,7 +86,6 @@
 ;;;
 ;;; 3. JSON-RPC 2.0 Notification Formatting
 ;;;
-
 (test-group "notification-formatting"
             (let* ((in-p (open-input-string ""))
                    (out-p (open-output-string))
@@ -109,7 +115,6 @@
 ;;;
 ;;; 4. Reading Messages
 ;;;
-
 (test-group "read-message"
             (let* ((raw "   \n\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"status\":\"ok\"}}\n")
                    (in-p (open-input-string raw))
@@ -129,7 +134,6 @@
 ;;;
 ;;; 5. Bidirectional Communication with Paired Pipes
 ;;;
-
 (test-group "bidirectional-mcp-call"
             ;; Helper to create connected pipe client and server ports
             (define (make-pipe-pair)
@@ -225,7 +229,6 @@
 ;;;
 ;;; 6. JSON-RPC Error Response Handling
 ;;;
-
 (test-group "json-rpc-error-handling"
             (let* ((c2s (pipe))
                    (s2c (pipe))
@@ -282,7 +285,6 @@
 ;;;
 ;;; 7. High-Level MCP Protocol: Initialize
 ;;;
-
 (test-group "mcp-initialize"
             (let* ((c2s (pipe))
                    (s2c (pipe))
@@ -329,7 +331,6 @@
 ;;;
 ;;; 8. High-Level MCP Protocol: Tools List & Call
 ;;;
-
 (test-group "mcp-list-tools-and-call-tool"
             (let* ((c2s (pipe))
                    (s2c (pipe))
@@ -399,7 +400,6 @@
 ;;;
 ;;; 9. Subprocess Spawning and Closing
 ;;;
-
 (test-group "subprocess-spawn-and-close"
             (let ((client (mcp-spawn-client '("cat"))))
               (test-assert "spawned client is an mcp-client" (mcp-client? client))
@@ -421,7 +421,6 @@
 ;;;
 ;;; 9b. Debug-gated mcp.log stderr redirect
 ;;;
-
 ;; Run in a scratch cwd so the real .badb/ is never touched: with
 ;; BADB_DEBUG unset the subprocess stderr goes to /dev/null and no
 ;; mcp.log appears; with BADB_DEBUG set it lands in .badb/mcp.log.
@@ -464,7 +463,6 @@
 ;;;
 ;;; 10. MCP Manager Lifecycle and Operations
 ;;;
-
 (test-group "mcp-manager-lifecycle"
             (let* ((cfg (make-badb-config))
                    (_ (badb-config-add-mcp-server! cfg "echo-srv" "sh" '("-c" "while read l; do echo '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[{\"name\":\"echo\",\"description\":\"Echo text\"}]}}'; done")))
@@ -496,6 +494,505 @@
               ;; Stop all servers
               (mcp-manager-stop-all! mgr)
               (test-assert "stop-all completed" #t)))
+
+(test-group
+  "mcp-2026-07-28-stateless-and-fallback"
+  ;; 1. server/discover + per-request _meta injection
+  (let*
+      ((c2s (pipe)) (s2c (pipe))
+       (client (make-mcp-client (car s2c) (cdr c2s)))
+       (s-in (car c2s))
+       (s-out (cdr s2c)))
+    (let*
+        ((server-thread
+           (call-with-new-thread
+             (lambda ()
+               (let*
+                   ((d-req (json-string->scm (read-line s-in)))
+                    (d-id (json-ref d-req "id"))
+                    (d-meta (json-ref (json-ref d-req "params") "_meta"))
+                    (d-ver (json-ref d-meta "io.modelcontextprotocol/protocolVersion")))
+                 (display
+                   (scm->json-string
+                     `((jsonrpc . "2.0") (id . ,d-id)
+                       (result .
+                               ((resultType . "complete")
+                                (protocolVersion . "2026-07-28")
+                                (protocolVersions . #("2026-07-28" "2024-11-05"))
+                                (capabilities . ((tools . ())))
+                                (serverInfo . ((name . "modern") (version . "2.0")))))))
+                   s-out)
+                 (newline s-out)
+                 (force-output s-out)
+                 (let*
+                     ((t-req (json-string->scm (read-line s-in)))
+                      (t-id (json-ref t-req "id"))
+                      (t-meta (json-ref (json-ref t-req "params") "_meta"))
+                      (t-ver (json-ref t-meta "io.modelcontextprotocol/protocolVersion")))
+                   (display
+                     (scm->json-string
+                       `((jsonrpc . "2.0") (id . ,t-id)
+                         (result . ((resultType . "complete") (tools . #())))))
+                     s-out)
+                   (newline s-out)
+                   (force-output s-out)
+                   (list d-ver t-ver))))))
+         (disc (mcp-connect! client))
+         (tools (mcp-list-tools client))
+         (vers (join-thread server-thread)))
+      (test-equal "client negotiated 2026-07-28"
+                  "2026-07-28"
+                  (mcp-client-protocol-version client))
+      (test-equal "discover sent _meta protocolVersion" "2026-07-28" (car vers))
+      (test-equal "tools/list sent _meta protocolVersion" "2026-07-28" (cadr vers))
+      (test-equal "discover returned serverInfo name"
+                  "modern"
+                  (json-ref (json-ref disc "serverInfo") "name"))
+      (test-assert "tools/list returned vector" (vector? tools)))
+    (mcp-close-client client)
+    (close-port s-in)
+    (close-port s-out))
+  ;; 2. Legacy fallback when server/discover returns -32601
+  (let*
+      ((c2s (pipe)) (s2c (pipe))
+       (client (make-mcp-client (car s2c) (cdr c2s)))
+       (s-in (car c2s))
+       (s-out (cdr s2c)))
+    (let*
+        ((server-thread
+           (call-with-new-thread
+             (lambda ()
+               (let*
+                   ((r1 (json-string->scm (read-line s-in))) (id1 (json-ref r1 "id")))
+                 (display
+                   (scm->json-string
+                     `((jsonrpc . "2.0") (id . ,id1)
+                       (error . ((code . -32601) (message . "Method not found")))))
+                   s-out)
+                 (newline s-out)
+                 (force-output s-out)
+                 (let*
+                     ((r2 (json-string->scm (read-line s-in)))
+                      (id2 (json-ref r2 "id"))
+                      (m2 (json-ref r2 "method")))
+                   (display
+                     (scm->json-string
+                       `((jsonrpc . "2.0") (id . ,id2)
+                         (result .
+                                 ((protocolVersion . "2024-11-05")
+                                  (capabilities . ())
+                                  (serverInfo . ((name . "legacy") (version . "1.0")))))))
+                     s-out)
+                   (newline s-out)
+                   (force-output s-out)
+                   (let
+                       ((notif (json-string->scm (read-line s-in))))
+                     (list m2 (json-ref notif "method"))))))))
+         (res (mcp-connect! client))
+         (observed (join-thread server-thread)))
+      (test-equal "fallback called initialize" "initialize" (car observed))
+      (test-equal
+        "fallback sent notifications/initialized"
+        "notifications/initialized"
+        (cadr observed))
+      (test-equal "client downgraded to 2024-11-05"
+                  "2024-11-05"
+                  (mcp-client-protocol-version client))
+      (test-equal "fallback returned serverInfo name"
+                  "legacy"
+                  (json-ref (json-ref res "serverInfo") "name")))
+    (mcp-close-client client)
+    (close-port s-in)
+    (close-port s-out))
+  ;; 3. Automatic -32022 negotiation & retry in mcp-call
+  (let*
+      ((c2s (pipe)) (s2c (pipe))
+       (client (make-mcp-client (car s2c) (cdr c2s) #:protocol-version "2026-07-28"))
+       (s-in (car c2s))
+       (s-out (cdr s2c)))
+    (let*
+        ((server-thread
+           (call-with-new-thread
+             (lambda ()
+               (let*
+                   ((r1 (json-string->scm (read-line s-in))) (id1 (json-ref r1 "id")))
+                 (display
+                   (scm->json-string
+                     `((jsonrpc . "2.0") (id . ,id1)
+                       (error .
+                              ((code . -32022)
+                               (message . "Unsupported version")
+                               (data . ((supported . #("2024-11-05"))))))))
+                   s-out)
+                 (newline s-out)
+                 (force-output s-out)
+                 (let*
+                     ((r2 (json-string->scm (read-line s-in))) (id2 (json-ref r2 "id")))
+                   (display
+                     (scm->json-string `((jsonrpc . "2.0") (id . ,id2) (result . ((status . "ok")))))
+                     s-out)
+                   (newline s-out)
+                   (force-output s-out))))))
+         (res (mcp-call client "ping")))
+      (join-thread server-thread)
+      (test-equal "mcp-call retried and succeeded" "ok" (json-ref res "status"))
+      (test-equal
+        "client negotiated down to 2024-11-05"
+        "2024-11-05"
+        (mcp-client-protocol-version client)))
+    (mcp-close-client client)
+    (close-port s-in)
+    (close-port s-out)))
+
+(test-group "mcp-phase2-primitives"
+            ;; 1. Pagination across multiple pages in mcp-list-tools
+            (let*
+                ((c2s (pipe)) (s2c (pipe))
+                 (client (make-mcp-client (car s2c) (cdr c2s) #:protocol-version "2026-07-28"))
+                 (s-in (car c2s))
+                 (s-out (cdr s2c)))
+              (let*
+                  ((server-thread
+                     (call-with-new-thread
+                       (lambda ()
+                         (let*
+                             ((r1 (json-string->scm (read-line s-in))) (id1 (json-ref r1 "id")))
+                           (display
+                             (scm->json-string
+                               `((jsonrpc . "2.0") (id . ,id1)
+                                 (result .
+                                         ((resultType . "complete") (tools . #(((name . "t1")))) (nextCursor . "1")))))
+                             s-out)
+                           (newline s-out)
+                           (force-output s-out)
+                           (let*
+                               ((r2 (json-string->scm (read-line s-in)))
+                                (id2 (json-ref r2 "id"))
+                                (cur (json-ref (json-ref r2 "params") "cursor")))
+                             (display
+                               (scm->json-string
+                                 `((jsonrpc . "2.0") (id . ,id2)
+                                   (result . ((resultType . "complete") (tools . #(((name . "t2"))))))))
+                               s-out)
+                             (newline s-out)
+                             (force-output s-out)
+                             cur)))))
+                   (all-tools (tools->list (mcp-list-tools client)))
+                   (sent-cursor (join-thread server-thread)))
+                (test-equal "client sent nextCursor on page 2" "1" sent-cursor)
+                (test-eq "merged 2 tools across pages" 2 (length all-tools))
+                (test-equal "first tool is t1" "t1" (json-ref (car all-tools) "name"))
+                (test-equal "second tool is t2" "t2" (json-ref (cadr all-tools) "name")))
+              (mcp-close-client client)
+              (close-port s-in)
+              (close-port s-out))
+            ;; 2. Resources, prompts, structuredContent, notifications, and MRTR input_required
+            (let*
+                ((c2s (pipe)) (s2c (pipe))
+                 (notifs '())
+                 (client
+                   (make-mcp-client (car s2c)
+                                    (cdr c2s)
+                                    #:protocol-version
+                                    "2026-07-28"
+                                    #:notification-handler
+                                    (lambda (m)
+                                      (set! notifs (cons m notifs)))
+                                    #:input-handler
+                                    (lambda (res prev)
+                                      (let ((name (json-ref prev "name")))
+                                        `((name . ,name) (arguments . ((answer . "42"))))))))
+                 (s-in (car c2s))
+                 (s-out (cdr s2c)))
+              (let*
+                  ((server-thread
+                     (call-with-new-thread
+                       (lambda ()
+                         ;; Round 1: MRTR input_required + notification
+                         (let*
+                             ((r1 (json-string->scm (read-line s-in))) (id1 (json-ref r1 "id")))
+                           (display
+                             (scm->json-string
+                               `((jsonrpc . "2.0")
+                                 (method . "notifications/progress")
+                                 (params . ((progress . 50)))))
+                             s-out)
+                           (newline s-out)
+                           (force-output s-out)
+                           (display
+                             (scm->json-string
+                               `((jsonrpc . "2.0") (id . ,id1)
+                                 (result . ((resultType . "input_required") (prompt . "need answer")))))
+                             s-out)
+                           (newline s-out)
+                           (force-output s-out))
+                         ;; Round 2: MRTR completion with structuredContent
+                         (let*
+                             ((r2 (json-string->scm (read-line s-in)))
+                              (id2 (json-ref r2 "id"))
+                              (ans (json-ref (json-ref (json-ref r2 "params") "arguments") "answer")))
+                           (display
+                             (scm->json-string
+                               `((jsonrpc . "2.0") (id . ,id2)
+                                 (result .
+                                         ((resultType . "complete")
+                                          (structuredContent . ((echo . ,ans)))
+                                          (content . #(((type . "text") (text . ,ans))))))))
+                             s-out)
+                           (newline s-out)
+                           (force-output s-out))
+                         ;; Round 3: resources/read
+                         (let*
+                             ((r3 (json-string->scm (read-line s-in))) (id3 (json-ref r3 "id")))
+                           (display
+                             (scm->json-string
+                               `((jsonrpc . "2.0") (id . ,id3)
+                                 (result .
+                                         ((resultType . "complete")
+                                          (contents . #(((uri . "mem://x") (text . "res-body"))))))))
+                             s-out)
+                           (newline s-out)
+                           (force-output s-out))
+                         ;; Round 4: prompts/get
+                         (let*
+                             ((r4 (json-string->scm (read-line s-in))) (id4 (json-ref r4 "id")))
+                           (display
+                             (scm->json-string
+                               `((jsonrpc . "2.0") (id . ,id4)
+                                 (result .
+                                         ((resultType . "complete")
+                                          (messages . #(((role . "user") (content . ((type . "text") (text . "hi"))))))))))
+                             s-out)
+                           (newline s-out)
+                           (force-output s-out)))))
+                   (tc-res (mcp-call-tool-result client "ask" '()))
+                   (res-read (mcp-read-resource client "mem://x"))
+                   (prompt-res (mcp-get-prompt client "greet")))
+                (join-thread server-thread)
+                (test-eq "notification handler received 1 notification" 1 (length notifs))
+                (test-equal
+                  "MRTR completed with structuredContent"
+                  "42"
+                  (json-ref (json-ref tc-res "structuredContent") "echo"))
+                (test-equal "resources/read text matches"
+                            "res-body"
+                            (json-ref (vector-ref (json-ref res-read "contents") 0) "text"))
+                (test-equal "prompts/get message matches"
+                            "hi"
+                            (json-ref
+                              (json-ref (vector-ref (json-ref prompt-res "messages") 0) "content")
+                              "text")))
+              (mcp-close-client client)
+              (close-port s-in)
+              (close-port s-out)))
+
+(test-group "mcp-streamable-http-client"
+            ;; 1. HTTP discover + tools/call + SSE response parsing via current-mcp-http-post
+            (let ((seen-headers '()) (notifs '()))
+              (parameterize
+                ((current-mcp-http-post
+                   (lambda (_url body headers)
+                     (set! seen-headers (cons headers seen-headers))
+                     (let*
+                         ((req (json-string->scm body))
+                          (id (json-ref req "id"))
+                          (method (json-ref req "method")))
+                       (cond
+                         ((string=? method "server/discover")
+                           (values 200
+                                   '((content-type . (application/json)) (mcp-session-id . "sess-42"))
+                                   (scm->json-string
+                                     `((jsonrpc . "2.0") (id . ,id)
+                                       (result .
+                                               ((resultType . "complete")
+                                                (protocolVersion . "2026-07-28")
+                                                (protocolVersions . #("2026-07-28"))
+                                                (capabilities . ((tools . ())))
+                                                (serverInfo . ((name . "http-srv") (version . "1.0")))))))))
+                         ((string=? method "tools/call")
+                           (values 200
+                                   '((content-type . (text/event-stream)))
+                                   (string-append "data: "
+                                                  (scm->json-string
+                                                    '((jsonrpc . "2.0")
+                                                      (method . "notifications/progress")
+                                                      (params . ((progress . 100)))))
+                                                  "\n\n"
+                                                  "data: "
+                                                  (scm->json-string
+                                                    `((jsonrpc . "2.0") (id . ,id)
+                                                      (result .
+                                                              ((resultType . "complete") (content . #(((type . "text") (text . "sse-ok"))))))))
+                                                  "\n\n")))
+                         (else
+                           (values 200
+                                   '((content-type . (application/json)))
+                                   (scm->json-string `((jsonrpc . "2.0") (id . ,id) (result . ((tools . #()))))))))))))
+                (let*
+                    ((client
+                       (mcp-connect-http "http://localhost:8080/mcp"
+                                         #:headers
+                                         '((authorization . "Bearer xyz"))
+                                         #:notification-handler
+                                         (lambda (m)
+                                           (set! notifs (cons m notifs)))))
+                     (content (mcp-call-tool client "ping" '())))
+                  (test-eq "client transport is http" 'http (mcp-client-transport client))
+                  (test-equal "client captured session-id"
+                              "sess-42"
+                              (mcp-client-session-id client))
+                  (test-equal "client negotiated 2026-07-28"
+                              "2026-07-28"
+                              (mcp-client-protocol-version client))
+                  (test-eq "SSE notification dispatched" 1 (length notifs))
+                  (test-equal "SSE tool result returned"
+                              "sse-ok"
+                              (json-ref (vector-ref content 0) "text"))
+                  (test-equal "HTTP request carried Mcp-Session-Id"
+                              "sess-42"
+                              (assoc-ref (car seen-headers) 'mcp-session-id))
+                  (mcp-close-client client)))))
+
+(test-group "mcp-phase4-auth-extensions"
+            ;; 1. PKCE S256 & Authorization URL
+            (let*
+                ((pkce (generate-pkce-pair "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"))
+                 (challenge (assoc-ref pkce 'code-challenge))
+                 (auth-url
+                   (build-authorization-url
+                     "https://auth.example.com/authorize"
+                     #:client-id
+                     "badb-cli"
+                     #:redirect-uri
+                     "http://127.0.0.1:9999/cb"
+                     #:scope
+                     "mcp:tools"
+                     #:code-challenge
+                     challenge
+                     #:resource
+                     "https://mcp.example.com/rpc")))
+              (test-equal "PKCE S256 matches RFC 7636 vector"
+                          "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+                          challenge)
+              (test-assert
+                "auth URL contains code_challenge_method=S256"
+                (string-contains auth-url "code_challenge_method=S256")))
+            ;; 2. WWW-Authenticate + RFC 9728 + OAuth2/OIDC discovery + 401 retry
+            (mcp-auth-token-cache-clear!)
+            (let
+                ((parsed-hdr
+                   (parse-www-authenticate
+                     "Bearer resource_metadata=\"https://mcp.example.com/.well-known/oauth-protected-resource\", scope=\"mcp:tools\"")))
+              (test-equal "parsed resource_metadata"
+                          "https://mcp.example.com/.well-known/oauth-protected-resource"
+                          (assoc-ref parsed-hdr "resource_metadata"))
+              (test-equal "parsed scope" "mcp:tools" (assoc-ref parsed-hdr "scope")))
+            (let ((calls 0))
+              (parameterize
+                ((current-mcp-auth-http-get
+                   (lambda (url _hdrs)
+                     (cond
+                       ((string-contains url "oauth-protected-resource")
+                         (values 200 '() "{\"authorization_servers\":[\"https://auth.example.com\"]}"))
+                       ((string-contains url "oauth-authorization-server")
+                         (values 200
+                                 '()
+                                 "{\"token_endpoint\":\"https://auth.example.com/token\",\"authorization_endpoint\":\"https://auth.example.com/authorize\"}"))
+                       (else (values 404 '() "")))))
+                 (current-mcp-auth-http-post
+                   (lambda (_url body _hdrs)
+                     (cond
+                       ((string-contains body "grant_type=client_credentials")
+                         (values 200 '() "{\"access_token\":\"tok-cc-123\",\"expires_in\":3600}"))
+                       ((string-contains body "token-exchange")
+                         (values 200 '() "{\"access_token\":\"tok-ema-999\",\"expires_in\":3600}"))
+                       (else (values 400 '() "{\"error\":\"invalid_grant\"}")))))
+                 (current-mcp-http-post
+                   (lambda (_url body headers)
+                     (set! calls (+ calls 1))
+                     (let*
+                         ((req (json-string->scm body))
+                          (id (json-ref req "id"))
+                          (auth (assoc-ref headers 'authorization)))
+                       (if (equal? auth "Bearer tok-cc-123")
+                         (values 200
+                                 '((content-type . (application/json)))
+                                 (scm->json-string
+                                   `((jsonrpc . "2.0") (id . ,id)
+                                     (result .
+                                             ((resultType . "complete")
+                                              (protocolVersion . "2026-07-28")
+                                              (protocolVersions . #("2026-07-28"))
+                                              (capabilities . ())
+                                              (serverInfo . ((name . "authed") (version . "1.0"))))))))
+                         (values 401
+                                 '((www-authenticate .
+                                    "Bearer resource_metadata=\"https://mcp.example.com/.well-known/oauth-protected-resource\", scope=\"mcp:tools\""))
+                                 "Unauthorized"))))))
+                (let
+                    ((client
+                       (mcp-connect-http "https://mcp.example.com/rpc"
+                                         #:auth
+                                         '((grant-type . client_credentials) (client-id . "cid") (client-secret . "csec")))))
+                  (test-eq "401 challenge triggered retry" 2 calls)
+                  (test-equal
+                    "connected after client_credentials grant"
+                    "2026-07-28"
+                    (mcp-client-protocol-version client))
+                  (mcp-close-client client))
+                ;; 3. Enterprise-Managed Authorization (RFC 8693 Token Exchange)
+                (let
+                    ((ema-tok
+                       (exchange-enterprise-token
+                         "https://auth.example.com/token"
+                         #:subject-token
+                         "id-tok-abc"
+                         #:client-id
+                         "cid")))
+                  (test-equal
+                    "EMA token exchange returned access_token"
+                    "tok-ema-999"
+                    (assoc-ref ema-tok "access_token")))))
+            (mcp-auth-token-cache-clear!))
+
+(test-group "mcp-phase5-ext-apps"
+            (test-assert
+              "ext-apps client capability advertises text fallback"
+              (assoc-ref (assoc-ref (mcp-ext-apps-capabilities) 'extensions) %mcp-ext-apps-id))
+            (test-equal
+              "mcp-strip-html-tags produces clean TUI text"
+              "Dashboard Status: OK"
+              (mcp-strip-html-tags "<h1>Dashboard</h1><p>Status: OK</p>"))
+            (let*
+                ((c2s (pipe)) (s2c (pipe))
+                 (client (make-mcp-client (car s2c) (cdr c2s) #:protocol-version "2026-07-28"))
+                 (s-in (car c2s))
+                 (s-out (cdr s2c))
+                 (tool `((name . "view") (_meta . ((ui . ((resourceUri . "ui://dash"))))))))
+              (let
+                  ((server-thread
+                     (call-with-new-thread
+                       (lambda ()
+                         (let*
+                             ((req (json-string->scm (read-line s-in))) (id (json-ref req "id")))
+                           (display
+                             (scm->json-string
+                               `((jsonrpc . "2.0") (id . ,id)
+                                 (result .
+                                         ((resultType . "complete")
+                                          (contents .
+                                                    #(((uri . "ui://dash") (mimeType . "text/html")
+                                                       (text . "<h2>Panel</h2><p>Ready</p>"))))))))
+                             s-out)
+                           (newline s-out)
+                           (force-output s-out))))))
+                (let
+                    ((fallback (mcp-fetch-tool-ui-fallback client tool)))
+                  (join-thread server-thread)
+                  (test-equal "TUI fallback renders stripped HTML text" "Panel Ready" fallback)))
+              (mcp-close-client client)
+              (close-port s-in)
+              (close-port s-out)))
 
 (spec-end)
 (spec-exit)

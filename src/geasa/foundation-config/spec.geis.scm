@@ -511,5 +511,29 @@
                             (assoc-ref (badb-config-geasa-update loaded #:scope 'project) 'ttl-hours)))
               (system* "rm" "-rf" tmp-dir)))
 
+(test-group "config-mcp-http-transport"
+            (let*
+                ((sexp
+                   '(badb-config
+                     (mcp
+                      (server "remote"
+                       (transport http)
+                       (url "https://mcp.example.com/rpc")
+                       (headers ("authorization" . "Bearer tok"))
+                       (auto-start #t)))))
+                 (cfg (parse-config-sexp sexp))
+                 (srv (badb-config-get-mcp-server cfg "remote")))
+              (test-assert "remote server parsed" srv)
+              (test-eq "transport is http" 'http (assoc-ref srv 'transport))
+              (test-equal "url matches" "https://mcp.example.com/rpc" (assoc-ref srv 'url))
+              (test-assert "auto-start is #t" (assoc-ref srv 'auto-start))
+              (let*
+                  ((re-parsed (parse-config-sexp (config->sexp cfg)))
+                   (re-srv (badb-config-get-mcp-server re-parsed "remote")))
+                (test-eq "round-trip transport is http" 'http (assoc-ref re-srv 'transport))
+                (test-equal "round-trip url matches"
+                            "https://mcp.example.com/rpc"
+                            (assoc-ref re-srv 'url)))))
+
 (spec-end)
 (spec-exit)

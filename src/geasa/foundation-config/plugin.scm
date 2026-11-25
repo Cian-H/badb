@@ -260,13 +260,40 @@
                       (assoc-ref cur 'ttl-hours))))
           (set-badb-config-geasa-update! cfg `((mode . ,mode) (ttl-hours . ,ttl)))))
 
-(define* (make-mcp-server-spec name command #:optional (args '()) #:key (env '()) (auto-start #f))
-         "Construct an MCP server specification alist."
-         `((name . ,(ensure-string name))
-           (command . ,command)
-           (args . ,(if (list? args) args (list args)))
-           (env . ,env)
-           (auto-start . ,auto-start)))
+(define*
+  (make-mcp-server-spec name
+                        command
+                        #:optional
+                        (args '())
+                        #:key
+                        (env '())
+                        (auto-start #f)
+                        (transport #f)
+                        (url #f)
+                        (headers '())
+                        (auth #f))
+  "Construct an MCP server specification alist."
+  (let ((tr (or transport (and url 'http))))
+    `((name . ,(ensure-string name))
+      (command . ,(or command ""))
+      (args .
+            ,(if (list? args)
+               args
+               (list args)))
+      (env . ,env)
+      (auto-start . ,auto-start)
+      ,@(if tr
+          `((transport . ,tr))
+          '())
+      ,@(if url
+          `((url . ,url))
+          '())
+      ,@(if (and (list? headers) (not (null? headers)))
+          `((headers . ,headers))
+          '())
+      ,@(if auth
+          `((auth . ,auth))
+          '()))))
 
 ;;;
 ;;; Standard Paths
@@ -292,7 +319,7 @@
 ;;;
 (define (parse-mcp-server-spec entry)
         "Parse a raw MCP server declaration into canonical form:
-(name (command . cmd) (args . (arg ...)) (env . ()) (auto-start . #t/#f))"
+(name (command . cmd) (args . (arg ...)) (env . ()) (auto-start . #t/#f) ...)"
         (let
             ((name-and-props
                (cond
@@ -314,9 +341,38 @@
                         raw-args
                         (list raw-args)))
                     (env (normalize-env-alist (get-prop props 'env '())))
-                    (auto? (or (get-prop props 'auto-start #f) (get-prop props 'auto-start? #f))))
+                    (auto? (or (get-prop props 'auto-start #f) (get-prop props 'auto-start? #f)))
+                    (url (get-prop props 'url #f))
+                    (raw-tr (get-prop props 'transport #f))
+                    (tr
+                      (cond
+                        ((symbol? raw-tr) raw-tr)
+                        ((string? raw-tr) (string->symbol raw-tr))
+                        (url 'http)
+                        (else #f)))
+                    (headers
+                      (let ((h (get-prop props 'headers '())))
+                        (cond
+                          ((and (pair? h) (not (list? h))) (list h))
+                          ((list? h) h)
+                          (else '()))))
+                    (auth (get-prop props 'auth #f)))
                  (cons name
-                       `((command . ,cmd) (args . ,args) (env . ,env) (auto-start . ,auto?)))))))
+                       `((command . ,cmd) (args . ,args)
+                         (env . ,env)
+                         (auto-start . ,auto?)
+                         ,@(if tr
+                             `((transport . ,tr))
+                             '())
+                         ,@(if url
+                             `((url . ,url))
+                             '())
+                         ,@(if (and (list? headers) (not (null? headers)))
+                             `((headers . ,headers))
+                             '())
+                         ,@(if auth
+                             `((auth . ,auth))
+                             '())))))))
 
 (define (badb-config-get-mcp-server config name)
         "Retrieve the specification alist for MCP server NAME from CONFIG, or #f."
@@ -324,22 +380,50 @@
                (entry (assoc name-str (badb-config-mcp-servers config))))
           (and entry (cdr entry))))
 
-(define* (badb-config-add-mcp-server! config name command
-                                      #:optional (args '())
-                                      #:key (env '()) (auto-start #f))
-         "Add or update MCP server NAME in CONFIG."
-         (let* ((name-str (ensure-string name))
-                (spec (if (list? command)
-                        ;; User passed a full spec alist in command
-                        command
-                        `((command . ,command)
-                          (args . ,(if (list? args) args (list args)))
-                          (env . ,env)
-                          (auto-start . ,auto-start))))
-                (current (badb-config-mcp-servers config)))
-           (set-badb-config-mcp-servers! config (cons (cons name-str spec)
-                                                      (alist-remove name-str current)))
-           config))
+(define*
+  (badb-config-add-mcp-server! config
+                               name
+                               command
+                               #:optional
+                               (args '())
+                               #:key
+                               (env '())
+                               (auto-start #f)
+                               (transport #f)
+                               (url #f)
+                               (headers '())
+                               (auth #f))
+  "Add or update MCP server NAME in CONFIG."
+  (let*
+      ((name-str (ensure-string name))
+       (tr (or transport (and url 'http)))
+       (spec
+         (if (list? command)
+           ;; User passed a full spec alist in command
+           command
+           `((command . ,(or command ""))
+             (args .
+                   ,(if (list? args)
+                      args
+                      (list args)))
+             (env . ,env)
+             (auto-start . ,auto-start)
+             ,@(if tr
+                 `((transport . ,tr))
+                 '())
+             ,@(if url
+                 `((url . ,url))
+                 '())
+             ,@(if (and (list? headers) (not (null? headers)))
+                 `((headers . ,headers))
+                 '())
+             ,@(if auth
+                 `((auth . ,auth))
+                 '()))))
+       (current (badb-config-mcp-servers config)))
+    (set-badb-config-mcp-servers! config
+                                  (cons (cons name-str spec) (alist-remove name-str current)))
+    config))
 
 (define (badb-config-merge-mcp-servers! config new-entries)
         "Batch add or update a list of (NAME . SPEC) MCP server entries in CONFIG."
@@ -624,40 +708,60 @@ a positive integer, or #f (the default) for an unlimited loop."
                (parsed (filter-map parse-mcp-server-spec entries)))
           (badb-config-merge-mcp-servers! cfg parsed)))
 
-(define* (parse-config-sexp sexp #:optional (base-config #f))
-         "Parse SEXP into a <badb-config> record, optionally overlaying onto BASE-CONFIG."
-         (let ((cfg (if base-config
-                      (make-badb-config #:model-name (badb-config-model-name base-config)
-                                        #:model-endpoint (badb-config-model-endpoint base-config)
-                                        #:model-api-key (badb-config-model-api-key base-config)
-                                        #:model-temperature (badb-config-model-temperature base-config)
-                                        #:model-max-tokens (badb-config-model-max-tokens base-config)
-                                        #:journal-path (badb-config-journal-path base-config)
-                                        #:ui-theme (badb-config-ui-theme base-config)
-                                        #:mcp-servers (badb-config-mcp-servers base-config)
-                                        #:options (badb-config-options base-config)
-                                        #:source-path (badb-config-source-path base-config))
-                      (make-badb-config)))
-               (forms (cond
-                        ((and (pair? sexp) (eq? (car sexp) 'badb-config)) (cdr sexp))
-                        ((list? sexp) sexp)
-                        (else '()))))
-           (for-each
-             (lambda (form)
-               (when (pair? form)
-                 (let ((head (car form)) (body (cdr form)))
-                   (case head
-                     ((model)      (apply-model-config-form! cfg body))
-                     ((journal)    (apply-journal-config-form! cfg body))
-                     ((ui)         (apply-ui-config-form! cfg body))
-                     ((mcp)        (apply-mcp-config-form! cfg body))
-                     ((mcp-server) (let ((parsed (parse-mcp-server-spec form)))
-                                     (when parsed (badb-config-add-mcp-server! cfg (car parsed) (cdr parsed)))))
-                     ((geasa)      (apply-geasa-config-form! cfg body))
-                     ((geasa-update) (apply-geasa-update-config-form! cfg body))
-                     ((options)    (set-badb-config-options! cfg (append (badb-config-options cfg) body)))))))
-             forms)
-           cfg))
+(define*
+  (parse-config-sexp sexp #:optional (base-config #f))
+  "Parse SEXP into a <badb-config> record, optionally overlaying onto BASE-CONFIG."
+  (let
+      ((cfg
+         (if base-config
+           (make-badb-config #:model-name
+                             (badb-config-model-name base-config)
+                             #:model-endpoint
+                             (badb-config-model-endpoint base-config)
+                             #:model-api-key
+                             (badb-config-model-api-key base-config)
+                             #:model-temperature
+                             (badb-config-model-temperature base-config)
+                             #:model-max-tokens
+                             (badb-config-model-max-tokens base-config)
+                             #:journal-path
+                             (badb-config-journal-path base-config)
+                             #:ui-theme
+                             (badb-config-ui-theme base-config)
+                             #:mcp-servers
+                             (badb-config-mcp-servers base-config)
+                             #:options
+                             (badb-config-options base-config)
+                             #:source-path
+                             (badb-config-source-path base-config)
+                             #:geasa
+                             (badb-config-geasa-raw base-config)
+                             #:geasa-update
+                             (badb-config-geasa-update-raw base-config))
+           (make-badb-config)))
+       (forms
+         (cond
+           ((and (pair? sexp) (eq? (car sexp) 'badb-config)) (cdr sexp))
+           ((list? sexp) sexp)
+           (else '()))))
+    (for-each
+      (lambda (form)
+        (when (pair? form)
+          (let ((head (car form)) (body (cdr form)))
+            (case head
+              ((model) (apply-model-config-form! cfg body))
+              ((journal) (apply-journal-config-form! cfg body))
+              ((ui) (apply-ui-config-form! cfg body))
+              ((mcp) (apply-mcp-config-form! cfg body))
+              ((mcp-server)
+                (let ((parsed (parse-mcp-server-spec form)))
+                  (when parsed (badb-config-add-mcp-server! cfg (car parsed) (cdr parsed)))))
+              ((geasa) (apply-geasa-config-form! cfg body))
+              ((geasa-update) (apply-geasa-update-config-form! cfg body))
+              ((options)
+                (set-badb-config-options! cfg (append (badb-config-options cfg) body)))))))
+      forms)
+    cfg))
 
 (define (config->sexp config)
         "Convert CONFIG to an idiomatic Guile s-expression suitable for serialization."
@@ -683,12 +787,36 @@ a positive integer, or #f (the default) for an unlimited loop."
                         (cmd (or (assoc-ref spec 'command) ""))
                         (args (or (assoc-ref spec 'args) '()))
                         (env (or (assoc-ref spec 'env) '()))
-                        (auto? (or (assoc-ref spec 'auto-start) #f)))
+                        (auto? (or (assoc-ref spec 'auto-start) #f))
+                        (tr (assoc-ref spec 'transport))
+                        (url (assoc-ref spec 'url))
+                        (headers (assoc-ref spec 'headers))
+                        (auth (assoc-ref spec 'auth))
+                        (has-cmd?
+                          (if (string? cmd)
+                            (not (string-null? cmd))
+                            (pair? cmd))))
                      `(server ,name
-                              (command ,cmd)
-                              (args ,@args)
+                              ,@(if tr
+                                  `((transport ,tr))
+                                  '())
+                              ,@(if url
+                                  `((url ,url))
+                                  '())
+                              ,@(if has-cmd?
+                                  `((command ,cmd))
+                                  '())
+                              ,@(if (and (list? args) (not (null? args)))
+                                  `((args ,@args))
+                                  '())
                               ,@(if (and (list? env) (not (null? env)))
                                   `((env ,@env))
+                                  '())
+                              ,@(if (and (list? headers) (not (null? headers)))
+                                  `((headers ,@headers))
+                                  '())
+                              ,@(if auth
+                                  `((auth ,auth))
                                   '())
                               (auto-start ,auto?))))
                  (badb-config-mcp-servers config)))
@@ -777,15 +905,13 @@ BASE's api-key is not inherited."
                                  #:ui-theme
                                  (or (badb-config-ui-theme overlay) (badb-config-ui-theme base))
                                  #:options
-                                 (append (badb-config-options base) (badb-config-options overlay))
+                                 (append (badb-config-options overlay) (badb-config-options base))
                                  #:source-path
                                  (or (badb-config-source-path overlay) (badb-config-source-path base))
                                  #:geasa
-                                 (merge-geasa-lists (badb-config-geasa-raw base)
-                                                    (badb-config-geasa-raw overlay))
+                                 (merge-geasa-lists (badb-config-geasa-raw base) (badb-config-geasa-raw overlay))
                                  #:geasa-update
-                                 (or (badb-config-geasa-update-raw overlay)
-                                     (badb-config-geasa-update-raw base))
+                                 (or (badb-config-geasa-update-raw overlay) (badb-config-geasa-update-raw base))
                                  #:user-geasa
                                  (if (null? (badb-config-user-geasa overlay))
                                    (badb-config-user-geasa base)
@@ -800,7 +926,6 @@ BASE's api-key is not inherited."
                                  #:project-geasa-update
                                  (or (badb-config-project-geasa-update overlay)
                                      (badb-config-project-geasa-update base))))
-             ;; Merge MCP servers: overlay servers take precedence over base servers with same name
              (combined-mcp
                (alist-merge (badb-config-mcp-servers base) (badb-config-mcp-servers overlay))))
           (set-badb-config-mcp-servers! merged combined-mcp)
