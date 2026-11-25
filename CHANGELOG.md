@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.11.25.11] - 2026-11-25
+## [2026.11.25.12] - 2026-11-25
 
 ### Bug Fixes
 
@@ -94,6 +94,7 @@ All notable changes to `badb` will be documented in this file.
 ### Performance
 
 - *(runtime)* Eliminate quadratic bottlenecks in react, bm25, sse, and fs-tools
+- *(providers-model)* O(N) tool-call delta accumulation and streaming HTTP error surfacing (ui-r8w)
 
 ### Refactor
 

@@ -190,5 +190,26 @@
               (test-equal "query cleared" "" (modal-filter-query ov))
               (test-equal "second esc closes modal" 'close ((overlay-on-key ov) ov 27 '()))))
 
+(test-group "overlay-push-child-modal"
+            (let*
+                ((pushed #f) (dlg (make-overlay #:kind 'child))
+                 (ctx-fn
+                   `((push-modal! .
+                                  ,(lambda (d)
+                                     (set! pushed d))))))
+              (test-assert "pushes via push-modal! callback"
+                           (overlay-push-child-modal! ctx-fn dlg))
+              (test-equal "callback received dlg" dlg pushed))
+            (let*
+                ((st (make-overlay-stack))
+                 (dlg (make-overlay #:kind 'child))
+                 (ctx-stack `((overlay-stack . ,st))))
+              (test-assert "pushes via overlay-stack fallback"
+                           (overlay-push-child-modal! ctx-stack dlg))
+              (test-equal "stack top is dlg" dlg (overlay-stack-top-modal st)))
+            (test-assert
+              "returns #f when neither push-modal! nor overlay-stack is present"
+              (not (overlay-push-child-modal! '() (make-overlay #:kind 'child)))))
+
 (spec-end)
 (spec-exit)

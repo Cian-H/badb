@@ -237,90 +237,85 @@
 ;;;
 ;;; Key & Dialog Actions
 ;;;
-(define (push-child-modal! key-ctx dlg)
-        (let ((push-fn (assq-ref key-ctx 'push-modal!))
-              (stack (assq-ref key-ctx 'overlay-stack)))
-          (cond
-            ((procedure? push-fn) (push-fn dlg) #t)
-            ((overlay-stack? stack) (overlay-stack-push-modal! stack dlg) #t)
-            (else #f))))
-
 (define (handle-monitor-action ov st ch key-ctx)
-        (let* ((_ (agent-monitor-effective-list ov st))
-               (entry (agent-monitor-selected-entry st)))
+        (let*
+            ((_ (agent-monitor-effective-list ov st))
+             (entry (agent-monitor-selected-entry st)))
           (cond
             ((eq? ch 'down)
-              (set-agent-monitor-filtered-list!
-                st
-                (list-move (agent-monitor-effective-list ov st) 1))
+              (set-agent-monitor-filtered-list! st
+                                                (list-move (agent-monitor-effective-list ov st) 1))
               'handled)
             ((eq? ch 'up)
-              (set-agent-monitor-filtered-list!
-                st
-                (list-move (agent-monitor-effective-list ov st) -1))
+              (set-agent-monitor-filtered-list! st
+                                                (list-move (agent-monitor-effective-list ov st) -1))
               'handled)
             ((eqv? ch #\s)
               (when entry
-                (let* ((id (entry-id entry))
-                       (steer-fn (agent-monitor-steer-agent-fn st))
-                       (info-fn (agent-monitor-notify-info-fn st))
-                       (dlg (make-input-dialog
-                              #:title (format #f "Steer ~a" id)
-                              #:prompt "Steering instruction:"
-                              #:placeholder "Focus on..."
-                              #:validator (lambda (raw)
+                (let*
+                    ((id (entry-id entry))
+                     (steer-fn (agent-monitor-steer-agent-fn st))
+                     (info-fn (agent-monitor-notify-info-fn st))
+                     (dlg
+                       (make-input-dialog #:title
+                                          (format #f "Steer ~a" id)
+                                          #:prompt
+                                          "Steering instruction:"
+                                          #:placeholder
+                                          "Focus on..."
+                                          #:validator
+                                          (lambda (raw)
                                             (if (string-null? (string-trim-both raw))
                                               "Instruction cannot be empty"
                                               #f))
-                              #:on-submit
-                              (lambda (raw)
-                                (let ((msg (string-trim-both raw)))
-                                  (catch #t
-                                    (lambda ()
-                                      (when (procedure? steer-fn)
-                                        (steer-fn id msg))
-                                      (when (procedure? info-fn)
-                                        (info-fn (format #f "Steered ~a" id) #:title "Agents" #:source 'agents))
-                                      (agent-monitor-refresh! st)
-                                      (set-agent-monitor-status-message! st (format #f "Steered ~a" id)))
-                                    (lambda (k . _args)
-                                      (set-agent-monitor-status-message!
-                                        st
-                                        (format #f "Steer failed: ~a" k)))))))))
-                  (push-child-modal! key-ctx dlg)))
+                                          #:on-submit
+                                          (lambda (raw)
+                                            (let ((msg (string-trim-both raw)))
+                                              (catch #t
+                                                (lambda ()
+                                                  (when (procedure? steer-fn) (steer-fn id msg))
+                                                  (when (procedure? info-fn)
+                                                    (info-fn (format #f "Steered ~a" id) #:title "Agents" #:source 'agents))
+                                                  (agent-monitor-refresh! st)
+                                                  (set-agent-monitor-status-message! st (format #f "Steered ~a" id)))
+                                                (lambda (k . _args)
+                                                  (set-agent-monitor-status-message! st (format #f "Steer failed: ~a" k)))))))))
+                  (overlay-push-child-modal! key-ctx dlg)))
               'handled)
             ((eqv? ch #\k)
               (when entry
-                (let* ((id (entry-id entry))
-                       (stop-fn (agent-monitor-stop-agent-fn st))
-                       (warn-fn (agent-monitor-notify-warn-fn st))
-                       (dlg (make-confirm-dialog
-                              #:title "Force-Stop Agent"
-                              #:message (format #f "Force-stop subagent ~a?" id)
-                              #:confirm-label "Force-Stop"
-                              #:cancel-label "Cancel"
-                              #:danger? #t
-                              #:on-confirm
-                              (lambda ()
-                                (catch #t
-                                  (lambda ()
-                                    (when (procedure? stop-fn)
-                                      (stop-fn id))
-                                    (when (procedure? warn-fn)
-                                      (warn-fn (format #f "Force-stopped ~a" id) #:title "Agents" #:source 'agents))
-                                    (agent-monitor-refresh! st)
-                                    (set-agent-monitor-status-message! st (format #f "Stopped ~a" id)))
-                                  (lambda (k . _args)
-                                    (set-agent-monitor-status-message!
-                                      st
-                                      (format #f "Stop failed: ~a" k))))))))
-                  (push-child-modal! key-ctx dlg)))
+                (let*
+                    ((id (entry-id entry))
+                     (stop-fn (agent-monitor-stop-agent-fn st))
+                     (warn-fn (agent-monitor-notify-warn-fn st))
+                     (dlg
+                       (make-confirm-dialog #:title
+                                            "Force-Stop Agent"
+                                            #:message
+                                            (format #f "Force-stop subagent ~a?" id)
+                                            #:confirm-label
+                                            "Force-Stop"
+                                            #:cancel-label
+                                            "Cancel"
+                                            #:danger?
+                                            #t
+                                            #:on-confirm
+                                            (lambda ()
+                                              (catch #t
+                                                (lambda ()
+                                                  (when (procedure? stop-fn) (stop-fn id))
+                                                  (when (procedure? warn-fn)
+                                                    (warn-fn (format #f "Force-stopped ~a" id) #:title "Agents" #:source 'agents))
+                                                  (agent-monitor-refresh! st)
+                                                  (set-agent-monitor-status-message! st (format #f "Stopped ~a" id)))
+                                                (lambda (k . _args)
+                                                  (set-agent-monitor-status-message! st (format #f "Stop failed: ~a" k))))))))
+                  (overlay-push-child-modal! key-ctx dlg)))
               'handled)
             ((or (eqv? ch #\newline) (eqv? ch #\return) (eq? ch 'enter))
               (set-modal-show-detail?! ov (not (modal-show-detail? ov)))
               'handled)
-            ((or (eqv? ch #\q) (eqv? ch #\esc) (eq? ch 'esc) (eqv? ch #\escape))
-              'close)
+            ((or (eqv? ch #\q) (eqv? ch #\esc) (eq? ch 'esc) (eqv? ch #\escape)) 'close)
             (else 'pass))))
 
 ;;;

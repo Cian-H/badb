@@ -239,60 +239,62 @@
 ;;;
 ;;; Key & Dialog Actions
 ;;;
-(define (push-child-modal! key-ctx dlg)
-        (let ((push-fn (assq-ref key-ctx 'push-modal!))
-              (stack (assq-ref key-ctx 'overlay-stack)))
-          (cond
-            ((procedure? push-fn) (push-fn dlg) #t)
-            ((overlay-stack? stack) (overlay-stack-push-modal! stack dlg) #t)
-            (else #f))))
-
 (define (handle-mcp-action ov st ch key-ctx)
-        (let* ((_ (mcp-manager-ui-effective-list ov st))
-               (scope (mcp-manager-ui-scope st))
-               (ws (mcp-manager-ui-workspace st))
-               (entry (mcp-manager-ui-selected-entry st)))
+        (let*
+            ((_ (mcp-manager-ui-effective-list ov st))
+             (scope (mcp-manager-ui-scope st))
+             (ws (mcp-manager-ui-workspace st))
+             (entry (mcp-manager-ui-selected-entry st)))
           (cond
             ((or (eqv? ch #\j) (eq? ch 'down))
-              (set-mcp-manager-ui-filtered-list!
-                st
-                (list-move (mcp-manager-ui-effective-list ov st) 1))
+              (set-mcp-manager-ui-filtered-list! st
+                                                 (list-move (mcp-manager-ui-effective-list ov st) 1))
               'handled)
             ((or (eqv? ch #\k) (eq? ch 'up))
-              (set-mcp-manager-ui-filtered-list!
-                st
-                (list-move (mcp-manager-ui-effective-list ov st) -1))
+              (set-mcp-manager-ui-filtered-list! st
+                                                 (list-move (mcp-manager-ui-effective-list ov st) -1))
               'handled)
             ((or (eqv? ch #\space) (eqv? ch #\t))
               (when entry
-                (let* ((name (entry-name entry))
-                       (enabled? (if (assq 'enabled? entry) (assq-ref entry 'enabled?) #t))
-                       (next-enabled? (not enabled?))
-                       (fn (mcp-manager-ui-toggle-server-fn st)))
+                (let*
+                    ((name (entry-name entry))
+                     (enabled?
+                       (if (assq 'enabled? entry)
+                         (assq-ref entry 'enabled?)
+                         #t))
+                     (next-enabled? (not enabled?))
+                     (fn (mcp-manager-ui-toggle-server-fn st)))
                   (catch #t
                     (lambda ()
                       (when (procedure? fn)
-                        (fn scope name next-enabled? ws))
+                        (fn scope
+                            name
+                            next-enabled?
+                            ws))
                       (mcp-manager-ui-refresh! st)
-                      (set-mcp-manager-ui-status-message!
-                        st
-                        (format #f "~a ~a" (if next-enabled? "Enabled" "Disabled") name)))
+                      (set-mcp-manager-ui-status-message! st
+                                                          (format #f
+                                                                  "~a ~a"
+                                                                  (if next-enabled?
+                                                                    "Enabled"
+                                                                    "Disabled")
+                                                                  name)))
                     (lambda (k . _args)
                       (set-mcp-manager-ui-status-message! st (format #f "Toggle failed: ~a" k))))))
               'handled)
             ((eqv? ch #\r)
               (when entry
-                (let* ((name (entry-name entry))
-                       (nid (string-append "mcp-reconnect-" name))
-                       (prog-fn (mcp-manager-ui-notify-progress-fn st))
-                       (res-fn (mcp-manager-ui-notify-resolve-fn st))
-                       (reconn-fn (mcp-manager-ui-reconnect-server-fn st)))
+                (let*
+                    ((name (entry-name entry))
+                     (nid (string-append "mcp-reconnect-" name))
+                     (prog-fn (mcp-manager-ui-notify-progress-fn st))
+                     (res-fn (mcp-manager-ui-notify-resolve-fn st))
+                     (reconn-fn (mcp-manager-ui-reconnect-server-fn st)))
                   (when (procedure? prog-fn)
                     (prog-fn nid (format #f "Reconnecting ~a..." name) #:title "MCP" #:source 'mcp))
                   (catch #t
                     (lambda ()
-                      (when (procedure? reconn-fn)
-                        (reconn-fn scope name ws))
+                      (when (procedure? reconn-fn) (reconn-fn scope name ws))
                       (mcp-manager-ui-refresh! st)
                       (set-mcp-manager-ui-status-message! st (format #f "Reconnected ~a" name))
                       (when (procedure? res-fn)
@@ -303,59 +305,63 @@
                         (res-fn nid (format #f "Reconnect failed for ~a" name) #:level 'error))))))
               'handled)
             ((eqv? ch #\a)
-              (let ((dlg (make-input-dialog
-                           #:title "Add MCP Server"
-                           #:prompt "Server spec (name command...):"
-                           #:placeholder "fs npx @modelcontextprotocol/server-filesystem ."
-                           #:validator (lambda (raw)
-                                         (if (string-null? (string-trim-both raw))
-                                           "Server spec cannot be empty"
-                                           #f))
-                           #:on-submit
-                           (lambda (raw)
-                             (let ((spec (string-trim-both raw))
-                                   (add-fn (mcp-manager-ui-add-server-fn st)))
-                               (catch #t
-                                 (lambda ()
-                                   (when (procedure? add-fn)
-                                     (add-fn scope spec ws))
-                                   (mcp-manager-ui-refresh! st)
-                                   (set-mcp-manager-ui-status-message! st (format #f "Added ~a" spec)))
-                                 (lambda (k . _args)
-                                   (set-mcp-manager-ui-status-message!
-                                     st
-                                     (format #f "Add failed: ~a" k)))))))))
-                (push-child-modal! key-ctx dlg))
+              (let
+                  ((dlg
+                     (make-input-dialog #:title
+                                        "Add MCP Server"
+                                        #:prompt
+                                        "Server spec (name command...):"
+                                        #:placeholder
+                                        "fs npx @modelcontextprotocol/server-filesystem ."
+                                        #:validator
+                                        (lambda (raw)
+                                          (if (string-null? (string-trim-both raw))
+                                            "Server spec cannot be empty"
+                                            #f))
+                                        #:on-submit
+                                        (lambda (raw)
+                                          (let
+                                              ((spec (string-trim-both raw)) (add-fn (mcp-manager-ui-add-server-fn st)))
+                                            (catch #t
+                                              (lambda ()
+                                                (when (procedure? add-fn) (add-fn scope spec ws))
+                                                (mcp-manager-ui-refresh! st)
+                                                (set-mcp-manager-ui-status-message! st (format #f "Added ~a" spec)))
+                                              (lambda (k . _args)
+                                                (set-mcp-manager-ui-status-message! st (format #f "Add failed: ~a" k)))))))))
+                (overlay-push-child-modal! key-ctx dlg))
               'handled)
             ((eqv? ch #\d)
               (when entry
-                (let* ((name (entry-name entry))
-                       (rm-fn (mcp-manager-ui-remove-server-fn st))
-                       (dlg (make-confirm-dialog
-                              #:title "Remove MCP Server"
-                              #:message (format #f "Remove ~a from ~a scope?" name scope)
-                              #:confirm-label "Remove"
-                              #:cancel-label "Cancel"
-                              #:danger? #t
-                              #:on-confirm
-                              (lambda ()
-                                (catch #t
-                                  (lambda ()
-                                    (when (procedure? rm-fn)
-                                      (rm-fn scope name ws))
-                                    (mcp-manager-ui-refresh! st)
-                                    (set-mcp-manager-ui-status-message! st (format #f "Removed ~a" name)))
-                                  (lambda (k . _args)
-                                    (set-mcp-manager-ui-status-message!
-                                      st
-                                      (format #f "Remove failed: ~a" k))))))))
-                  (push-child-modal! key-ctx dlg)))
+                (let*
+                    ((name (entry-name entry))
+                     (rm-fn (mcp-manager-ui-remove-server-fn st))
+                     (dlg
+                       (make-confirm-dialog #:title
+                                            "Remove MCP Server"
+                                            #:message
+                                            (format #f "Remove ~a from ~a scope?" name scope)
+                                            #:confirm-label
+                                            "Remove"
+                                            #:cancel-label
+                                            "Cancel"
+                                            #:danger?
+                                            #t
+                                            #:on-confirm
+                                            (lambda ()
+                                              (catch #t
+                                                (lambda ()
+                                                  (when (procedure? rm-fn) (rm-fn scope name ws))
+                                                  (mcp-manager-ui-refresh! st)
+                                                  (set-mcp-manager-ui-status-message! st (format #f "Removed ~a" name)))
+                                                (lambda (k . _args)
+                                                  (set-mcp-manager-ui-status-message! st (format #f "Remove failed: ~a" k))))))))
+                  (overlay-push-child-modal! key-ctx dlg)))
               'handled)
             ((or (eqv? ch #\newline) (eqv? ch #\return) (eq? ch 'enter))
               (set-modal-show-detail?! ov (not (modal-show-detail? ov)))
               'handled)
-            ((or (eqv? ch #\q) (eqv? ch #\esc) (eq? ch 'esc) (eqv? ch #\escape))
-              'close)
+            ((or (eqv? ch #\q) (eqv? ch #\esc) (eq? ch 'esc) (eqv? ch #\escape)) 'close)
             (else 'pass))))
 
 ;;;

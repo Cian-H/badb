@@ -351,96 +351,110 @@
 ;;;
 ;;; Dialog & Action Handlers
 ;;;
-(define (push-child-modal! key-ctx dlg)
-        (let ((push-fn (assq-ref key-ctx 'push-modal!))
-              (stack (assq-ref key-ctx 'overlay-stack)))
-          (cond
-            ((procedure? push-fn) (push-fn dlg) #t)
-            ((overlay-stack? stack) (overlay-stack-push-modal! stack dlg) #t)
-            (else #f))))
-
 (define (handle-session-fork ov st item key-ctx)
-        (let* ((sid (session-id item))
-               (dlg (make-input-dialog
-                      #:title "Fork Session"
-                      #:prompt (format #f "Fork '~a' as:" sid)
-                      #:initial (string-append sid "-fork")
-                      #:validator (lambda (raw)
+        (let*
+            ((sid (session-id item))
+             (dlg
+               (make-input-dialog #:title
+                                  "Fork Session"
+                                  #:prompt
+                                  (format #f "Fork '~a' as:" sid)
+                                  #:initial
+                                  (string-append sid "-fork")
+                                  #:validator
+                                  (lambda (raw)
                                     (if (string-null? (string-trim-both raw))
                                       "Session name cannot be empty"
                                       #f))
-                      #:on-submit
-                      (lambda (raw)
-                        (let ((name (string-trim-both raw)))
-                          (when (procedure? (sb-on-fork st))
-                            ((sb-on-fork st) item name))
-                          (sb-refresh! st)
-                          (let ((msg (format #f "Forked session ~a -> ~a" sid name)))
-                            (set-sb-status-message! st msg)
-                            (notify-info! msg #:title "Sessions" #:source "surfaces-session-browser")))))))
-          (push-child-modal! key-ctx dlg)))
+                                  #:on-submit
+                                  (lambda (raw)
+                                    (let ((name (string-trim-both raw)))
+                                      (when (procedure? (sb-on-fork st)) ((sb-on-fork st) item name))
+                                      (sb-refresh! st)
+                                      (let
+                                          ((msg (format #f "Forked session ~a -> ~a" sid name)))
+                                        (set-sb-status-message! st msg)
+                                        (notify-info! msg #:title "Sessions" #:source "surfaces-session-browser")))))))
+          (overlay-push-child-modal! key-ctx dlg)))
 
-(define (handle-session-delete ov st item key-ctx)
-        (let* ((sid (session-id item))
-               (dlg (make-confirm-dialog
-                      #:title "Delete Session"
-                      #:message (format #f "Delete session '~a'?" sid)
-                      #:confirm-label "Delete"
-                      #:cancel-label "Cancel"
-                      #:danger? #t
-                      #:on-confirm
-                      (lambda ()
-                        (when (procedure? (sb-on-delete st))
-                          ((sb-on-delete st) item))
-                        (sb-refresh! st)
-                        (let ((msg (format #f "Deleted session ~a" sid)))
-                          (set-sb-status-message! st msg)
-                          (notify-warn! msg #:title "Sessions" #:source "surfaces-session-browser"))))))
-          (push-child-modal! key-ctx dlg)))
+(define
+  (handle-session-delete ov st item key-ctx)
+  (let*
+      ((sid (session-id item))
+       (dlg
+         (make-confirm-dialog #:title
+                              "Delete Session"
+                              #:message
+                              (format #f "Delete session '~a'?" sid)
+                              #:confirm-label
+                              "Delete"
+                              #:cancel-label
+                              "Cancel"
+                              #:danger?
+                              #t
+                              #:on-confirm
+                              (lambda ()
+                                (when (procedure? (sb-on-delete st)) ((sb-on-delete st) item))
+                                (sb-refresh! st)
+                                (let ((msg (format #f "Deleted session ~a" sid)))
+                                  (set-sb-status-message! st msg)
+                                  (notify-warn! msg #:title "Sessions" #:source "surfaces-session-browser"))))))
+    (overlay-push-child-modal! key-ctx dlg)))
 
-(define (handle-checkpoint-rollback ov st item key-ctx)
-        (let* ((cid (cp-id item))
-               (dlg (make-confirm-dialog
-                      #:title "Rollback Checkpoint"
-                      #:message (format #f "Rollback workspace to checkpoint '~a'?" cid)
-                      #:confirm-label "Rollback"
-                      #:cancel-label "Cancel"
-                      #:danger? #t
-                      #:on-confirm
-                      (lambda ()
-                        (cond
-                          ((procedure? (sb-on-rollback st))
-                            ((sb-on-rollback st) item))
-                          ((rollback-manager? (sb-rollback-manager st))
-                            (rollback-to-checkpoint! (sb-rollback-manager st) cid)))
-                        (sb-refresh! st)
-                        (let ((msg (format #f "Rolled back to ~a" cid)))
-                          (set-sb-status-message! st msg)
-                          (notify-info! msg #:title "Checkpoints" #:source "surfaces-session-browser"))))))
-          (push-child-modal! key-ctx dlg)))
+(define
+  (handle-checkpoint-rollback ov st item key-ctx)
+  (let*
+      ((cid (cp-id item))
+       (dlg
+         (make-confirm-dialog #:title
+                              "Rollback Checkpoint"
+                              #:message
+                              (format #f "Rollback workspace to checkpoint '~a'?" cid)
+                              #:confirm-label
+                              "Rollback"
+                              #:cancel-label
+                              "Cancel"
+                              #:danger?
+                              #t
+                              #:on-confirm
+                              (lambda ()
+                                (cond
+                                  ((procedure? (sb-on-rollback st)) ((sb-on-rollback st) item))
+                                  ((rollback-manager? (sb-rollback-manager st))
+                                    (rollback-to-checkpoint! (sb-rollback-manager st) cid)))
+                                (sb-refresh! st)
+                                (let ((msg (format #f "Rolled back to ~a" cid)))
+                                  (set-sb-status-message! st msg)
+                                  (notify-info! msg #:title "Checkpoints" #:source "surfaces-session-browser"))))))
+    (overlay-push-child-modal! key-ctx dlg)))
 
 (define (handle-checkpoint-create ov st key-ctx)
-        (let ((dlg (make-input-dialog
-                     #:title "Create Checkpoint"
-                     #:prompt "Checkpoint description:"
-                     #:placeholder "Before refactor..."
-                     #:validator (lambda (raw)
-                                   (if (string-null? (string-trim-both raw))
-                                     "Description cannot be empty"
-                                     #f))
-                     #:on-submit
-                     (lambda (raw)
-                       (let ((desc (string-trim-both raw)))
-                         (cond
-                           ((procedure? (sb-on-create-checkpoint st))
-                             ((sb-on-create-checkpoint st) desc))
-                           ((rollback-manager? (sb-rollback-manager st))
-                             (create-checkpoint! (sb-rollback-manager st) desc)))
-                         (sb-refresh! st)
-                         (let ((msg (format #f "Created checkpoint: ~a" desc)))
-                           (set-sb-status-message! st msg)
-                           (notify-info! msg #:title "Checkpoints" #:source "surfaces-session-browser")))))))
-          (push-child-modal! key-ctx dlg)))
+        (let
+            ((dlg
+               (make-input-dialog #:title
+                                  "Create Checkpoint"
+                                  #:prompt
+                                  "Checkpoint description:"
+                                  #:placeholder
+                                  "Before refactor..."
+                                  #:validator
+                                  (lambda (raw)
+                                    (if (string-null? (string-trim-both raw))
+                                      "Description cannot be empty"
+                                      #f))
+                                  #:on-submit
+                                  (lambda (raw)
+                                    (let ((desc (string-trim-both raw)))
+                                      (cond
+                                        ((procedure? (sb-on-create-checkpoint st)) ((sb-on-create-checkpoint st) desc))
+                                        ((rollback-manager? (sb-rollback-manager st))
+                                          (create-checkpoint! (sb-rollback-manager st) desc)))
+                                      (sb-refresh! st)
+                                      (let
+                                          ((msg (format #f "Created checkpoint: ~a" desc)))
+                                        (set-sb-status-message! st msg)
+                                        (notify-info! msg #:title "Checkpoints" #:source "surfaces-session-browser")))))))
+          (overlay-push-child-modal! key-ctx dlg)))
 
 ;;;
 ;;; Public Overlay & TUI Registration

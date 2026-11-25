@@ -278,14 +278,6 @@
                         (substring rest (+ at-idx 1)))
                 (values url rest "main"))))))
 
-(define (push-child-modal! key-ctx dlg)
-        (let ((push-fn (assq-ref key-ctx 'push-modal!))
-              (stack (assq-ref key-ctx 'overlay-stack)))
-          (cond
-            ((procedure? push-fn) (push-fn dlg) #t)
-            ((overlay-stack? stack) (overlay-stack-push-modal! stack dlg) #t)
-            (else #f))))
-
 (define (handle-geis-action ov st ch key-ctx)
         (let*
             ((_ (geis-manager-effective-list ov st))
@@ -294,14 +286,12 @@
              (entry (geis-manager-selected-entry st)))
           (cond
             ((or (eqv? ch #\j) (eq? ch 'down))
-              (set-geis-manager-filtered-list!
-                st
-                (list-move (geis-manager-effective-list ov st) 1))
+              (set-geis-manager-filtered-list! st
+                                               (list-move (geis-manager-effective-list ov st) 1))
               'handled)
             ((or (eqv? ch #\k) (eq? ch 'up))
-              (set-geis-manager-filtered-list!
-                st
-                (list-move (geis-manager-effective-list ov st) -1))
+              (set-geis-manager-filtered-list! st
+                                               (list-move (geis-manager-effective-list ov st) -1))
               'handled)
             ((or (eqv? ch #\space) (eqv? ch #\t))
               (when entry
@@ -374,55 +364,62 @@
                       (set-geis-manager-status-message! st (format #f "Verify failed: ~a" k))))))
               'handled)
             ((eqv? ch #\a)
-              (let ((dlg (make-input-dialog
-                           #:title "Add Remote Geis"
-                           #:prompt "Spec (url#subpath[@ref]):"
-                           #:placeholder "https://github.com/..."
-                           #:validator (lambda (raw)
-                                         (if (string-null? (string-trim-both raw))
-                                           "Spec cannot be empty"
-                                           #f))
-                           #:on-submit
-                           (lambda (raw)
-                             (let ((spec (string-trim-both raw)))
-                               (call-with-values
-                                 (lambda () (parse-add-spec spec))
-                                 (lambda (url subpath ref)
-                                   (catch #t
-                                     (lambda ()
-                                       (geis-pkg-install! url subpath
-                                                          #:ref ref
-                                                          #:scope scope
-                                                          #:workspace ws)
-                                       (geis-manager-refresh! st)
-                                       (set-geis-manager-status-message! st (format #f "Installed ~a" spec)))
-                                     (lambda (k . args)
-                                       (set-geis-manager-status-message!
-                                         st
-                                         (format #f "Install failed: ~a ~s" k args)))))))))))
-                (push-child-modal! key-ctx dlg))
+              (let
+                  ((dlg
+                     (make-input-dialog #:title
+                                        "Add Remote Geis"
+                                        #:prompt
+                                        "Spec (url#subpath[@ref]):"
+                                        #:placeholder
+                                        "https://github.com/..."
+                                        #:validator
+                                        (lambda (raw)
+                                          (if (string-null? (string-trim-both raw))
+                                            "Spec cannot be empty"
+                                            #f))
+                                        #:on-submit
+                                        (lambda (raw)
+                                          (let ((spec (string-trim-both raw)))
+                                            (call-with-values
+                                              (lambda ()
+                                                (parse-add-spec spec))
+                                              (lambda (url subpath ref)
+                                                (catch #t
+                                                  (lambda ()
+                                                    (geis-pkg-install! url subpath #:ref ref #:scope scope #:workspace ws)
+                                                    (geis-manager-refresh! st)
+                                                    (set-geis-manager-status-message! st (format #f "Installed ~a" spec)))
+                                                  (lambda (k . args)
+                                                    (set-geis-manager-status-message! st (format #f "Install failed: ~a ~s" k args)))))))))))
+                (overlay-push-child-modal! key-ctx dlg))
               'handled)
             ((eqv? ch #\d)
               (when entry
                 (let ((fid (entry-fid entry)))
                   (if (member fid %core-protected-geasa)
                     (set-geis-manager-status-message! st "Core geis cannot be removed")
-                    (let ((dlg (make-confirm-dialog
-                                 #:title "Remove Geis"
-                                 #:message (format #f "Remove ~a from ~a scope?" fid scope)
-                                 #:confirm-label "Remove"
-                                 #:cancel-label "Cancel"
-                                 #:danger? #t
-                                 #:on-confirm
-                                 (lambda ()
-                                   (catch #t
-                                     (lambda ()
-                                       (geis-pkg-remove! fid #:scope scope #:workspace ws)
-                                       (geis-manager-refresh! st)
-                                       (set-geis-manager-status-message! st (format #f "Removed ~a" fid)))
-                                     (lambda (k . _args)
-                                       (set-geis-manager-status-message! st (format #f "Remove failed: ~a" k))))))))
-                      (push-child-modal! key-ctx dlg)))))
+                    (let
+                        ((dlg
+                           (make-confirm-dialog #:title
+                                                "Remove Geis"
+                                                #:message
+                                                (format #f "Remove ~a from ~a scope?" fid scope)
+                                                #:confirm-label
+                                                "Remove"
+                                                #:cancel-label
+                                                "Cancel"
+                                                #:danger?
+                                                #t
+                                                #:on-confirm
+                                                (lambda ()
+                                                  (catch #t
+                                                    (lambda ()
+                                                      (geis-pkg-remove! fid #:scope scope #:workspace ws)
+                                                      (geis-manager-refresh! st)
+                                                      (set-geis-manager-status-message! st (format #f "Removed ~a" fid)))
+                                                    (lambda (k . _args)
+                                                      (set-geis-manager-status-message! st (format #f "Remove failed: ~a" k))))))))
+                      (overlay-push-child-modal! key-ctx dlg)))))
               'handled)
             ((or (eqv? ch #\newline) (eqv? ch #\return) (eq? ch 'enter))
               (set-modal-show-detail?! ov (not (modal-show-detail? ov)))

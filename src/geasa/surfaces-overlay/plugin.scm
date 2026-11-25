@@ -6,12 +6,16 @@
 ;;; footer, declarative keymap dispatch, click hit-testing, and extension slots.
 
 (define-module (geasa surfaces-overlay plugin)
-               #:use-module (geasa foundation-util plugin)
-               #:use-module (geasa surfaces-widgets plugin)
-               #:use-module (srfi srfi-1)
-               #:use-module (srfi srfi-9)
-               #:export (<overlay>
-                          make-overlay
+               #:use-module
+               (geasa foundation-util plugin)
+               #:use-module
+               (geasa surfaces-widgets plugin)
+               #:use-module
+               (srfi srfi-1)
+               #:use-module
+               (srfi srfi-9)
+               #:export
+               (<overlay> make-overlay
                           overlay?
                           overlay-kind
                           overlay-data
@@ -53,7 +57,8 @@
                           overlay-stack-handle-key
                           overlay-stack-handle-click
                           make-confirm-dialog
-                          make-input-dialog))
+                          make-input-dialog
+                          overlay-push-child-modal!))
 
 ;;;
 ;;; Core <overlay> Protocol
@@ -643,6 +648,17 @@ WIDTH and HEIGHT may be integers or fractions in (0, 1]. ANCHOR may be 'center,
         (and (overlay-stack? stack)
              (pair? (overlay-stack-modals stack))
              (car (overlay-stack-modals stack))))
+
+(define (overlay-push-child-modal! key-ctx dlg)
+        "Push a child modal DLG using KEY-CTX's push-modal! callback or
+overlay-stack. Returns #t if pushed, #f otherwise."
+        (let
+            ((push-fn (assq-ref key-ctx 'push-modal!))
+             (stack (assq-ref key-ctx 'overlay-stack)))
+          (cond
+            ((procedure? push-fn) (push-fn dlg) #t)
+            ((overlay-stack? stack) (overlay-stack-push-modal! stack dlg) #t)
+            (else #f))))
 
 (define (overlay-stack-add-floating! stack ov)
         "Add passive floating overlay OV to STACK (no-op if already present)."
