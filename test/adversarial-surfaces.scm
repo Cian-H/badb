@@ -6,36 +6,68 @@
 ;;; 3. TUI State & Engine: (geasa surfaces-tui plugin), (geasa surfaces-tui nc)
 
 (define-module (test adversarial-surfaces)
-               #:use-module (srfi srfi-64)
-               #:use-module (srfi srfi-1)
-               #:use-module (srfi srfi-9)
-               #:use-module (ice-9 rdelim)
-               #:use-module (ice-9 format)
-               #:use-module (ice-9 popen)
-               #:use-module (ice-9 optargs)
-               #:use-module (badb main)
-               #:use-module (geasa foundation-config plugin)
-               #:use-module (badb surfaces cli)
-               #:use-module (geasa surfaces-theme plugin)
-               #:use-module (geasa surfaces-tui plugin))
+               #:use-module
+               (srfi srfi-64)
+               #:use-module
+               (srfi srfi-1)
+               #:use-module
+               (srfi srfi-9)
+               #:use-module
+               (ice-9 rdelim)
+               #:use-module
+               (ice-9 format)
+               #:use-module
+               (ice-9 popen)
+               #:use-module
+               (ice-9 optargs)
+               #:use-module
+               (badb main)
+               #:use-module
+               (badb version)
+               #:use-module
+               (geasa foundation-config plugin)
+               #:use-module
+               (badb surfaces cli)
+               #:use-module
+               (geasa surfaces-theme plugin)
+               #:use-module
+               (geasa surfaces-tui plugin))
 
 (test-begin "adversarial-surfaces")
 
 ;; Helper to run a command and capture exit code, stdout, and stderr
 (define (run-cmd-capture cmd-str)
-        (let* ((tmp-out (string-append "/tmp/badb-challenger-out-" (number->string (getpid)) "-" (number->string (random 1000000))))
-               (tmp-err (string-append "/tmp/badb-challenger-err-" (number->string (getpid)) "-" (number->string (random 1000000))))
-               (full-cmd (string-append cmd-str " > " tmp-out " 2> " tmp-err))
-               (status (status:exit-val (system full-cmd)))
-               (stdout (if (file-exists? tmp-out)
-                         (call-with-input-file tmp-out read-string)
-                         ""))
-               (stderr (if (file-exists? tmp-err)
-                         (call-with-input-file tmp-err read-string)
-                         "")))
-          (when (file-exists? tmp-out) (delete-file tmp-out))
-          (when (file-exists? tmp-err) (delete-file tmp-err))
-          (values status (or stdout "") (or stderr ""))))
+        (let*
+            ((pid-s (number->string (getpid)))
+             (tmp-out
+               (string-append "/tmp/badb-challenger-out-"
+                              pid-s
+                              "-"
+                              (number->string (random 1000000))))
+             (tmp-err
+               (string-append "/tmp/badb-challenger-err-"
+                              pid-s
+                              "-"
+                              (number->string (random 1000000))))
+             (full-cmd (string-append cmd-str " > " tmp-out " 2> " tmp-err)))
+          (dynamic-wind
+            (lambda ()
+              #t)
+            (lambda ()
+              (let
+                  ((status (status:exit-val (system full-cmd)))
+                   (stdout
+                     (if (file-exists? tmp-out)
+                       (call-with-input-file tmp-out read-string)
+                       ""))
+                   (stderr
+                     (if (file-exists? tmp-err)
+                       (call-with-input-file tmp-err read-string)
+                       "")))
+                (values status (or stdout "") (or stderr ""))))
+            (lambda ()
+              (when (file-exists? tmp-out) (delete-file tmp-out))
+              (when (file-exists? tmp-err) (delete-file tmp-err))))))
 
 ;;; =========================================================================
 ;;; 1. CLI PARSING & ROOT LAUNCHER STRESS TESTING
@@ -95,14 +127,14 @@
                          (call-with-values
                            (lambda ()
                              (run-cmd-capture "./scripts/badb --version"))
-                           (lambda (status out err)
-                             (and (= status 0) (string-contains out "badb 0.1.0")))))
+                           (lambda (status out _err)
+                             (and (= status 0) (string-contains out (string-append "badb " (badb-version)))))))
             (test-assert "cli-short-version-flag-succeeds"
                          (call-with-values
                            (lambda ()
                              (run-cmd-capture "./scripts/badb -V"))
-                           (lambda (status out err)
-                             (and (= status 0) (string-contains out "badb 0.1.0")))))
+                           (lambda (status out _err)
+                             (and (= status 0) (string-contains out (string-append "badb " (badb-version)))))))
             ;; --- 1.3 Subcommand: geis handling ---
             (test-assert "cli-geis-bare-prints-usage-exit-0"
                          (call-with-values
@@ -158,9 +190,10 @@
               (call-with-values
                 (lambda ()
                   (run-cmd-capture "./scripts/badb geis invalid_geis_subcommand_99"))
-                (lambda (status out err)
+                (lambda (status _out err)
                   (and (= status 1)
-                       (string-contains err "Unknown geis subcommand: invalid_geis_subcommand_99")))))
+                       (string-contains err
+                                        "Error: unknown geis subcommand 'invalid_geis_subcommand_99'")))))
             ;; --- 1.4 Non-existent config environment resilience ---
             (test-assert
               "cli-resilient-under-nonexistent-badb-config"
@@ -168,8 +201,8 @@
                 (lambda ()
                   (run-cmd-capture
                     "BADB_CONFIG=/non/existent/path/never/ever.conf ./scripts/badb --version"))
-                (lambda (status out err)
-                  (and (= status 0) (string-contains out "badb 0.1.0")))))
+                (lambda (status out _err)
+                  (and (= status 0) (string-contains out (string-append "badb " (badb-version)))))))
             ;; --- 1.5 Color presentation & NO_COLOR / FORCE_COLOR conventions ---
             (test-assert
               "cli-color-forced-with-force-color-1"
@@ -227,8 +260,7 @@
                   (and (string-contains b "\x1b[1m")
                        (string-contains c "\x1b[36m")
                        (string-contains g "\x1b[32m")
-                       (string-contains r "\x1b[31m")))))
-            )
+                       (string-contains r "\x1b[31m"))))))
 
 ;;; =========================================================================
 ;;; 2. THEME & COLOR PROFILE ADVERSARIAL STRESS TESTING

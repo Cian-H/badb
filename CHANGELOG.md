@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.11.25.6] - 2026-11-25
+## [2026.11.25.7] - 2026-11-25
 
 ### Bug Fixes
 
@@ -31,6 +31,7 @@ All notable changes to `badb` will be documented in this file.
 - *(kernel)* Ensure atomic transaction journaling and safe patch staging
 - *(security)* Harden shell guardrails, geis bundle validation, and handoff policy
 - *(capabilities)* Fix LSP stdio binary framing and code-nav symbol and memory safety
+- *(surfaces-tui)* Fix action callbacks and optimize widget and transcript rendering
 
 ### CI
 

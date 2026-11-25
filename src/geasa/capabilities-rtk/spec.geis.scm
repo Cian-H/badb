@@ -51,3 +51,4 @@
               (test-assert "rtk_gain registered" (procedure? (registry-lookup reg "rtk_gain")))))
 
 (spec-end)
+(spec-exit)

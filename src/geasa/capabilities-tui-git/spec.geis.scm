@@ -44,3 +44,4 @@
                         (git-merge-tui! (lambda (args) "unexpected") '())))
 
 (spec-end)
+(spec-exit)

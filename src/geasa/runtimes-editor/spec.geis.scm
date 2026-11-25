@@ -88,3 +88,4 @@
                                   (string-contains out "edited draft"))))))
 
 (spec-end)
+(spec-exit)

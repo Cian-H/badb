@@ -34,3 +34,4 @@
                          (string? (expand-macros "@@@ @@file: @nope"))))
 
 (spec-end)
+(spec-exit)

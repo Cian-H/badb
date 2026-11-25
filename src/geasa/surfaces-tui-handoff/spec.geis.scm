@@ -55,4 +55,4 @@
                                               (values #t 0)))
                 (procedure? (registry-lookup reg "tui_handoff")))))
 
-(spec-end)
+(spec-end)(spec-exit)
