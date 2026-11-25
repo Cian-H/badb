@@ -1,13 +1,23 @@
 ;;; test-rollback.scm — Tests for Transactional Time-Travel & Rollback (geasa runtimes-rollback plugin)
 
-(define-module (test test-rollback)
-               #:use-module (srfi srfi-64)
-               #:use-module (badb spec)
-               #:use-module (srfi srfi-1)
-               #:use-module (ice-9 rdelim)
-               #:use-module (badb kernel registry)
-               #:use-module (badb kernel journal)
-               #:use-module (geasa runtimes-rollback plugin))
+(define-module (test test-rollback) #:use-module
+               (srfi srfi-64)
+               #:use-module
+               (badb spec)
+               #:use-module
+               (srfi srfi-1)
+               #:use-module
+               (ice-9 rdelim)
+               #:use-module
+               (rnrs io ports)
+               #:use-module
+               (rnrs bytevectors)
+               #:use-module
+               (badb kernel registry)
+               #:use-module
+               (badb kernel journal)
+               #:use-module
+               (geasa runtimes-rollback plugin))
 
 (spec-begin "runtimes-rollback")
 
@@ -184,6 +194,48 @@
                              (string-contains (call-with-input-file main-file read-line) "'original"))
                 (test-assert "newly-created.scm removed on full-scan rollback"
                              (not (file-exists? untracked-new)))))
+            (teardown-test-env!))
+
+(test-group "rollback-binary-files"
+            (setup-test-env!)
+            (let*
+                ((mgr (make-rollback-manager #:workspace-dir %test-ws))
+                 (bin-rel "assets/blob.bin")
+                 (bin-file (string-append %test-ws "/" bin-rel))
+                 (orig-bytes (u8-list->bytevector '(0 255 128 1 254 127 0 42)))
+                 (_ (mkdir (string-append %test-ws "/assets")))
+                 (_2
+                   (call-with-output-file bin-file
+                                          (lambda (p)
+                                            (put-bytevector p orig-bytes))
+                                          #:binary
+                                          #t))
+                 (chkpt (create-checkpoint! mgr "binary checkpoint" #:files (list bin-rel))))
+              ;; 1. Mutate binary file and rollback
+              (call-with-output-file bin-file
+                                     (lambda (p)
+                                       (put-bytevector p (u8-list->bytevector '(9 8 7))))
+                                     #:binary
+                                     #t)
+              (rollback-to-checkpoint! mgr (checkpoint-id chkpt))
+              (let
+                  ((restored (call-with-input-file bin-file get-bytevector-all #:binary #t)))
+                (test-assert
+                  "mutated binary file is restored byte-for-byte"
+                  (and (bytevector? restored) (bytevector=? restored orig-bytes))))
+              ;; 2. Delete binary file and rollback from reloaded disk checkpoint
+              (delete-file bin-file)
+              (let*
+                  ((reloaded (make-rollback-manager #:workspace-dir %test-ws))
+                   (res (rollback-to-checkpoint! reloaded (checkpoint-id chkpt)))
+                   (restored2 (call-with-input-file bin-file get-bytevector-all #:binary #t)))
+                (test-equal
+                  "reloaded rollback status is rolled_back"
+                  "rolled_back"
+                  (assoc-ref res 'status))
+                (test-assert
+                  "deleted binary file is restored byte-for-byte after reload"
+                  (and (bytevector? restored2) (bytevector=? restored2 orig-bytes)))))
             (teardown-test-env!))
 
 (spec-end)

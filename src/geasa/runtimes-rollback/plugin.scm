@@ -19,6 +19,10 @@
                #:use-module
                (json)
                #:use-module
+               (rnrs io ports)
+               #:use-module
+               (rnrs bytevectors)
+               #:use-module
                (srfi srfi-1)
                #:use-module
                (srfi srfi-9)
@@ -58,13 +62,43 @@
 ;;; Filesystem Helpers
 ;;;
 (define (read-file-content path)
-        "Read the entire content of PATH as string, or #f if unreadable/non-existent/binary."
+        "Read the entire content of PATH as a bytevector, or #f if unreadable/non-existent."
         (and (file-exists? path)
              (not (file-is-directory? path))
-             (let ((s (file->string path)))
-               (and (string? s) (not (string-index s #\nul)) s))))
+             (catch #t
+               (lambda ()
+                 (call-with-input-file path
+                                       (lambda (port)
+                                         (let ((bv (get-bytevector-all port)))
+                                           (if (eof-object? bv)
+                                             (make-bytevector 0)
+                                             bv)))
+                                       #:binary
+                                       #t))
+               (lambda _
+                 #f))))
 
-(define write-file-content string->file)
+(define (write-file-content path content)
+        "Write CONTENT (bytevector or string) to PATH byte-accurately, creating parent dirs."
+        (ensure-parent-directory! path)
+        (cond
+          ((bytevector? content)
+            (call-with-output-file path
+                                   (lambda (port)
+                                     (put-bytevector port content))
+                                   #:binary
+                                   #t))
+          ((string? content) (string->file path content))
+          (else #f)))
+
+(define (file-content=? a b)
+        "Compare two file contents (bytevectors or strings) for equality."
+        (cond
+          ((and (bytevector? a) (bytevector? b)) (bytevector=? a b))
+          ((and (string? a) (string? b)) (string=? a b))
+          ((and (bytevector? a) (string? b)) (bytevector=? a (string->utf8 b)))
+          ((and (string? a) (bytevector? b)) (bytevector=? (string->utf8 a) b))
+          (else #f)))
 
 ;;;
 ;;; Data Records
@@ -98,48 +132,71 @@
 
 (define (load-persisted-checkpoints storage-dir)
         "Load persisted <checkpoint> records from STORAGE-DIR JSON files if present."
-        (if (and storage-dir (file-exists? storage-dir) (file-is-directory? storage-dir))
+        (if
+            (and storage-dir (file-exists? storage-dir) (file-is-directory? storage-dir))
           (catch #t
             (lambda ()
-              (let* ((stream (opendir storage-dir))
-                     (entries (let loop ((acc '()))
-                                        (let ((e (readdir stream)))
-                                          (if (eof-object? e)
-                                            (begin (closedir stream) (sort acc string>?))
-                                            (loop (cons e acc)))))))
+              (let*
+                  ((stream (opendir storage-dir))
+                   (entries
+                     (let loop
+                       ((acc '()))
+                       (let ((e (readdir stream)))
+                         (if (eof-object? e)
+                           (begin (closedir stream) (sort acc string>?))
+                           (loop (cons e acc)))))))
                 (filter-map
                   (lambda (fname)
                     (and (string-suffix? ".json" fname)
                          (catch #t
                            (lambda ()
-                             (let* ((full (string-append storage-dir "/" fname))
-                                    (parsed (call-with-input-file full json->scm))
-                                    (id (assoc-ref parsed "id"))
-                                    (desc (or (assoc-ref parsed "description") ""))
-                                    (ts (assoc-ref parsed "timestamp"))
-                                    (full-scan? (and (assoc-ref parsed "full-scan") #t))
-                                    (raw-files (assoc-ref parsed "files"))
-                                    (files-list (cond
-                                                  ((vector? raw-files) (vector->list raw-files))
-                                                  ((list? raw-files) raw-files)
-                                                  (else '())))
-                                    (file-snaps
-                                      (filter-map
-                                        (lambda (item)
-                                          (and (list? item)
-                                               (let ((p (assoc-ref item "path"))
-                                                     (ex (assoc-ref item "existed"))
-                                                     (ct (assoc-ref item "content")))
-                                                 (and p (cons p (cons (and ex #t) (and ex ct)))))))
-                                        files-list)))
+                             (let*
+                                 ((full (string-append storage-dir "/" fname))
+                                  (parsed (call-with-input-file full json->scm))
+                                  (id (assoc-ref parsed "id"))
+                                  (desc (or (assoc-ref parsed "description") ""))
+                                  (ts (assoc-ref parsed "timestamp"))
+                                  (full-scan? (and (assoc-ref parsed "full-scan") #t))
+                                  (raw-files (assoc-ref parsed "files"))
+                                  (files-list
+                                    (cond
+                                      ((vector? raw-files) (vector->list raw-files))
+                                      ((list? raw-files) raw-files)
+                                      (else '())))
+                                  (file-snaps
+                                    (filter-map
+                                      (lambda (item)
+                                        (and (list? item)
+                                             (let*
+                                                 ((p (assoc-ref item "path"))
+                                                  (ex (and (assoc-ref item "existed") #t))
+                                                  (enc (assoc-ref item "encoding"))
+                                                  (ct (assoc-ref item "content"))
+                                                  (decoded
+                                                    (cond
+                                                      ((not ex) #f)
+                                                      ((and (equal? enc "u8-list") (or (vector? ct) (list? ct)))
+                                                        (u8-list->bytevector
+                                                          (if (vector? ct)
+                                                            (vector->list ct)
+                                                            ct)))
+                                                      (else ct))))
+                                               (and p (cons p (cons ex decoded))))))
+                                      files-list)))
                                (and id
-                                    (make-checkpoint id desc
-                                                     #:timestamp ts
-                                                     #:files file-snaps
-                                                     #:full-scan? full-scan?))))
-                           (lambda _ #f))))
+                                    (make-checkpoint id
+                                                     desc
+                                                     #:timestamp
+                                                     ts
+                                                     #:files
+                                                     file-snaps
+                                                     #:full-scan?
+                                                     full-scan?))))
+                           (lambda _
+                             #f))))
                   entries)))
-            (lambda _ '()))
+            (lambda _
+              '()))
           '()))
 
 (define* (make-rollback-manager #:key
@@ -205,92 +262,106 @@
           rel-path
           (string-append ws "/" rel-path)))
 
-(define* (create-checkpoint! mgr description #:key (files #f))
-         "Create a snapshot checkpoint of the specified FILES (or entire workspace if #f)
+(define*
+  (create-checkpoint! mgr description #:key (files #f))
+  "Create a snapshot checkpoint of the specified FILES (or entire workspace if #f)
 and active registry state. Persists metadata to disk and journal if configured."
-         (unless (rollback-manager? mgr)
-           (error "create-checkpoint!: expected <rollback-manager>" mgr))
-         (let*
-             ((ws (rollback-manager-workspace-dir mgr))
-              (reg (rollback-manager-registry mgr))
-              (jrn (rollback-manager-journal mgr))
-              (id (uuid->string (generate-uuid 'uuidv4)))
-              (full-scan? (not (list? files)))
-              (target-files
-                (cond
-                  ((list? files) files)
-                  (else (scan-text-files ws))))
-              (file-snapshots
-                (let ((hamt (make-hamt string-hash string=?)))
-                  (fold (lambda (rel-path acc)
-                          (let* ((full-path (resolve-workspace-path ws rel-path))
-                                 (existed? (file-exists? full-path))
-                                 (content (and existed? (read-file-content full-path))))
-                            (hamt-set acc rel-path (cons existed? content))))
-                        hamt
-                        target-files)))
-              (reg-state (snapshot-registry reg))
-              (chkpt
-                (make-checkpoint id
-                                 description
-                                 #:files
-                                 file-snapshots
-                                 #:registry-state
-                                 reg-state
-                                 #:full-scan?
-                                 full-scan?)))
-           ;; Prepend to in-memory checkpoint list
-           (set-rollback-manager-checkpoints! mgr
-                                              (cons chkpt (rollback-manager-checkpoints mgr)))
-           ;; Persist to disk (including file snapshots)
-           (let
-               ((chkpt-file (format #f "~a/~a.json" (rollback-manager-storage-dir mgr) id))
-                (files-count (if (hamt? file-snapshots) (hamt-size file-snapshots) (length file-snapshots)))
-                (registry-count (if (hamt? reg-state) (hamt-size reg-state) (length reg-state)))
-                (serialized-files
-                  (list->vector
-                    (if (hamt? file-snapshots)
-                      (hamt-fold (lambda (path file-data acc)
-                                   (let ((existed? (car file-data))
-                                         (content (cdr file-data)))
-                                     (cons `((path . ,path)
-                                             (existed . ,existed?)
-                                             (content . ,(or content "")))
-                                           acc)))
-                                 '()
-                                 file-snapshots)
-                      (map (lambda (entry)
-                             `((path . ,(car entry))
-                               (existed . ,(cadr entry))
-                               (content . ,(or (cddr entry) ""))))
-                           file-snapshots)))))
-             (catch #t
-               (lambda ()
-                 (ensure-parent-directory! chkpt-file)
-                 (call-with-output-file chkpt-file
-                                        (lambda (port)
-                                          (scm->json
-                                            `((id . ,id) (description . ,description)
-                                              (timestamp . ,(checkpoint-timestamp chkpt))
-                                              (full-scan . ,full-scan?)
-                                              (files-count . ,files-count)
-                                              (registry-count . ,registry-count)
-                                              (files . ,serialized-files))
-                                            port))))
-               (lambda _
-                 #f)))
-           ;; Record in Journal if present
-           (safe-journal-append! jrn
-                                 `((checkpoint . ,id)
-                                   (status . "checkpoint_created")
-                                   (feature-id . "rollback")
-                                   (details .
-                                            ((description . ,description)
-                                             (files-count .
-                                                          ,(if (hamt? file-snapshots)
-                                                             (hamt-size file-snapshots)
-                                                             (length file-snapshots)))))))
-           chkpt))
+  (unless (rollback-manager? mgr)
+    (error "create-checkpoint!: expected <rollback-manager>" mgr))
+  (let*
+      ((ws (rollback-manager-workspace-dir mgr))
+       (reg (rollback-manager-registry mgr))
+       (jrn (rollback-manager-journal mgr))
+       (id (uuid->string (generate-uuid 'uuidv4)))
+       (full-scan? (not (list? files)))
+       (target-files
+         (cond
+           ((list? files) files)
+           (else (scan-text-files ws))))
+       (file-snapshots
+         (let ((hamt (make-hamt string-hash string=?)))
+           (fold
+             (lambda (rel-path acc)
+               (let*
+                   ((full-path (resolve-workspace-path ws rel-path))
+                    (existed? (file-exists? full-path))
+                    (content (and existed? (read-file-content full-path))))
+                 (hamt-set acc rel-path (cons existed? content))))
+             hamt
+             target-files)))
+       (reg-state (snapshot-registry reg))
+       (chkpt
+         (make-checkpoint id
+                          description
+                          #:files
+                          file-snapshots
+                          #:registry-state
+                          reg-state
+                          #:full-scan?
+                          full-scan?)))
+    ;; Prepend to in-memory checkpoint list
+    (set-rollback-manager-checkpoints! mgr
+                                       (cons chkpt (rollback-manager-checkpoints mgr)))
+    ;; Persist to disk (including file snapshots)
+    (let
+        ((chkpt-file (format #f "~a/~a.json" (rollback-manager-storage-dir mgr) id))
+         (files-count
+           (if (hamt? file-snapshots)
+             (hamt-size file-snapshots)
+             (length file-snapshots)))
+         (registry-count
+           (if (hamt? reg-state)
+             (hamt-size reg-state)
+             (length reg-state)))
+         (serialized-files
+           (list->vector
+             (let
+                 ((encode-entry
+                    (lambda (path existed? content)
+                      (cond
+                        ((not existed?) `((path . ,path) (existed . #f) (content . "")))
+                        ((bytevector? content)
+                          `((path . ,path) (existed . #t)
+                            (encoding . "u8-list")
+                            (content . ,(list->vector (bytevector->u8-list content)))))
+                        (else `((path . ,path) (existed . #t) (content . ,(or content ""))))))))
+               (if (hamt? file-snapshots)
+                 (hamt-fold
+                   (lambda (path file-data acc)
+                     (cons (encode-entry path (car file-data) (cdr file-data)) acc))
+                   '()
+                   file-snapshots)
+                 (map
+                   (lambda (entry)
+                     (encode-entry (car entry) (cadr entry) (cddr entry)))
+                   file-snapshots))))))
+      (catch #t
+        (lambda ()
+          (ensure-parent-directory! chkpt-file)
+          (call-with-output-file chkpt-file
+                                 (lambda (port)
+                                   (scm->json
+                                     `((id . ,id) (description . ,description)
+                                       (timestamp . ,(checkpoint-timestamp chkpt))
+                                       (full-scan . ,full-scan?)
+                                       (files-count . ,files-count)
+                                       (registry-count . ,registry-count)
+                                       (files . ,serialized-files))
+                                     port))))
+        (lambda _
+          #f)))
+    ;; Record in Journal if present
+    (safe-journal-append! jrn
+                          `((checkpoint . ,id)
+                            (status . "checkpoint_created")
+                            (feature-id . "rollback")
+                            (details .
+                                     ((description . ,description)
+                                      (files-count .
+                                                   ,(if (hamt? file-snapshots)
+                                                      (hamt-size file-snapshots)
+                                                      (length file-snapshots)))))))
+    chkpt))
 
 ;;;
 ;;; Checkpoint Queries
@@ -335,74 +406,87 @@ and active registry state. Persists metadata to disk and journal if configured."
                           (registry-attach! reg f-id impl #:metadata meta)))
                       saved-state))))
 
-(define (rollback-to-checkpoint! mgr checkpoint-id)
-        "Rollback workspace files and kernel registry to the state at CHECKPOINT-ID.
+(define
+  (rollback-to-checkpoint! mgr checkpoint-id)
+  "Rollback workspace files and kernel registry to the state at CHECKPOINT-ID.
 Returns an alist describing restoration results."
-        (unless (rollback-manager? mgr)
-          (error "rollback-to-checkpoint!: expected <rollback-manager>" mgr))
-        (let ((chkpt (get-checkpoint mgr checkpoint-id)))
-          (if chkpt
-            (let* ((ws (rollback-manager-workspace-dir mgr))
-                   (reg (rollback-manager-registry mgr))
-                   (jrn (rollback-manager-journal mgr))
-                   (restored-files '())
-                   (removed-files '()))
-              ;; 1. Restore files recorded in checkpoint
-              (let* ((files-hamt (checkpoint-files chkpt))
-                     (files-list (if (hamt? files-hamt)
-                                   (hamt-fold (lambda (k v acc) (cons (cons k v) acc)) '() files-hamt)
-                                   files-hamt)))
-                (for-each
-                  (lambda (entry)
-                    (let* ((rel-path (car entry))
-                           (file-data (cdr entry))
-                           (existed? (car file-data))
-                           (content (cdr file-data))
-                           (full-path (resolve-workspace-path ws rel-path)))
-                      (cond
-                        (existed?
-                          (unless (and (file-exists? full-path)
-                                       (let ((cur (read-file-content full-path)))
-                                         (and cur (string=? cur content))))
-                            (write-file-content full-path content))
-                          (set! restored-files (cons rel-path restored-files)))
-                        (else
-                          ;; File didn't exist at checkpoint: delete if it was created
-                          (when (file-exists? full-path)
-                            (delete-file full-path)
-                            (set! removed-files (cons rel-path removed-files)))))))
-                  files-list))
-              ;; 1b. If checkpoint was a full workspace scan, remove any newly created files
-              (when (checkpoint-full-scan? chkpt)
-                (let ((files-data (checkpoint-files chkpt)))
-                  (for-each
-                    (lambda (cur-rel)
-                      (let ((in-chkpt? (if (hamt? files-data)
-                                         (hamt-ref files-data cur-rel #f)
-                                         (assoc cur-rel files-data))))
-                        (unless in-chkpt?
-                          (let ((full-path (resolve-workspace-path ws cur-rel)))
-                            (when (file-exists? full-path)
-                              (delete-file full-path)
-                              (set! removed-files (cons cur-rel removed-files)))))))
-                    (scan-text-files ws))))
-              ;; 2. Restore Registry
-              (restore-registry! reg (checkpoint-registry-state chkpt))
-              ;; 3. Log to Journal
-              (safe-journal-append! jrn
-                                    `((checkpoint . ,checkpoint-id)
-                                      (status . "rolled_back")
-                                      (feature-id . "rollback")
-                                      (details . ((description . ,(checkpoint-description chkpt))
-                                                  (restored-count . ,(length restored-files))
-                                                  (removed-count . ,(length removed-files))))))
-              `((status . "rolled_back")
-                (checkpoint-id . ,checkpoint-id)
-                (description . ,(checkpoint-description chkpt))
-                (restored-files . ,(reverse restored-files))
-                (removed-files . ,(reverse removed-files))))
-            `((status . "error")
-              (error . ,(format #f "Checkpoint '~a' not found" checkpoint-id))))))
+  (unless (rollback-manager? mgr)
+    (error "rollback-to-checkpoint!: expected <rollback-manager>" mgr))
+  (let ((chkpt (get-checkpoint mgr checkpoint-id)))
+    (if chkpt
+      (let*
+          ((ws (rollback-manager-workspace-dir mgr))
+           (reg (rollback-manager-registry mgr))
+           (jrn (rollback-manager-journal mgr))
+           (restored-files '())
+           (removed-files '()))
+        ;; 1. Restore files recorded in checkpoint
+        (let*
+            ((files-hamt (checkpoint-files chkpt))
+             (files-list
+               (if (hamt? files-hamt)
+                 (hamt-fold
+                   (lambda (k v acc)
+                     (cons (cons k v) acc))
+                   '()
+                   files-hamt)
+                 files-hamt)))
+          (for-each
+            (lambda (entry)
+              (let*
+                  ((rel-path (car entry)) (file-data (cdr entry))
+                   (existed? (car file-data))
+                   (content (cdr file-data))
+                   (full-path (resolve-workspace-path ws rel-path)))
+                (cond
+                  (existed?
+                    (unless
+                        (and (file-exists? full-path)
+                             (let ((cur (read-file-content full-path)))
+                               (and cur (file-content=? cur content))))
+                      (write-file-content full-path content))
+                    (set! restored-files (cons rel-path restored-files)))
+                  (else
+                    ;; File didn't exist at checkpoint: delete if it was created
+                    (when (file-exists? full-path)
+                      (delete-file full-path)
+                      (set! removed-files (cons rel-path removed-files)))))))
+            files-list))
+        ;; 1b. If checkpoint was a full workspace scan, remove any newly created files
+        (when (checkpoint-full-scan? chkpt)
+          (let ((files-data (checkpoint-files chkpt)))
+            (for-each
+              (lambda (cur-rel)
+                (let
+                    ((in-chkpt?
+                       (if (hamt? files-data)
+                         (hamt-ref files-data cur-rel #f)
+                         (assoc cur-rel files-data))))
+                  (unless in-chkpt?
+                    (let
+                        ((full-path (resolve-workspace-path ws cur-rel)))
+                      (when (file-exists? full-path)
+                        (delete-file full-path)
+                        (set! removed-files (cons cur-rel removed-files)))))))
+              (scan-text-files ws))))
+        ;; 2. Restore Registry
+        (restore-registry! reg (checkpoint-registry-state chkpt))
+        ;; 3. Log to Journal
+        (safe-journal-append! jrn
+                              `((checkpoint . ,checkpoint-id)
+                                (status . "rolled_back")
+                                (feature-id . "rollback")
+                                (details .
+                                         ((description . ,(checkpoint-description chkpt))
+                                          (restored-count . ,(length restored-files))
+                                          (removed-count . ,(length removed-files))))))
+        `((status . "rolled_back")
+          (checkpoint-id . ,checkpoint-id)
+          (description . ,(checkpoint-description chkpt))
+          (restored-files . ,(reverse restored-files))
+          (removed-files . ,(reverse removed-files))))
+      `((status . "error")
+        (error . ,(format #f "Checkpoint '~a' not found" checkpoint-id))))))
 
 (define (rollback-latest! mgr)
         "Rollback to the most recent checkpoint."
