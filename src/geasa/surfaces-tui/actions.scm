@@ -1560,133 +1560,227 @@
                    (tui-add-err-msg! st (format #f "Test error: ~a ~s" k a))))
                (set-tui-status-text! st "READY")))
 
-(define (tui-handle-command! st cmd-pair hooks)
-        "Dispatch parsed slash command CMD-PAIR on ST."
-        (let*
-            ((cmd (resolve-command-alias (car cmd-pair)))
-             (arg (cdr cmd-pair))
-             (cfg (tui-cfg st))
-             (reg (tui-reg st))
-             (jrn (tui-jrn st))
-             (nref (tui-nref st))
-             (stdscr (tui-stdscr st))
-             (getch (and nref (nref 'getch)))
-             (add-sys!
-               (lambda (m)
-                 (tui-add-sys-msg! st m)))
-             (add-err!
-               (lambda (m)
-                 (tui-add-err-msg! st m)))
-             (format-git-diff-output (assq-ref hooks 'format-git-diff-output))
-             (render-ncvisual-overlay! (assq-ref hooks 'render-ncvisual-overlay!)))
-          (cond
-            ((string=? cmd "help") (tui-add-sys-msg! st %tui-help-message))
-            ((or (string=? cmd "commands") (string=? cmd "menu"))
-              (tui-set-active-menu! st (make-commands-root-menu)))
-            ((string=? cmd "keys") (tui-open-command-palette! st hooks 'keybindings))
-            ((string=? cmd "notifications") (tui-open-notifications-modal! st))
-            ((string=? cmd "sessions") (tui-open-session-browser-modal! st 'sessions))
-            ((string=? cmd "agents") (tui-open-agent-monitor-modal! st))
-            ((string=? cmd "drawer")
+(define %tui-command-dispatch-table
+        `(("help" .
+           ,(lambda (st _arg _hooks)
+              (tui-add-sys-msg! st %tui-help-message)))
+          ("commands" .
+           ,(lambda (st _arg _hooks)
+              (tui-set-active-menu! st (make-commands-root-menu))))
+          ("menu" .
+           ,(lambda (st _arg _hooks)
+              (tui-set-active-menu! st (make-commands-root-menu))))
+          ("keys" .
+           ,(lambda (st _arg hooks)
+              (tui-open-command-palette! st hooks 'keybindings)))
+          ("notifications" .
+           ,(lambda (st _arg _hooks)
+              (tui-open-notifications-modal! st)))
+          ("sessions" .
+           ,(lambda (st _arg _hooks)
+              (tui-open-session-browser-modal! st 'sessions)))
+          ("agents" .
+           ,(lambda (st _arg _hooks)
+              (tui-open-agent-monitor-modal! st)))
+          ("drawer" .
+           ,(lambda (st arg _hooks)
               (let
                   ((sub (string-downcase (string-trim-both (or arg "")))))
                 (if (member sub '("next" "cycle"))
                   (tui-cycle-drawer-panel! st)
-                  (tui-toggle-drawer! st))))
-            ((string=? cmd "todo")
+                  (tui-toggle-drawer! st)))))
+          ("todo" .
+           ,(lambda (st arg _hooks)
               (call-with-values
                 (lambda ()
                   (handle-todo-command! (tui-active-todo-list st) arg))
                 (lambda (updated txt)
                   (set-tui-active-todo-list! st updated)
-                  (tui-add-sys-msg! st txt))))
-            ((string=? cmd "diff")
-              (if (string-null? (string-trim-both (or arg "")))
-                (tui-open-diff-review-modal! st)
-                (tui-add-sys-msg! st
-                                  (if format-git-diff-output
-                                    (format-git-diff-output arg)
-                                    ""))))
-            ((string=? cmd "edit") (handle-edit-cmd! st arg))
-            ((string=? cmd "guardrail") (handle-guardrail-cmd! st arg))
-            ((string=? cmd "copy") (handle-copy-cmd! st arg))
-            ((string=? cmd "fold") (handle-fold-cmd! st arg))
-            ((string=? cmd "find") (handle-find-cmd! st arg))
-            ((string=? cmd "compact") (handle-compact-cmd! st arg))
-            ((string=? cmd "resume") (handle-resume-cmd! st arg))
-            ((string=? cmd "checkpoint") (handle-checkpoint-cmd! st arg))
-            ((string=? cmd "rollback") (handle-rollback-cmd! st arg))
-            ((string=? cmd "fork") (handle-fork-cmd! st arg))
-            ((string=? cmd "replay") (handle-replay-cmd! st arg))
-            ((string=? cmd "rules") (tui-add-sys-msg! st (format-rules-and-tree (getcwd))))
-            ((string=? cmd "geis") (handle-geis-cmd! st arg hooks))
-            ((string=? cmd "context")
-              (handle-context-cmd! st arg add-sys! add-err! jrn reg))
-            ((string=? cmd "skills")
+                  (tui-add-sys-msg! st txt)))))
+          ("diff" .
+           ,(lambda (st arg hooks)
+              (let
+                  ((fmt (assq-ref hooks 'format-git-diff-output)))
+                (if (string-null? (string-trim-both (or arg "")))
+                  (tui-open-diff-review-modal! st)
+                  (tui-add-sys-msg! st
+                                    (if fmt
+                                      (fmt arg)
+                                      ""))))))
+          ("edit" .
+           ,(lambda (st arg _hooks)
+              (handle-edit-cmd! st arg)))
+          ("guardrail" .
+           ,(lambda (st arg _hooks)
+              (handle-guardrail-cmd! st arg)))
+          ("copy" .
+           ,(lambda (st arg _hooks)
+              (handle-copy-cmd! st arg)))
+          ("fold" .
+           ,(lambda (st arg _hooks)
+              (handle-fold-cmd! st arg)))
+          ("find" .
+           ,(lambda (st arg _hooks)
+              (handle-find-cmd! st arg)))
+          ("compact" .
+           ,(lambda (st arg _hooks)
+              (handle-compact-cmd! st arg)))
+          ("resume" .
+           ,(lambda (st arg _hooks)
+              (handle-resume-cmd! st arg)))
+          ("checkpoint" .
+           ,(lambda (st arg _hooks)
+              (handle-checkpoint-cmd! st arg)))
+          ("rollback" .
+           ,(lambda (st arg _hooks)
+              (handle-rollback-cmd! st arg)))
+          ("fork" .
+           ,(lambda (st arg _hooks)
+              (handle-fork-cmd! st arg)))
+          ("replay" .
+           ,(lambda (st arg _hooks)
+              (handle-replay-cmd! st arg)))
+          ("rules" .
+           ,(lambda (st _arg _hooks)
+              (tui-add-sys-msg! st (format-rules-and-tree (getcwd)))))
+          ("geis" .
+           ,(lambda (st arg hooks)
+              (handle-geis-cmd! st arg hooks)))
+          ("context" .
+           ,(lambda (st arg _hooks)
+              (handle-context-cmd! st
+                                   arg
+                                   (lambda (m)
+                                     (tui-add-sys-msg! st m))
+                                   (lambda (m)
+                                     (tui-add-err-msg! st m))
+                                   (tui-jrn st)
+                                   (tui-reg st))))
+          ("skills" .
+           ,(lambda (st arg _hooks)
               (if (string-null? (string-trim-both (or arg "")))
                 (tui-open-knowledge-browser-modal! st 'skills)
-                (execute-skills-subcommand! (tui-skill-reg st) arg add-sys! add-err!)))
-            ((string=? cmd "memories")
+                (execute-skills-subcommand! (tui-skill-reg st)
+                                            arg
+                                            (lambda (m)
+                                              (tui-add-sys-msg! st m))
+                                            (lambda (m)
+                                              (tui-add-err-msg! st m))))))
+          ("memories" .
+           ,(lambda (st arg _hooks)
               (if (string-null? (string-trim-both (or arg "")))
                 (tui-open-knowledge-browser-modal! st 'memories)
-                (execute-memories-subcommand! arg add-sys! add-err!)))
-            ((string=? cmd "usage") (handle-usage-cmd! st arg))
-            ((string=? cmd "models") (handle-models-cmd! st))
-            ((string=? cmd "model") (handle-model-cmd! st arg cfg))
-            ((string=? cmd "endpoint")
+                (execute-memories-subcommand! arg
+                                              (lambda (m)
+                                                (tui-add-sys-msg! st m))
+                                              (lambda (m)
+                                                (tui-add-err-msg! st m))))))
+          ("usage" .
+           ,(lambda (st arg _hooks)
+              (handle-usage-cmd! st arg)))
+          ("models" .
+           ,(lambda (st _arg _hooks)
+              (handle-models-cmd! st)))
+          ("model" .
+           ,(lambda (st arg _hooks)
+              (handle-model-cmd! st arg (tui-cfg st))))
+          ("endpoint" .
+           ,(lambda (st arg _hooks)
               (if (string-null? arg)
                 (tui-set-active-menu! st
                                       (make-menu "Endpoint"
-                                                 (endpoint-menu-items-for-config cfg)
+                                                 (endpoint-menu-items-for-config (tui-cfg st))
                                                  #:back-action
                                                  'back-to-slash))
-                (tui-set-endpoint-url! st arg "Endpoint updated to: ~a (saved to config)")))
-            ((string=? cmd "provider") (handle-provider-cmd! st arg))
-            ((string=? cmd "mcp")
+                (tui-set-endpoint-url! st arg "Endpoint updated to: ~a (saved to config)"))))
+          ("provider" .
+           ,(lambda (st arg _hooks)
+              (handle-provider-cmd! st arg)))
+          ("mcp" .
+           ,(lambda (st arg _hooks)
               (if (string-null? (string-trim-both (or arg "")))
                 (tui-open-mcp-modal! st)
-                (execute-mcp-subcommand! (tui-mcp-mgr st) arg add-sys! add-err!)))
-            ((string=? cmd "config")
+                (execute-mcp-subcommand! (tui-mcp-mgr st)
+                                         arg
+                                         (lambda (m)
+                                           (tui-add-sys-msg! st m))
+                                         (lambda (m)
+                                           (tui-add-err-msg! st m))))))
+          ("config" .
+           ,(lambda (st arg _hooks)
               (if (string-null? (string-trim-both (or arg "")))
                 (tui-open-config-modal! st)
-                (handle-config-cmd! st arg)))
-            ((string=? cmd "theme") (handle-theme-cmd! st arg))
-            ((string=? cmd "sh")
+                (handle-config-cmd! st arg))))
+          ("theme" .
+           ,(lambda (st arg _hooks)
+              (handle-theme-cmd! st arg)))
+          ("sh" .
+           ,(lambda (st arg _hooks)
               (if (string-null? arg)
                 (tui-add-sys-msg! st "Usage: /sh <command> (or !<command>)")
-                (begin (tui-add-cmd-msg! st arg) (tui-execute-shell! st arg))))
-            ((string=? cmd "eval")
+                (begin (tui-add-cmd-msg! st arg) (tui-execute-shell! st arg)))))
+          ("eval" .
+           ,(lambda (st arg _hooks)
               (if (string-null? arg)
                 (tui-add-sys-msg! st
                                   "Usage: /eval <scheme-code> (or ,<scheme-code> or (<scheme-code>))")
-                (begin (tui-add-scm-msg! st arg) (tui-execute-scheme! st arg))))
-            ((string=? cmd "features") (tui-add-sys-msg! st (format-features-list reg)))
-            ((string=? cmd "journal")
+                (begin (tui-add-scm-msg! st arg) (tui-execute-scheme! st arg)))))
+          ("features" .
+           ,(lambda (st _arg _hooks)
+              (tui-add-sys-msg! st (format-features-list (tui-reg st)))))
+          ("journal" .
+           ,(lambda (st arg _hooks)
               (if (string-null? (string-trim-both (or arg "")))
                 (tui-open-session-browser-modal! st 'checkpoints)
-                (tui-add-sys-msg! st (format-journal-recent jrn))))
-            ((string=? cmd "test") (handle-test-cmd! st arg))
-            ((string=? cmd "subagents")
+                (tui-add-sys-msg! st (format-journal-recent (tui-jrn st))))))
+          ("test" .
+           ,(lambda (st arg _hooks)
+              (handle-test-cmd! st arg)))
+          ("subagents" .
+           ,(lambda (st arg _hooks)
               (if (string-null? (string-trim-both (or arg "")))
                 (tui-open-agent-monitor-modal! st)
-                (tui-add-sys-msg! st (format-mid-run-subagents-summary reg))))
-            ((string=? cmd "stop")
+                (tui-add-sys-msg! st (format-mid-run-subagents-summary (tui-reg st))))))
+          ("stop" .
+           ,(lambda (st _arg _hooks)
               (if (tui-agent-running? st)
                 (tui-force-stop-run! st)
-                (tui-add-sys-msg! st "No agent run is currently active.")))
-            ((string=? cmd "steer") (handle-steer-cmd! st arg))
-            ((string=? cmd "interrupt")
+                (tui-add-sys-msg! st "No agent run is currently active."))))
+          ("steer" .
+           ,(lambda (st arg _hooks)
+              (handle-steer-cmd! st arg)))
+          ("interrupt" .
+           ,(lambda (st _arg _hooks)
               (tui-queue-interrupt! st
-                                    (or (tui-agent-running? st) (agent-run-active? (tui-status-text st)))))
-            ((string=? cmd "clear")
+                                    (or (tui-agent-running? st) (agent-run-active? (tui-status-text st))))))
+          ("clear" .
+           ,(lambda (st _arg _hooks)
               (set-tui-messages! st '())
               (set-tui-llm-history! st (list (tui-make-system-turn st)))
               (set-tui-scroll-offset! st 0)
-              (set-tui-msgsel-index! st #f))
-            ((string=? cmd "dump") (handle-dump-cmd! st arg))
-            ((string=? cmd "image")
-              (handle-image-cmd! st arg render-ncvisual-overlay! stdscr getch))
-            ((string=? cmd "quit") 'exit)
-            (else
-              (tui-add-err-msg! st
-                                (format #f "Unknown command: /~a (type /help for commands)" cmd))))))
+              (set-tui-msgsel-index! st #f)))
+          ("dump" .
+           ,(lambda (st arg _hooks)
+              (handle-dump-cmd! st arg)))
+          ("image" .
+           ,(lambda (st arg hooks)
+              (let ((nref (tui-nref st)))
+                (handle-image-cmd! st
+                                   arg
+                                   (assq-ref hooks 'render-ncvisual-overlay!)
+                                   (tui-stdscr st)
+                                   (and nref (nref 'getch))))))
+          ("quit" .
+           ,(lambda (_st _arg _hooks)
+              'exit))))
+
+(define (tui-handle-command! st cmd-pair hooks)
+        "Dispatch parsed slash command CMD-PAIR on ST via %tui-command-dispatch-table."
+        (let*
+            ((cmd (resolve-command-alias (car cmd-pair)))
+             (arg (cdr cmd-pair))
+             (handler (assoc-ref %tui-command-dispatch-table cmd)))
+          (if handler
+            (handler st arg hooks)
+            (tui-add-err-msg! st
+                              (format #f "Unknown command: /~a (type /help for commands)" cmd)))))

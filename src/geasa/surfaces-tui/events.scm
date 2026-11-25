@@ -966,68 +966,54 @@
       (begin (set-tui-scroll-offset! st new) 'render))))
 
 (define
-  (handle-idle-key! st ch input-pending? drain-input-burst! hooks)
-  "Handle key CH while idle. Returns 'render, 'continue, or 'done."
-  (let*
-      ((nref (tui-nref st)) (stdscr (tui-stdscr st))
-       (getmaxy (nref 'getmaxy))
-       (KEY_UP (nref 'KEY_UP))
+  (handle-idle-active-mode-key st
+                               ch
+                               ov
+                               hs
+                               KEY_UP
+                               KEY_DOWN
+                               KEY_ENTER
+                               KEY_BACKSPACE
+                               hooks)
+  "Dispatch CH to active idle modal/search modes when present. Returns result symbol or #f."
+  (cond
+    ((or (not ch) (eqv? ch -1)) (handle-idle-banner-step! st))
+    ((and ov (not (or (eqv? ch 3) (eqv? ch 4))))
+      (handle-idle-overlay-key! st ch ov hooks))
+    ((and (history-search-active? hs) (not (or (eqv? ch 3) (eqv? ch 4))))
+      (handle-idle-history-search-key! st
+                                       ch
+                                       hs
+                                       KEY_UP
+                                       KEY_DOWN
+                                       KEY_ENTER
+                                       KEY_BACKSPACE))
+    ((and
+       (transcript-search-active? (tui-transcript-search st))
+       (not (or (eqv? ch 3) (eqv? ch 4)))
+       (handle-transcript-search-key! st ch KEY_ENTER KEY_BACKSPACE))
+      =>
+      identity)
+    (else #f)))
+
+(define
+  (handle-idle-edit-and-nav-key st ch nref stdscr getmaxy)
+  "Handle editing and navigation keys while idle. Returns result symbol or #f."
+  (let
+      ((KEY_UP (nref 'KEY_UP))
        (KEY_DOWN (nref 'KEY_DOWN))
        (KEY_LEFT (nref 'KEY_LEFT))
        (KEY_RIGHT (nref 'KEY_RIGHT))
        (KEY_HOME (nref 'KEY_HOME))
        (KEY_END (nref 'KEY_END))
        (KEY_DC (nref 'KEY_DC))
-       (KEY_ENTER (nref 'KEY_ENTER))
        (KEY_BACKSPACE (nref 'KEY_BACKSPACE))
        (KEY_PPAGE (nref 'KEY_PPAGE))
-       (KEY_NPAGE (nref 'KEY_NPAGE))
-       (KEY_RESIZE (nref 'KEY_RESIZE))
-       (ov (tui-active-overlay st))
-       (hs (tui-history-search st)))
-    (when
-        (and (tui-nodelay-proc st) (tui-banner-anim-done? st))
-      ((tui-nodelay-proc st) stdscr #f))
-    (unless
-        (or (not ch) (eqv? ch -1) (eqv? ch KEY_UP) (eqv? ch KEY_DOWN))
-      (history-reset-nav (tui-input-history st)))
+       (KEY_NPAGE (nref 'KEY_NPAGE)))
     (cond
-      ((or (not ch) (eqv? ch -1)) (handle-idle-banner-step! st))
-      ((and ov (not (or (eqv? ch 3) (eqv? ch 4))))
-        (handle-idle-overlay-key! st ch ov hooks))
-      ((eqv? ch 11) (tui-open-command-palette! st hooks) 'render)
-      ((and (history-search-active? hs) (not (or (eqv? ch 3) (eqv? ch 4))))
-        (handle-idle-history-search-key! st
-                                         ch
-                                         hs
-                                         KEY_UP
-                                         KEY_DOWN
-                                         KEY_ENTER
-                                         KEY_BACKSPACE))
-      ((and
-         (transcript-search-active? (tui-transcript-search st))
-         (not (or (eqv? ch 3) (eqv? ch 4)))
-         (handle-transcript-search-key! st ch KEY_ENTER KEY_BACKSPACE))
-        =>
-        identity)
-      ((eqv? ch 6)
-        (set-tui-transcript-search! st
-                                    (transcript-search-open (tui-transcript-search st)))
-        'render)
       ((or (eqv? ch 26) (eqv? ch 31)) (handle-idle-undo-pop! st))
       ((eqv? ch 21) (handle-idle-kill! st kill-to-line-start))
       ((eqv? ch 23) (handle-idle-kill! st kill-word-backward))
-      ((eqv? ch 18)
-        (set-tui-history-search! st
-                                 (history-search-open (tui-input-history st)
-                                                      (tui-input-buffer st)
-                                                      (tui-cursor-pos st)))
-        'render)
-      ((eqv? ch 24) (handle-idle-external-editor! st))
-      ((or (eqv? ch KEY_ENTER) (eqv? ch 10) (eqv? ch 13))
-        (handle-idle-enter! st ch input-pending? drain-input-burst! hooks))
-      ((eqv? ch 9) (handle-idle-tab! st))
-      ((eqv? ch 27) (handle-idle-escape! st))
       ((eqv? ch KEY_UP) (handle-idle-up-down! st -1))
       ((eqv? ch KEY_DOWN) (handle-idle-up-down! st 1))
       ((or (eqv? ch KEY_BACKSPACE) (eqv? ch 127) (eqv? ch 8))
@@ -1046,14 +1032,70 @@
         'render)
       ((or (eqv? ch KEY_HOME) (eqv? ch 1)) (set-tui-cursor-pos! st 0) 'render)
       ((eqv? ch KEY_END) (handle-idle-end-key! st))
+      ((eqv? ch KEY_DC) (handle-idle-delete-key! st))
+      (else #f))))
+
+(define
+  (handle-idle-action-key st ch nref input-pending? drain-input-burst! hooks)
+  "Handle action/shortcut keys while idle. Returns result symbol or #f."
+  (let
+      ((KEY_ENTER (nref 'KEY_ENTER)) (KEY_RESIZE (nref 'KEY_RESIZE)))
+    (cond
+      ((eqv? ch 11) (tui-open-command-palette! st hooks) 'render)
+      ((eqv? ch 6)
+        (set-tui-transcript-search! st
+                                    (transcript-search-open (tui-transcript-search st)))
+        'render)
+      ((eqv? ch 18)
+        (set-tui-history-search! st
+                                 (history-search-open (tui-input-history st)
+                                                      (tui-input-buffer st)
+                                                      (tui-cursor-pos st)))
+        'render)
+      ((eqv? ch 24) (handle-idle-external-editor! st))
+      ((or (eqv? ch KEY_ENTER) (eqv? ch 10) (eqv? ch 13))
+        (handle-idle-enter! st ch input-pending? drain-input-burst! hooks))
+      ((eqv? ch 9) (handle-idle-tab! st))
+      ((eqv? ch 27) (handle-idle-escape! st))
       ((eqv? ch 15) (handle-idle-fold-all! st))
       ((eqv? ch 5) (handle-idle-expand-latest! st))
-      ((eqv? ch KEY_DC) (handle-idle-delete-key! st))
       ((or (eqv? ch 3) (eqv? ch 4)) 'done)
       ((eqv? ch KEY_RESIZE) 'render)
-      ((and (integer? ch) (>= ch 32))
-        (handle-idle-insert-input! st ch input-pending? drain-input-burst!))
-      (else 'render))))
+      (else #f))))
+
+(define
+  (handle-idle-key! st ch input-pending? drain-input-burst! hooks)
+  "Handle key CH while idle. Returns 'render, 'continue, or 'done."
+  (let*
+      ((nref (tui-nref st)) (stdscr (tui-stdscr st))
+       (getmaxy (nref 'getmaxy))
+       (KEY_UP (nref 'KEY_UP))
+       (KEY_DOWN (nref 'KEY_DOWN))
+       (KEY_ENTER (nref 'KEY_ENTER))
+       (KEY_BACKSPACE (nref 'KEY_BACKSPACE))
+       (ov (tui-active-overlay st))
+       (hs (tui-history-search st)))
+    (when
+        (and (tui-nodelay-proc st) (tui-banner-anim-done? st))
+      ((tui-nodelay-proc st) stdscr #f))
+    (unless
+        (or (not ch) (eqv? ch -1) (eqv? ch KEY_UP) (eqv? ch KEY_DOWN))
+      (history-reset-nav (tui-input-history st)))
+    (or
+      (handle-idle-active-mode-key st
+                                   ch
+                                   ov
+                                   hs
+                                   KEY_UP
+                                   KEY_DOWN
+                                   KEY_ENTER
+                                   KEY_BACKSPACE
+                                   hooks)
+      (handle-idle-action-key st ch nref input-pending? drain-input-burst! hooks)
+      (handle-idle-edit-and-nav-key st ch nref stdscr getmaxy)
+      (if (and (integer? ch) (>= ch 32))
+        (handle-idle-insert-input! st ch input-pending? drain-input-burst!)
+        'render))))
 
 (define
   (tui-run-event-loop! st

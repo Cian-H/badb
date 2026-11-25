@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.11.25.12] - 2026-11-25
+## [2026.11.25.13] - 2026-11-25
 
 ### Bug Fixes
 
@@ -103,6 +103,7 @@ All notable changes to `badb` will be documented in this file.
 - *(surfaces-tui)* Trim low-frequency and nested commands from top-level menu
 - *(geasa)* Remove dead definitions and decompose TUI key handlers (ui-gku, ui-j2l, ui-p1v)
 - Static analysis, peval optimization, and lint cleanup pass
+- *(surfaces-overlay)* Consolidate push-child-modal! into overlay-push-child-modal! (ui-vzm)
 
 ### Testing
 
