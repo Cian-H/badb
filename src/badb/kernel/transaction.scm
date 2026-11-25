@@ -1,15 +1,29 @@
 ;;; (badb kernel transaction) — Transactional Self-Edit Protocol
 (define-module (badb kernel transaction)
-               #:use-module (srfi srfi-9)
-               #:use-module (srfi srfi-11)
-               #:use-module (ice-9 exceptions)
-               #:use-module (ice-9 format)
-               #:use-module (badb kernel registry)
-               #:use-module (badb kernel journal)
-               #:use-module (badb kernel geis-gate)
-               #:export (<transaction-manager> make-transaction-manager transaction-manager?
-                                               transaction-manager-registry transaction-manager-journal
-                                               stage-patch eval-patch apply-transaction!))
+               #:use-module
+               (srfi srfi-1)
+               #:use-module
+               (srfi srfi-9)
+               #:use-module
+               (srfi srfi-11)
+               #:use-module
+               (ice-9 exceptions)
+               #:use-module
+               (ice-9 format)
+               #:use-module
+               (badb kernel registry)
+               #:use-module
+               (badb kernel journal)
+               #:use-module
+               (badb kernel geis-gate)
+               #:export
+               (<transaction-manager> make-transaction-manager
+                                      transaction-manager?
+                                      transaction-manager-registry
+                                      transaction-manager-journal
+                                      stage-patch
+                                      eval-patch
+                                      apply-transaction!))
 
 (define-record-type <transaction-manager>
                     (%make-transaction-manager registry journal)
@@ -32,13 +46,24 @@
         (cond
           ((or (string? val) (number? val) (boolean? val) (null? val)) val)
           ((symbol? val) (symbol->string val))
+          ((vector? val) (list->vector (map sanitize-for-json (vector->list val))))
+          ((list? val)
+            (if
+                (every
+                  (lambda (p)
+                    (and (pair? p) (or (symbol? (car p)) (string? (car p)))))
+                  val)
+              (map
+                (lambda (p)
+                  (cons (ensure-string (car p)) (sanitize-for-json (cdr p))))
+                val)
+              (list->vector (map sanitize-for-json val))))
           ((pair? val)
-            (if (and (or (symbol? (car val)) (string? (car val)))
-                     (not (pair? (cdr val))) (not (null? (cdr val))))
-              (cons (if (symbol? (car val)) (symbol->string (car val)) (car val))
-                    (sanitize-for-json (cdr val)))
-              (map sanitize-for-json val)))
-          ((module? val) "#<module>") ((procedure? val) "#<procedure>")
+            (if (or (symbol? (car val)) (string? (car val)))
+              (cons (ensure-string (car val)) (sanitize-for-json (cdr val)))
+              (format #f "~s" val)))
+          ((module? val) "#<module>")
+          ((procedure? val) "#<procedure>")
           (else (format #f "~a" val))))
 
 (define (format-exception ex-key ex-args)
@@ -86,12 +111,18 @@
 (define (stage-patch target-module forms)
         (let ((sandbox (make-fresh-feature-module #f)))
           (when (module? target-module)
-            (for-each (lambda (u) (unless (member u (module-uses sandbox)) (module-use! sandbox u)))
-                      (module-uses target-module))
-            (module-for-each (lambda (sym var) (module-define! sandbox sym (variable-ref var)))
-                             target-module))
-          (for-each (lambda (form) (eval-in-feature-module sandbox form))
-                    (ensure-forms forms))
+            (for-each
+              (lambda (u)
+                (unless (member u (module-uses sandbox)) (module-use! sandbox u)))
+              (module-uses target-module))
+            (module-for-each
+              (lambda (sym var)
+                (when (variable-bound? var) (module-define! sandbox sym (variable-ref var))))
+              target-module))
+          (for-each
+            (lambda (form)
+              (eval-in-feature-module sandbox form))
+            (ensure-forms forms))
           sandbox))
 
 (define* (eval-patch forms #:optional (base-module-pos #f) #:key (base-module #f))
@@ -114,53 +145,78 @@
               (and (procedure? test-result) test-result)
               staged-module)))
 
-(define* (apply-transaction! mgr feature-id forms test-thunk
-                             #:optional (meta-pos #f) #:key (metadata #f))
-         (unless (transaction-manager? mgr)
-           (error "apply-transaction!: expected <transaction-manager>" mgr))
-         (let* ((reg (transaction-manager-registry mgr))
-                (journal (transaction-manager-journal mgr))
-                (effective-meta (or metadata meta-pos '()))
-                (prior-meta (or (registry-metadata reg feature-id) '()))
-                (target-module (cond ((and prior-meta (assoc-ref prior-meta 'module)) => identity)
-                                     (else #f))))
-           (define (revert-and-log! err-msg details)
-                   (when journal
-                     (log-journal! journal
-                                   `((checkpoint . "revert") (status . "fail")
-                                     (feature-id . ,(canonical-id-string feature-id))
-                                     (test-verdict . "fail") (error . ,err-msg) (details . ,details))))
-                   `((status . "reverted") (error . ,err-msg)))
-
-           (catch #t
-             (lambda ()
-               (let* ((staged-module (stage-patch target-module forms))
-                      (test-result (invoke-test-thunk test-thunk staged-module)))
-                 (if test-result
-                   (let* ((impl (resolve-implementation staged-module feature-id test-result effective-meta))
-                          (merged-meta (merge-metadata prior-meta effective-meta))
-                          (updated-meta (cons (cons 'module staged-module)
-                                              (filter (lambda (p) (not (eq? (car p) 'module))) merged-meta)))
-                          (gate-result (geis-gate-transaction-pins (canonical-id-string feature-id)
-                                                                   (ensure-forms forms) effective-meta))
-                          (pins (alist-remove 'gate gate-result)))
-                     (if (member (assoc-ref gate-result 'gate) '("skipped" "passed"))
-                       (begin
-                         (registry-attach! reg feature-id impl #:metadata updated-meta)
-                         (when journal
-                           (log-journal! journal
-                                         (append `((checkpoint . "commit") (status . "pass")
-                                                   (feature-id . ,(canonical-id-string feature-id))
-                                                   (test-verdict . "pass")
-                                                   (metadata . ,(sanitize-for-json effective-meta)))
-                                                 pins)))
-                         `((status . "committed") (feature-id . ,feature-id)))
-                       (revert-and-log!
-                         (string-append "spec gate: " (or (assoc-ref gate-result 'details) "verdict failed"))
-                         `((gate . ,(assoc-ref gate-result 'gate))
-                           (details . ,(or (assoc-ref gate-result 'details) ""))))))
-                   (let ((err-msg "test verification failed: test thunk returned #f"))
-                     (revert-and-log! err-msg `((reason . ,err-msg)))))))
-             (lambda (key . args)
-               (revert-and-log! (format-exception key args)
-                                `((key . ,(symbol->string key)) (args . ,(format #f "~s" args))))))))
+(define*
+  (apply-transaction! mgr
+                      feature-id
+                      forms
+                      test-thunk
+                      #:optional
+                      (meta-pos #f)
+                      #:key
+                      (metadata #f))
+  (unless (transaction-manager? mgr)
+    (error "apply-transaction!: expected <transaction-manager>" mgr))
+  (let*
+      ((reg (transaction-manager-registry mgr))
+       (journal (transaction-manager-journal mgr))
+       (effective-meta (or metadata meta-pos '()))
+       (prior-meta (or (registry-metadata reg feature-id) '()))
+       (target-module
+         (cond
+           ((and prior-meta (assoc-ref prior-meta 'module)) => identity)
+           (else #f))))
+    (define (revert-and-log! err-msg details)
+            (when journal
+              (log-journal! journal
+                            `((checkpoint . "revert") (status . "fail")
+                              (feature-id . ,(canonical-id-string feature-id))
+                              (test-verdict . "fail")
+                              (error . ,err-msg)
+                              (details . ,details))))
+            `((status . "reverted") (error . ,err-msg)))
+    (catch #t
+      (lambda ()
+        (let*
+            ((staged-module (stage-patch target-module forms))
+             (test-result (invoke-test-thunk test-thunk staged-module)))
+          (if test-result
+            (let*
+                ((impl
+                   (resolve-implementation staged-module feature-id test-result effective-meta))
+                 (merged-meta (merge-metadata prior-meta effective-meta))
+                 (updated-meta
+                   (cons (cons 'module staged-module)
+                         (filter
+                           (lambda (p)
+                             (not (eq? (car p) 'module)))
+                           merged-meta)))
+                 (gate-result
+                   (geis-gate-transaction-pins
+                     (canonical-id-string feature-id)
+                     (ensure-forms forms)
+                     effective-meta))
+                 (pins (alist-remove 'gate gate-result)))
+              (if
+                  (member (assoc-ref gate-result 'gate) '("skipped" "passed"))
+                (begin
+                  (when journal
+                    (log-journal! journal
+                                  (append
+                                    `((checkpoint . "commit") (status . "pass")
+                                      (feature-id . ,(canonical-id-string feature-id))
+                                      (test-verdict . "pass")
+                                      (metadata . ,(sanitize-for-json effective-meta)))
+                                    pins)))
+                  (registry-attach! reg feature-id impl #:metadata updated-meta)
+                  `((status . "committed") (feature-id . ,feature-id)))
+                (revert-and-log!
+                  (string-append "spec gate: "
+                                 (or (assoc-ref gate-result 'details) "verdict failed"))
+                  `((gate . ,(assoc-ref gate-result 'gate))
+                    (details . ,(or (assoc-ref gate-result 'details) ""))))))
+            (let
+                ((err-msg "test verification failed: test thunk returned #f"))
+              (revert-and-log! err-msg `((reason . ,err-msg)))))))
+      (lambda (key . args)
+        (revert-and-log! (format-exception key args)
+                         `((key . ,(symbol->string key)) (args . ,(format #f "~s" args))))))))

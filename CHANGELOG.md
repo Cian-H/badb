@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.11.20.1] - 2026-11-20
+## [2026.11.25] - 2026-11-25
 
 ### Bug Fixes
 
@@ -94,6 +94,7 @@ All notable changes to `badb` will be documented in this file.
 
 - Disable srfi-64 root logs, rename wp* suites, and ignore dist/
 - Deduplicate suites, remove legacy E2E overlap, and strengthen thin specs
+- *(runtimes-editor)* Set EDITOR in spec so it passes in clean env
 
 ## [0.144.9] - 2026-11-16
 
