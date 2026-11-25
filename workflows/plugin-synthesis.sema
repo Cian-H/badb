@@ -69,10 +69,16 @@ root GEIS-ROOT on the load path) and extract structured JSON diagnostics."
 
   (phase "Setup")
   (def raw-args (try *workflow-args* (catch e {})))
+  (def args-file (env "BADB_SYNTHESIS_ARGS_FILE"))
+  (def file-args (try (if (and args-file (not (empty? args-file)) (file/exists? args-file))
+                          (json/decode (file/read args-file))
+                          nil)
+                      (catch e nil)))
   (def env-args (try (json/decode (or (env "BADB_SYNTHESIS_ARGS") "")) (catch e nil)))
-  (def args (if (and env-args (map? env-args) (not (empty? env-args)))
-                env-args
-                raw-args))
+  (def args (cond
+              ((and file-args (map? file-args) (not (empty? file-args))) file-args)
+              ((and env-args (map? env-args) (not (empty? env-args))) env-args)
+              (else raw-args)))
 
   (def feature-id (or (:feature-id args) (:feature_id args) "synthesized-feature"))
   (def target-path (or (:target-path args) (:target_path args) "src/synthesized_module.scm"))

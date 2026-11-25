@@ -347,5 +347,43 @@
                              (and (string? desc)
                                   (string-contains desc "Sema plugin synthesis workflow"))))))
 
+(test-group "subprocess-shell-and-args-hardening"
+            (dynamic-wind
+              (lambda ()
+                #f)
+              (lambda ()
+                (write-broken-math-utils!)
+                (let*
+                    ((weird-run-dir (string-append %temp-dir "/runs with space $(echo pwned); true"))
+                     (res
+                       (run-synthesis-workflow %feature-id
+                                               #:spec-path
+                                               (locked-spec-path %feature-id)
+                                               #:target-path
+                                               %target-path
+                                               #:persona
+                                               %persona
+                                               #:cassette
+                                               %cassette
+                                               #:cassette-mode
+                                               "replay"
+                                               #:llm-api-key
+                                               "sk-secret-$(whoami)-'\""
+                                               #:run-dir
+                                               weird-run-dir)))
+                  (test-equal
+                    "workflow with spaces and shell metacharacters in run-dir succeeds"
+                    "success"
+                    (assoc-ref res 'status))
+                  (test-assert
+                    "literal run-dir with metacharacters was created without shell expansion"
+                    (file-exists? weird-run-dir))
+                  (test-assert
+                    "BADB_SYNTHESIS_ARGS_FILE is not leaked in parent env after call"
+                    (not (getenv "BADB_SYNTHESIS_ARGS_FILE")))))
+              (lambda ()
+                (restore-math-utils!))))
+
 (spec-end)
+
 (spec-exit)

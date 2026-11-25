@@ -174,13 +174,50 @@ commit or 1 on revert/error."
             (last lines)
             "")))
 
-(define (run-command-capture cmd)
-        "Run CMD in a subprocess and return (EXIT-CODE STDOUT-STRING STDERR-STRING)."
-        (let* ((pipe (open-pipe cmd OPEN_READ))
-               (out (get-string-all pipe))
-               (status (close-pipe pipe))
-               (exit-code (if (status:exit-val status) (status:exit-val status) 127)))
+(define (run-command-capture prog . args)
+        "Run PROG with ARGS (no shell) in a subprocess and return (EXIT-CODE STDOUT-STRING STDERR-STRING)."
+        (let*
+            ((pipe (apply open-pipe* OPEN_READ prog args))
+             (out (get-string-all pipe))
+             (status (close-pipe pipe))
+             (exit-code
+               (if (status:exit-val status)
+                 (status:exit-val status)
+                 127)))
           (list exit-code (or out "") "")))
+
+(define
+  (run-sema-with-args-file sema-bin wf-path run-dir args-json env)
+  "Write ARGS-JSON to a 0600 temporary file, export its path in
+BADB_SYNTHESIS_ARGS_FILE alongside ENV, run SEMA-BIN without shell
+interpolation or --args in argv, and clean up the temp file in dynamic-wind."
+  (let*
+      ((tmp-template
+         (string-copy
+           (string-append (or (getenv "TMPDIR") "/tmp") "/badb-sema-args-XXXXXX")))
+       (tmp-port (mkstemp! tmp-template))
+       (tmp-path (port-filename tmp-port))
+       (prev-args-file (getenv "BADB_SYNTHESIS_ARGS_FILE")))
+    (dynamic-wind
+      (lambda ()
+        (chmod tmp-path #o600)
+        (set-port-encoding! tmp-port "UTF-8")
+        (display args-json tmp-port)
+        (close-port tmp-port)
+        (for-each
+          (lambda (pair)
+            (when
+                (and (string? (car pair)) (string? (cdr pair)))
+              (setenv (car pair) (cdr pair))))
+          env)
+        (setenv "BADB_SYNTHESIS_ARGS_FILE" tmp-path))
+      (lambda ()
+        (run-command-capture sema-bin "workflow" "run" wf-path "--run-dir" run-dir))
+      (lambda ()
+        (false-if-exception (delete-file tmp-path))
+        (if prev-args-file
+          (setenv "BADB_SYNTHESIS_ARGS_FILE" prev-args-file)
+          (unsetenv "BADB_SYNTHESIS_ARGS_FILE"))))))
 
 ;;;
 ;;; Synthesis agent role resolution
@@ -376,24 +413,10 @@ geasa bundle via resolve-synthesis-role).  ENV is an alist of
              (string-append (or (getenv "TMPDIR") "/tmp")
                             "/badb-sema-runs-"
                             (number->string (current-time)))))
-       (cmd
-         (format #f
-                 "~a workflow run ~s --args ~s --run-dir ~s"
-                 sema-bin
-                 actual-wf
-                 args-json
-                 actual-run-dir))
        ;; Export the subprocess environment (provider credentials)
        ;; before spawning: open-pipe inherits the current environ.
        (proc-res
-         (begin
-           (for-each
-             (lambda (pair)
-               (when
-                   (and (string? (car pair)) (string? (cdr pair)))
-                 (setenv (car pair) (cdr pair))))
-             env)
-           (run-command-capture cmd)))
+         (run-sema-with-args-file sema-bin actual-wf actual-run-dir args-json env))
        (exit-code (list-ref proc-res 0))
        (stdout-str (list-ref proc-res 1))
        ;; Look for result.json in the run directory first
