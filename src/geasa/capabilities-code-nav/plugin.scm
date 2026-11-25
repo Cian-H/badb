@@ -113,21 +113,24 @@
 
 
 (define (ts-extract-symbols path)
-        (let* ((lang (get-ts-language path))
-               (source (call-with-input-file path get-string-all))
-               (parser (and lang (ts-parser-new #:language lang)))
-               (tree (and parser (false-if-exception (ts-parser-parse-string parser source)))))
+        (let*
+            ((lang (get-ts-language path))
+             (source (call-with-input-file path get-string-all))
+             (parser (and lang (ts-parser-new #:language lang)))
+             (tree (and parser (false-if-exception (ts-parser-parse-string parser source)))))
           (if (and tree lang)
-            (let* ((root (ts-tree-root-node tree))
-                   (ext (file-extension path))
-                   (lang-type (cdr (assoc ext %ts-lang-map))))
+            (let*
+                ((root (ts-tree-root-node tree))
+                 (ext (file-extension path))
+                 (entry (and ext (assoc ext %ts-lang-map)))
+                 (lang-type (and entry (cddr entry))))
               (cond
                 ((eq? lang-type 'scheme) (extract-ts-scheme root source))
                 ((eq? lang-type 'python) (extract-ts-python root source))
                 ((eq? lang-type 'javascript) (extract-ts-js root source))
                 ((eq? lang-type 'c) (extract-ts-c root source))
                 ((eq? lang-type 'rust) (extract-ts-rust root source))
-                (else '())))
+                (else #f)))
             #f)))
 
 (define (ts-walk-collect root classify-node)
@@ -227,17 +230,20 @@ CLASSIFY-NODE should return (list name type line) or #f. Returns list of symbols
 
 
 (define (ts-find-symbol-node path symbol-name)
-        (let* ((lang (get-ts-language path))
-               (source (call-with-input-file path get-string-all))
-               (parser (and lang (ts-parser-new #:language lang)))
-               (tree (and parser (false-if-exception (ts-parser-parse-string parser source)))))
+        (let*
+            ((lang (get-ts-language path))
+             (source (call-with-input-file path get-string-all))
+             (parser (and lang (ts-parser-new #:language lang)))
+             (tree (and parser (false-if-exception (ts-parser-parse-string parser source)))))
           (if (and tree lang)
-            (let* ((root (ts-tree-root-node tree))
-                   (ext (file-extension path))
-                   (lang-pair (assoc ext %ts-lang-map))
-                   (lang-type (and lang-pair (cdr lang-pair))))
+            (let*
+                ((root (ts-tree-root-node tree))
+                 (ext (file-extension path))
+                 (lang-pair (and ext (assoc ext %ts-lang-map)))
+                 (lang-type (and lang-pair (cddr lang-pair))))
               (if lang-type
-                (let ((result (find-ts-node root source symbol-name lang-type)))
+                (let
+                    ((result (find-ts-node root source symbol-name lang-type)))
                   (and result (node->line-range result)))
                 #f))
             #f)))
@@ -508,20 +514,28 @@ CLASSIFY-NODE should return (list name type line) or #f. Returns list of symbols
 (define (find-symbol-in-file path symbol-name)
         "Look for SYMBOL-NAME in PATH and return (file start-line end-line) or #f.
    Tries tree-sitter first for exact ranges, falls back to regex."
-        (let ((ts-range (ts-find-symbol-node path symbol-name)))
+        (let
+            ((ts-range (ts-find-symbol-node path symbol-name)))
           (if ts-range
             (list path (car ts-range) (cdr ts-range))
-            (let* ((lines (read-file-lines path))
-                   (syms (extract-symbols-from-file path))
-                   (match (find (lambda (s) (equal? (car s) symbol-name)) syms)))
+            (let*
+                ((lines (read-file-lines path))
+                 (syms (extract-symbols-from-file path))
+                 (match
+                   (find
+                     (lambda (s)
+                       (equal? (car s) symbol-name))
+                     syms)))
               (if match
-                (let* ((start-line (caddr match))
-                       (range (if (or (string-suffix? ".scm" path) (string-suffix? ".sema" path))
-                                (find-symbol-range-scheme lines (- start-line 1))
-                                (cons start-line (+ start-line 10)))))
+                (let*
+                    ((start-line (caddr match))
+                     (range
+                       (if
+                           (or (string-suffix? ".scm" path) (string-suffix? ".sema" path))
+                         (find-symbol-range-scheme lines (- start-line 1))
+                         (cons start-line (max start-line (min (length lines) (+ start-line 10)))))))
                   (list path (car range) (cdr range)))
                 #f)))))
-
 
 (define* (find-symbol-in-workspace name #:optional (root (getcwd)))
          "Search workspace ROOT for declarations matching NAME."
@@ -582,33 +596,73 @@ CLASSIFY-NODE should return (list name type line) or #f. Returns list of symbols
 ;;;
 ;;; Project Memories
 ;;;
-(define* (memory-read topic #:key (workspace (getcwd)))
-         "Read project memory from WORKSPACE/.badb/memories/<topic>.md.
+(define*
+  (memory-read topic #:key (workspace (getcwd)))
+  "Read project memory from WORKSPACE/.badb/memories/<topic>.md.
 If topic is 'all' or empty, lists all available memories."
-         (let ((mem-dir (string-append workspace "/.badb/memories")))
-           (if (or (string-null? topic) (string=? topic "all"))
-             (if (file-exists? mem-dir)
-               (let ((files (or (scandir mem-dir (lambda (n) (string-suffix? ".md" n))) '())))
-                 (if (null? files)
-                   "No project memories found."
-                   (format #f "Available project memories:\n~a"
-                           (string-join
-                             (map (lambda (f) (format #f "- ~a" (string-drop-right f 3))) files)
-                             "\n"))))
-               "No project memories directory (.badb/memories) found.")
-             (let* ((file (string-append mem-dir "/" topic (if (string-suffix? ".md" topic) "" ".md"))))
-               (if (file-exists? file)
-                 (call-with-input-file file get-string-all)
-                 (format #f "Memory topic '~a' not found." topic))))))
+  (let
+      ((mem-dir (string-append workspace "/.badb/memories")))
+    (cond
+      ((or (string-null? topic) (string=? topic "all"))
+        (if (file-exists? mem-dir)
+          (let
+              ((files
+                 (or
+                   (scandir mem-dir
+                            (lambda (n)
+                              (string-suffix? ".md" n)))
+                   '())))
+            (if (null? files)
+              "No project memories found."
+              (format #f
+                      "Available project memories:\n~a"
+                      (string-join
+                        (map
+                          (lambda (f)
+                            (format #f "- ~a" (string-drop-right f 3)))
+                          files)
+                        "\n"))))
+          "No project memories directory (.badb/memories) found."))
+      ((or (string-contains topic "..")
+           (string-index topic #\/)
+           (string-index topic #\\))
+        (format #f "Error: invalid memory topic '~a'." topic))
+      (else
+        (let
+            ((file
+               (string-append mem-dir
+                              "/"
+                              topic
+                              (if (string-suffix? ".md" topic)
+                                ""
+                                ".md"))))
+          (if (file-exists? file)
+            (call-with-input-file file get-string-all)
+            (format #f "Memory topic '~a' not found." topic)))))))
 
-(define* (memory-write topic content #:key (workspace (getcwd)))
-         "Write CONTENT to WORKSPACE/.badb/memories/<topic>.md."
-         (let* ((mem-dir (string-append workspace "/.badb/memories"))
-                (file (string-append mem-dir "/" topic (if (string-suffix? ".md" topic) "" ".md"))))
-           (mkdir-p mem-dir)
-           (call-with-output-file file
-                                  (lambda (p) (display content p)))
-           (format #f "Saved memory '~a' (~a characters)" topic (string-length content))))
+(define*
+  (memory-write topic content #:key (workspace (getcwd)))
+  "Write CONTENT to WORKSPACE/.badb/memories/<topic>.md."
+  (if
+      (or (string-null? topic)
+          (string-contains topic "..")
+          (string-index topic #\/)
+          (string-index topic #\\))
+    (format #f "Error: invalid memory topic '~a'." topic)
+    (let*
+        ((mem-dir (string-append workspace "/.badb/memories"))
+         (file
+           (string-append mem-dir
+                          "/"
+                          topic
+                          (if (string-suffix? ".md" topic)
+                            ""
+                            ".md"))))
+      (mkdir-p mem-dir)
+      (call-with-output-file file
+                             (lambda (p)
+                               (display content p)))
+      (format #f "Saved memory '~a' (~a characters)" topic (string-length content)))))
 
 ;;;
 ;;; Schemas & Registration

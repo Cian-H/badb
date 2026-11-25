@@ -11,60 +11,70 @@
 ;;;    unavailable" result instead of a crash.
 
 (define-module (geasa capabilities-lsp plugin)
-               #:use-module (ice-9 popen)
-               #:use-module (ice-9 rdelim)
-               #:use-module (ice-9 textual-ports)
-               #:use-module (json)
-               #:use-module (badb kernel registry)
-               #:use-module (geasa foundation-util plugin)
-               #:use-module (srfi srfi-1)
-               #:export (make-lsp-client!
-                          lsp-shutdown!
-                          lsp-did-open!
-                          lsp-collect-diagnostics!
-                          lsp-diagnostics
-                          register-lsp-tools!))
+               #:use-module
+               (ice-9 popen)
+               #:use-module
+               (rnrs bytevectors)
+               #:use-module
+               (rnrs io ports)
+               #:use-module
+               (json)
+               #:use-module
+               (badb kernel registry)
+               #:use-module
+               (geasa foundation-util plugin)
+               #:export
+               (make-lsp-client! lsp-shutdown!
+                                 lsp-did-open!
+                                 lsp-collect-diagnostics!
+                                 lsp-diagnostics
+                                 register-lsp-tools!))
 
 ;; ---- LSP transport -------------------------------------------------------
 
 (define (%header-value headers name)
-        (let loop ((hs headers))
-                  (cond
-                    ((null? hs) #f)
-                    (else
-                      (let* ((line (car hs))
-                             (colon (string-index line #\:)))
-                        (if (and colon
-                                 (string=? (string-trim (string-take line colon)) name))
-                          (string-trim (string-take-right line
-                                                          (- (string-length line) (+ colon 1))))
-                          (loop (cdr hs))))))))
+        (let loop
+          ((hs headers))
+          (cond
+            ((null? hs) #f)
+            (else
+              (let*
+                  ((line (car hs)) (colon (string-index line #\:)))
+                (if
+                    (and colon (string-ci=? (string-trim (string-take line colon)) name))
+                  (string-trim (string-take-right line (- (string-length line) (+ colon 1))))
+                  (loop (cdr hs))))))))
 
 (define (%read-message! port)
         "Read one LSP message; returns its JSON body as a string, or #f on EOF."
-        (let loop ((headers '()))
-                  (let ((line (read-line port)))
-                    (cond
-                      ((eof-object? line) #f)
-                      ((or (string=? line "") (string=? line "\r"))
-                        (let* ((n (string->number
-                                    (or (%header-value headers "content-length") "0"))))
-                          (if (and n (> n 0))
-                            (let ((body (make-string n)))
-                              (do ((i 0 (+ i 1)))
-                                  ((= i n) body)
-                                (let ((c (read-char port)))
-                                  (string-set! body i (if (char? c) c #\space)))))
-                            "")))
-                      (else (loop (cons line headers)))))))
+        (let loop
+          ((headers '()))
+          (let ((line (%read-header-line! port)))
+            (cond
+              ((eof-object? line) #f)
+              ((string-null? line)
+                (let
+                    ((n (string->number (or (%header-value headers "content-length") "0"))))
+                  (if (and (exact-integer? n) (> n 0))
+                    (let ((bv (get-bytevector-n port n)))
+                      (if
+                          (or (eof-object? bv) (< (bytevector-length bv) n))
+                        #f
+                        (utf8->string bv)))
+                    "")))
+              (else (loop (cons line headers)))))))
 
 (define (%lsp-write! client body)
-        "Frame and send BODY (a complete JSON string) over the client pipe."
-        (let ((port (cdr (assq 'pipe client))))
-          (display (format #f "Content-Length: ~a\r\n\r\n~a"
-                           (string-length body) body)
-                   port)
-          (force-output port)))
+        "Frame and send BODY (a complete JSON string) over the client output pipe."
+        (let*
+            ((out (assq-ref client 'out))
+             (body-bv (string->utf8 body))
+             (hdr-bv
+               (string->utf8
+                 (format #f "Content-Length: ~a\r\n\r\n" (bytevector-length body-bv)))))
+          (put-bytevector out hdr-bv)
+          (put-bytevector out body-bv)
+          (force-output out)))
 
 (define (%lsp-request! client method params)
         (%lsp-write! client
@@ -86,52 +96,122 @@
 (define (make-lsp-client! server-cmd)
         "Spawn SERVER-CMD (list of argv strings) and perform the LSP
 initialize handshake.  Returns a client handle."
-        (let ((pipe (apply open-pipe* OPEN_BOTH server-cmd)))
-          (%lsp-request! pipe "initialize" '((processId . #f) (rootUri . #f)))
-          ;; Drain the initialize response before any document traffic.
-          (read-line (open-input-string (%drain-response! pipe)))
-          `((pipe . ,pipe))))
+        (let
+            ((prog (and (pair? server-cmd) (car server-cmd))))
+          (unless
+              (and (string? prog)
+                   (not (string-null? prog))
+                   (if (string-index prog #\/)
+                     (access? prog X_OK)
+                     (search-path (parse-path (or (getenv "PATH") "")) prog)))
+            (scm-error 'lsp-unavailable
+                       "make-lsp-client!"
+                       "LSP server binary unavailable: ~s"
+                       (list server-cmd)
+                       #f)))
+        (call-with-values
+          (lambda ()
+            (pipeline (list server-cmd)))
+          (lambda (in-port out-port pids)
+            (false-if-exception (setvbuf in-port 'none))
+            (let
+                ((client
+                   `((in . ,in-port) (out . ,out-port) (pid . ,(and (pair? pids) (car pids))))))
+              (catch #t
+                (lambda ()
+                  (%lsp-request! client
+                                 "initialize"
+                                 '((processId . null) (rootUri . null) (capabilities . ())))
+                  (unless (%drain-response! in-port)
+                    (scm-error 'lsp-unavailable
+                               "make-lsp-client!"
+                               "EOF during LSP initialize handshake: ~s"
+                               (list server-cmd)
+                               #f))
+                  (%lsp-notify! client "initialized" '())
+                  client)
+                (lambda args
+                  (lsp-shutdown! client)
+                  (apply throw args)))))))
 
-(define (%drain-response! pipe)
-        ;; Read one message body; ignore its contents.
-        (let ((msg (%read-message! pipe)))
-          (or msg "")))
+(define (%drain-response! port)
+        ;; Read messages until a JSON-RPC response (with an id) or EOF arrives.
+        (let loop
+          ()
+          (let ((msg (%read-message! port)))
+            (cond
+              ((not msg) #f)
+              ((false-if-exception
+                 (let ((obj (json-string->scm msg))) (and (pair? obj) (assoc "id" obj))))
+                msg)
+              (else (loop))))))
 
 (define (lsp-shutdown! client)
-        "Send shutdown/exit and close the transport."
-        (false-if-exception
-          (begin
-            (%lsp-request! client "shutdown" '())
-            (%lsp-notify! client "exit" '())
-            (close-port (cdr (assq 'pipe client))))))
+        "Send shutdown/exit, close transport pipes, and reap the server process."
+        (let
+            ((in-port (and (pair? client) (assq-ref client 'in)))
+             (out-port (and (pair? client) (assq-ref client 'out)))
+             (pid (and (pair? client) (assq-ref client 'pid))))
+          (false-if-exception
+            (begin (%lsp-request! client "shutdown" 'null)
+                   (%lsp-notify! client "exit" 'null)))
+          (when (port? out-port) (false-if-exception (close-port out-port)))
+          (when (port? in-port) (false-if-exception (close-port in-port)))
+          (when (and (exact-integer? pid) (> pid 0))
+            (false-if-exception (%reap-lsp-pid! pid)))))
 
 ;; ---- document diagnostics --------------------------------------------------
 
-(define (lsp-did-open! client uri text)
-        "Publish an open-document notification for URI with contents TEXT."
-        (%lsp-notify! client "textDocument/didOpen"
-                      `((textDocument . ((uri . ,uri)
-                                         (languageId . "c")
-                                         (version . 1)
-                                         (text . ,text))))))
+(define*
+  (lsp-did-open! client uri text #:optional (lang "c"))
+  "Publish an open-document notification for URI with contents TEXT."
+  (let
+      ((doc-uri
+         (if (string-contains uri "://")
+           uri
+           (string-append "file://"
+                          (catch #t
+                            (lambda ()
+                              (canonicalize-path uri))
+                            (lambda _
+                              uri))))))
+    (%lsp-notify! client
+                  "textDocument/didOpen"
+                  `((textDocument .
+                                  ((uri . ,doc-uri) (languageId . ,(or lang "c")) (version . 1) (text . ,text)))))))
 
-(define* (lsp-collect-diagnostics! client #:key (timeout 5.0))
-         "Read server messages until a publishDiagnostics notification or
-TIMEOUT seconds elapse.  Returns the diagnostics list, or #f when the
-server closed the transport first."
-         (let ((deadline (+ (get-internal-real-time)
-                            (* 1.0 internal-time-units-per-second
-                               (if (real? timeout) timeout 5.0)))))
-           (let loop ()
-                     (cond
-                       ((>= (get-internal-real-time) deadline) '())
-                       (else
-                         (let ((msg (%read-message! (cdr (assq 'pipe client)))))
-                           (cond
-                             ((eof-object? msg) '())
-                             ((not msg) '())
-                             ((%diagnostics-of msg) => values)
-                             (else (loop)))))))))
+(define*
+  (lsp-collect-diagnostics! client #:key (timeout 5.0))
+  "Read server messages until a publishDiagnostics notification or
+TIMEOUT seconds elapse.  Returns the diagnostics list, or '() on timeout/EOF."
+  (let
+      ((port (assq-ref client 'in))
+       (deadline
+         (+ (get-internal-real-time)
+            (* 1.0
+               internal-time-units-per-second
+               (if (real? timeout)
+                 timeout
+                 5.0)))))
+    (let loop
+      ()
+      (if (>= (get-internal-real-time) deadline)
+        '()
+        (let
+            ((ready?
+               (catch #t
+                 (lambda ()
+                   (pair? (car (select (list port) '() '() 0 200000))))
+                 (lambda _
+                   #t))))
+          (if ready?
+            (let ((msg (%read-message! port)))
+              (cond
+                ((eof-object? msg) '())
+                ((not msg) '())
+                ((%diagnostics-of msg) => values)
+                (else (loop))))
+            (loop)))))))
 
 (define (%diagnostics-of body)
         (and (string? body)
@@ -146,27 +226,37 @@ server closed the transport first."
 
 ;; ---- public tool surface ---------------------------------------------------
 
-(define* (lsp-diagnostics file-path #:key (lang "c"))
-         "Analyse FILE-PATH with the configured language server and return
+(define*
+  (lsp-diagnostics file-path #:key (lang "c"))
+  "Analyse FILE-PATH with the configured language server and return
 diagnostics as a plain string report (one finding per line)."
-         (catch #t
-           (lambda ()
-             (let* ((text (call-with-input-file file-path get-string-all))
-                    (client (make-lsp-client! (list "clangd"))))
-               (lsp-did-open! client file-path text)
-               (let ((diags (lsp-collect-diagnostics! client)))
-                 (lsp-shutdown! client)
-                 (if (null? diags)
-                   "no diagnostics"
-                   (string-join (map %format-diagnostic diags) "\n")))))
-           (lambda args
-             "lsp: server unavailable or document unreadable")))
+  (catch #t
+    (lambda ()
+      (let*
+          ((text (call-with-input-file file-path get-string-all))
+           (client (make-lsp-client! (list "clangd" "--log=error"))))
+        (dynamic-wind
+          (lambda ()
+            #t)
+          (lambda ()
+            (lsp-did-open! client file-path text lang)
+            (let ((diags (lsp-collect-diagnostics! client)))
+              (if (null? diags)
+                "no diagnostics"
+                (string-join (map %format-diagnostic diags) "\n"))))
+          (lambda ()
+            (lsp-shutdown! client)))))
+    (lambda _args
+      "lsp: server unavailable or document unreadable")))
 
 (define (%format-diagnostic d)
-        (format #f "line ~a, col ~a: ~a"
-                (assoc-ref d "line")
-                (assoc-ref d "column")
-                (assoc-ref d "message")))
+        (let*
+            ((rng (and (list? d) (assoc-ref d "range")))
+             (start (and (list? rng) (assoc-ref rng "start")))
+             (line (or (assoc-ref d "line") (and (list? start) (assoc-ref start "line"))))
+             (col
+               (or (assoc-ref d "column") (and (list? start) (assoc-ref start "character")))))
+          (format #f "line ~a, col ~a: ~a" line col (assoc-ref d "message"))))
 
 ;; ---- tool registration ------------------------------------------------------
 
@@ -188,3 +278,35 @@ diagnostics as a plain string report (one finding per line)."
                                         (lang . ((type . "string")))))
                          (required . #("file"))))
           (_badb_defer . #t)))
+(define (%reap-lsp-pid! pid)
+        "Non-blockingly reap PID with SIGTERM/SIGKILL escalation if still alive."
+        (let ((r1 (waitpid pid WNOHANG)))
+          (when (and (pair? r1) (zero? (car r1)))
+            (usleep 20000)
+            (let ((r2 (waitpid pid WNOHANG)))
+              (when (and (pair? r2) (zero? (car r2)))
+                (kill pid SIGTERM)
+                (usleep 20000)
+                (let ((r3 (waitpid pid WNOHANG)))
+                  (when (and (pair? r3) (zero? (car r3)))
+                    (kill pid SIGKILL)
+                    (waitpid pid))))))))
+
+(define (%read-header-line! port)
+        "Read one LF-terminated LSP header line from PORT, stripping trailing CR."
+        (let lp
+          ((acc '()))
+          (let ((b (get-u8 port)))
+            (cond
+              ((eof-object? b)
+                (if (null? acc)
+                  b
+                  (utf8->string (u8-list->bytevector (reverse acc)))))
+              ((= b 10)
+                (let
+                    ((trimmed
+                       (if (and (pair? acc) (= (car acc) 13))
+                         (cdr acc)
+                         acc)))
+                  (utf8->string (u8-list->bytevector (reverse trimmed)))))
+              (else (lp (cons b acc)))))))

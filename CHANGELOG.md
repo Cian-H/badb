@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.11.25.3] - 2026-11-25
+## [2026.11.25.4] - 2026-11-25
 
 ### Bug Fixes
 
@@ -74,6 +74,7 @@ All notable changes to `badb` will be documented in this file.
 - *(surfaces-tui-handoff)* Add terminal handoff
 - *(runtimes-editor)* Add EDITOR handoff adapter
 - *(tui-handoff)* Add editor_edit_draft, +line jump, and capabilities-tui-git
+- *(mcp)* Add MCP 2026-07-28 Streamable HTTP, OAuth 2.1 PKCE, and server primitives
 
 ### Miscellaneous Tasks
 
