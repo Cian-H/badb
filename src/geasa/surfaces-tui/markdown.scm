@@ -470,16 +470,27 @@ segment-line rendering; degrade gracefully to raw TEXT on error."
 ;;;
 ;;; mdflow External Wrapper + Pure-Scheme Fallback (ui-wp2.1)
 ;;;
-(define*
-  (mdflow-binary-path #:optional (override #f))
-  "Locate the mdflow binary via OVERRIDE, BADB_MDFLOW_BIN, or PATH; return #f if absent."
-  (cond
-    ((and (string? override) (not (string-null? override)))
-      (and (executable-file? override) override))
-    ((and (getenv "BADB_MDFLOW_BIN") (not (string-null? (getenv "BADB_MDFLOW_BIN"))))
-      (let ((env-bin (getenv "BADB_MDFLOW_BIN")))
-        (and (executable-file? env-bin) env-bin)))
-    (else (find-in-path "mdflow"))))
+(define mdflow-binary-path
+        (let ((cached-key #f) (cached-val #f))
+          (lambda* (#:optional (override #f))
+                   "Locate the mdflow binary via OVERRIDE, BADB_MDFLOW_BIN, or PATH; return #f if absent."
+                   (if
+                       (and (string? override) (not (string-null? override)))
+                     (and (executable-file? override) override)
+                     (let*
+                         ((env-bin (getenv "BADB_MDFLOW_BIN"))
+                          (path-env (getenv "PATH"))
+                          (key (cons env-bin path-env)))
+                       (if (equal? key cached-key)
+                         cached-val
+                         (let
+                             ((resolved
+                                (if (and env-bin (not (string-null? env-bin)))
+                                  (and (executable-file? env-bin) env-bin)
+                                  (find-in-path "mdflow"))))
+                           (set! cached-key key)
+                           (set! cached-val resolved)
+                           resolved)))))))
 
 (define* (mdflow-available? #:optional (override #f))
          "Return #t when an executable mdflow binary can be resolved."
@@ -490,38 +501,60 @@ segment-line rendering; degrade gracefully to raw TEXT on error."
 (define (strip-ansi-escapes str)
         (regexp-substitute/global #f %ansi-csi-rx (or str "") 'pre "" 'post))
 
-(define* (render-markdown-with-mdflow text #:key (width 80) (bin #f))
-         "Invoke external mdflow binary on TEXT (via temp file, no shell interpolation).
+(define*
+  (render-markdown-with-mdflow text #:key (width 80) (bin #f))
+  "Invoke external mdflow binary on TEXT (via temp file, no shell interpolation).
 Returns a list of plain lines on success, or #f if mdflow is unavailable or fails."
-         (let ((exe (mdflow-binary-path bin)))
-           (and exe
-                (string? text)
-                (catch #t
-                  (lambda ()
-                    (let* ((tmpl (string-copy "/tmp/badb-mdflow-XXXXXX"))
-                           (port (mkstemp! tmpl)))
-                      (dynamic-wind
-                        (lambda () #t)
-                        (lambda ()
-                          (set-port-encoding! port "UTF-8")
-                          (display text port)
-                          (close-port port)
-                          (let* ((pipe (open-pipe* OPEN_READ
-                                                   exe
-                                                   "--width"
-                                                   (number->string (max 10 width))
-                                                   tmpl))
-                                 (lines (let read-loop ((acc '()))
-                                                       (let ((ln (read-line pipe)))
-                                                         (if (eof-object? ln)
-                                                           (reverse acc)
-                                                           (read-loop (cons (strip-ansi-escapes ln) acc))))))
-                                 (status (close-pipe pipe)))
-                            (and (zero? (status:exit-val status)) lines)))
-                        (lambda ()
-                          (catch #t (lambda () (unless (port-closed? port) (close-port port))) (lambda _ #f))
-                          (catch #t (lambda () (when (file-exists? tmpl) (delete-file tmpl))) (lambda _ #f))))))
-                  (lambda _ #f)))))
+  (let ((exe (mdflow-binary-path bin)))
+    (and exe
+         (string? text)
+         (catch #t
+           (lambda ()
+             (let*
+                 ((tmpl (string-copy "/tmp/badb-mdflow-XXXXXX"))
+                  (port (mkstemp! tmpl))
+                  (pipe #f))
+               (dynamic-wind
+                 (lambda ()
+                   #t)
+                 (lambda ()
+                   (set-port-encoding! port "UTF-8")
+                   (display text port)
+                   (close-port port)
+                   (set! pipe
+                         (open-pipe* OPEN_READ exe "--width" (number->string (max 10 width)) tmpl))
+                   (let*
+                       ((lines
+                          (let read-loop
+                            ((acc '()))
+                            (let ((ln (read-line pipe)))
+                              (if (eof-object? ln)
+                                (reverse acc)
+                                (read-loop (cons (strip-ansi-escapes ln) acc))))))
+                        (p pipe))
+                     (set! pipe #f)
+                     (let*
+                         ((status (close-pipe p)) (ev (status:exit-val status)))
+                       (and ev (zero? ev) lines))))
+                 (lambda ()
+                   (when pipe
+                     (catch #t
+                       (lambda ()
+                         (close-pipe pipe))
+                       (lambda _
+                         #f)))
+                   (catch #t
+                     (lambda ()
+                       (unless (port-closed? port) (close-port port)))
+                     (lambda _
+                       #f))
+                   (catch #t
+                     (lambda ()
+                       (when (file-exists? tmpl) (delete-file tmpl)))
+                     (lambda _
+                       #f))))))
+           (lambda _
+             #f)))))
 
 ;;;
 ;;; Pure-Scheme Markdown Block & Inline Parser

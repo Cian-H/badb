@@ -116,121 +116,133 @@
           (or (assq-ref entry 'status) "M")
           "M"))
 
-(define* (make-diff-review-overlay
-           #:key
-           (files '())
-           (diff-fn (lambda (_entry) ""))
-           (on-revert #f))
-         "Create a /diff workspace review modal <overlay> with file list, unified diff preview, and revert."
-         (let* ((slist (make-selectable-list files #:max-visible 12))
-                (st (%make-diff-review-state files slist diff-fn on-revert "" #f)))
-           (make-modal-overlay
-             #:title "Workspace Diff Review (/diff)"
-             #:state st
-             #:width 0.85
-             #:height 0.80
-             #:show-detail? #t
-             #:body-renderer
-             (lambda (ov state _rect)
-               (let ((msg (diff-review-status-message state)))
-                 (vstack-widget
-                   (append
-                     (if (string-null? msg)
-                       '()
-                       (list (text-widget msg #:role 'warn #:bold? #t)))
-                     (list
-                       (selectable-list-widget
-                         (diff-review-list state)
-                         #:item-renderer
-                         (lambda (entry selected?)
-                           (let* ((p (entry-path entry))
-                                  (s (entry-status entry))
-                                  (role (cond
-                                          ((string-contains s "D") 'error)
-                                          ((or (string-contains s "A")
-                                               (string-contains s "?")) 'ok)
-                                          ((string-contains s "M") 'warn)
-                                          ((string-contains s "R") 'info)
-                                          (else 'accent))))
-                             (hstack-widget
-                               (list
-                                 (text-widget (format #f "[~a] " s)
-                                              #:role role
-                                              #:reverse? selected?
-                                              #:bold? #t)
-                                 (text-widget p
-                                              #:role (if selected? role #f)
-                                              #:reverse? selected?
-                                              #:bold? selected?)))))))))))
-             #:detail-renderer
-             (lambda (ov state rect)
-               (let ((sel (diff-review-selected-file state)))
-                 (if sel
-                   (let ((diff-text ((diff-review-diff-fn state) sel)))
-                     (if (and diff-text (not (string-null? diff-text)))
-                       (let ((lines (string-split diff-text #\newline)))
-                         (vstack-widget
-                           (map (lambda (ln)
-                                  (cond
-                                    ((or (string-prefix? "diff " ln)
-                                         (string-prefix? "+++" ln)
-                                         (string-prefix? "---" ln)
-                                         (string-prefix? "index " ln))
-                                      (text-widget ln #:role 'accent #:bold? #t))
-                                    ((string-prefix? "@@" ln)
-                                      (text-widget ln #:role 'info))
-                                    ((string-prefix? "+" ln)
-                                      (text-widget ln #:role 'ok))
-                                    ((string-prefix? "-" ln)
-                                      (text-widget ln #:role 'error))
-                                    (else
-                                      (text-widget ln #:role 'dim))))
-                                lines)
-                           #:gap 0))
-                       (text-widget "No diff hunks." #:dim? #t)))
-                   (text-widget "No file selected." #:dim? #t))))
-             #:key-bindings
-             `((#\j . ,(lambda (ov st _ctx)
-                         (set-diff-review-confirm-revert?! st #f)
-                         (set-diff-review-list! st (list-move (diff-review-list st) 1))
-                         'handled))
-               (#\k . ,(lambda (ov st _ctx)
-                         (set-diff-review-confirm-revert?! st #f)
-                         (set-diff-review-list! st (list-move (diff-review-list st) -1))
-                         'handled))
-               (down . ,(lambda (ov st _ctx)
-                          (set-diff-review-confirm-revert?! st #f)
-                          (set-diff-review-list! st (list-move (diff-review-list st) 1))
-                          'handled))
-               (up . ,(lambda (ov st _ctx)
-                        (set-diff-review-confirm-revert?! st #f)
-                        (set-diff-review-list! st (list-move (diff-review-list st) -1))
-                        'handled))
-               (enter . ,(lambda (ov st _ctx)
-                           (set-modal-show-detail?! ov (not (modal-show-detail? ov)))
-                           'handled))
-               (#\r . ,(lambda (ov st _ctx)
-                         (let ((sel (diff-review-selected-file st)))
-                           (when sel
-                             (if (diff-review-confirm-revert? st)
-                               (begin
+(define*
+  (make-diff-review-overlay #:key
+                            (files '())
+                            (diff-fn
+                              (lambda (_entry)
+                                ""))
+                            (on-revert #f))
+  "Create a /diff workspace review modal <overlay> with file list, unified diff preview, and revert."
+  (let*
+      ((slist (make-selectable-list files #:max-visible 12))
+       (st (%make-diff-review-state files slist diff-fn on-revert "" #f)))
+    (make-modal-overlay #:title
+                        "Workspace Diff Review (/diff)"
+                        #:state
+                        st
+                        #:width
+                        0.85
+                        #:height
+                        0.80
+                        #:show-detail?
+                        #t
+                        #:body-renderer
+                        (lambda (_ov state _rect)
+                          (let ((msg (diff-review-status-message state)))
+                            (vstack-widget
+                              (append
+                                (if (string-null? msg)
+                                  '()
+                                  (list (text-widget msg #:role 'warn #:bold? #t)))
+                                (list
+                                  (selectable-list-widget (diff-review-list state)
+                                                          #:item-renderer
+                                                          (lambda (entry selected?)
+                                                            (let*
+                                                                ((p (entry-path entry)) (s (entry-status entry))
+                                                                 (role
+                                                                   (cond
+                                                                     ((string-contains s "D") 'error)
+                                                                     ((or (string-contains s "A") (string-contains s "?")) 'ok)
+                                                                     ((string-contains s "M") 'warn)
+                                                                     ((string-contains s "R") 'info)
+                                                                     (else 'accent))))
+                                                              (hstack-widget
+                                                                (list
+                                                                  (text-widget (format #f "[~a] " s) #:role role #:reverse? selected? #:bold? #t)
+                                                                  (text-widget p
+                                                                               #:role
+                                                                               (if selected?
+                                                                                 role
+                                                                                 #f)
+                                                                               #:reverse?
+                                                                               selected?
+                                                                               #:bold?
+                                                                               selected?)))))))))))
+                        #:detail-renderer
+                        (lambda (_ov state _rect)
+                          (let ((sel (diff-review-selected-file state)))
+                            (if sel
+                              (let
+                                  ((diff-text ((diff-review-diff-fn state) sel)))
+                                (if
+                                    (and diff-text (not (string-null? diff-text)))
+                                  (let ((lines (string-split diff-text #\newline)))
+                                    (vstack-widget
+                                      (map
+                                        (lambda (ln)
+                                          (cond
+                                            ((or (string-prefix? "diff " ln)
+                                                 (string-prefix? "+++" ln)
+                                                 (string-prefix? "---" ln)
+                                                 (string-prefix? "index " ln))
+                                              (text-widget ln #:role 'accent #:bold? #t))
+                                            ((string-prefix? "@@" ln) (text-widget ln #:role 'info))
+                                            ((string-prefix? "+" ln) (text-widget ln #:role 'ok))
+                                            ((string-prefix? "-" ln) (text-widget ln #:role 'error))
+                                            (else (text-widget ln #:role 'dim))))
+                                        lines)
+                                      #:gap
+                                      0))
+                                  (text-widget "No diff hunks." #:dim? #t)))
+                              (text-widget "No file selected." #:dim? #t))))
+                        #:key-bindings
+                        `((#\j .
+                           ,(lambda (_ov st _ctx)
+                              (set-diff-review-confirm-revert?! st #f)
+                              (set-diff-review-list! st (list-move (diff-review-list st) 1))
+                              'handled))
+                          (#\k .
+                           ,(lambda (_ov st _ctx)
+                              (set-diff-review-confirm-revert?! st #f)
+                              (set-diff-review-list! st (list-move (diff-review-list st) -1))
+                              'handled))
+                          (down .
+                                ,(lambda (_ov st _ctx)
+                                   (set-diff-review-confirm-revert?! st #f)
+                                   (set-diff-review-list! st (list-move (diff-review-list st) 1))
+                                   'handled))
+                          (up .
+                              ,(lambda (_ov st _ctx)
                                  (set-diff-review-confirm-revert?! st #f)
-                                 (when (procedure? (diff-review-on-revert st))
-                                   ((diff-review-on-revert st) sel))
-                                 (set-diff-review-status-message!
-                                   st
-                                   (format #f "Reverted ~a" (entry-path sel))))
-                               (begin
-                                 (set-diff-review-confirm-revert?! st #t)
-                                 (set-diff-review-status-message!
-                                   st
-                                   (format #f "Press r again to revert ~a" (entry-path sel))))))
-                           'handled)))
-               (#\q . ,(lambda (_ov _st _ctx) 'close)))
-             #:footer-hints '(("j/k" . "Navigate")
-                              ("Enter" . "Diff")
-                              ("r" . "Revert")
-                              ("q/Esc" . "Close")))))
+                                 (set-diff-review-list! st (list-move (diff-review-list st) -1))
+                                 'handled))
+                          (enter .
+                                 ,(lambda (ov _st _ctx)
+                                    (set-modal-show-detail?! ov (not (modal-show-detail? ov)))
+                                    'handled))
+                          (#\r .
+                           ,(lambda (_ov st _ctx)
+                              (let ((sel (diff-review-selected-file st)))
+                                (when sel
+                                  (cond
+                                    ((not (procedure? (diff-review-on-revert st)))
+                                      (set-diff-review-confirm-revert?! st #f)
+                                      (set-diff-review-status-message! st "Revert is not configured in this view"))
+                                    ((diff-review-confirm-revert? st)
+                                      (set-diff-review-confirm-revert?! st #f)
+                                      ((diff-review-on-revert st) sel)
+                                      (set-diff-review-status-message! st (format #f "Reverted ~a" (entry-path sel))))
+                                    (else (set-diff-review-confirm-revert?! st #t)
+                                          (set-diff-review-status-message! st
+                                                                           (format #f "Press r again to revert ~a" (entry-path sel)))))))
+                              'handled))
+                          (#\q .
+                           ,(lambda (_ov _st _ctx)
+                              'close)))
+                        #:footer-hints
+                        '(("j/k" . "Navigate") ("Enter" . "Diff") ("r" . "Revert") ("q/Esc" . "Close")))))
 
 (define* (register-diff-review-tui!
            #:key

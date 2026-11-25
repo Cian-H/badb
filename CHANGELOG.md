@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.11.25.5] - 2026-11-25
+## [2026.11.25.6] - 2026-11-25
 
 ### Bug Fixes
 
@@ -86,6 +86,10 @@ All notable changes to `badb` will be documented in this file.
 - Gitignore dist/ and untrack dist/badb
 - Updated AGENTS.md
 - *(scripts)* Disable auto-compile races and harden dist and verify-geasa
+
+### Performance
+
+- *(runtime)* Eliminate quadratic bottlenecks in react, bm25, sse, and fs-tools
 
 ### Refactor
 

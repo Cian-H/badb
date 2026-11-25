@@ -1063,8 +1063,7 @@
                        hooks)
   "Run the main TUI event loop on ST until exit."
   (let*
-      ((nref (tui-nref st)) (stdscr (tui-stdscr st))
-       (getch (nref 'getch)))
+      ((nref (tui-nref st)) (getch (nref 'getch)))
     (let loop
       ((needs-render? #t))
       (let
@@ -1080,17 +1079,18 @@
             (or needs-render? mouse-dirty? (tui-render-dirty? st))
           (set-tui-render-dirty?! st #f)
           (tui-render! st))
-        (when
-            (and (tui-nodelay-proc st)
-                 (or (tui-agent-running? st) (not (tui-banner-anim-done? st))))
-          ((tui-nodelay-proc st) stdscr #t))
-        (let ((ch (key->code (getch stdscr))))
-          (if (tui-agent-running? st)
-            (case (handle-running-key! st ch hooks)
-              ((render) (loop #t))
-              (else (loop #f)))
-            (case
-                (handle-idle-key! st ch input-pending? drain-input-burst! hooks)
-              ((done) 'done)
-              ((render) (loop #t))
-              (else (loop #f)))))))))
+        (let ((stdscr (tui-stdscr st)))
+          (when
+              (and (tui-nodelay-proc st)
+                   (or (tui-agent-running? st) (not (tui-banner-anim-done? st))))
+            ((tui-nodelay-proc st) stdscr #t))
+          (let ((ch (key->code (getch stdscr))))
+            (if (tui-agent-running? st)
+              (case (handle-running-key! st ch hooks)
+                ((render) (loop #t))
+                (else (loop #f)))
+              (case
+                  (handle-idle-key! st ch input-pending? drain-input-burst! hooks)
+                ((done) 'done)
+                ((render) (loop #t))
+                (else (loop #f))))))))))

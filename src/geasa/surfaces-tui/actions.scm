@@ -981,88 +981,119 @@
                        (enabled? . ,(and (member sid active-ids) #t)))))
                  (skill-registry-list reg)))))
 
-(define* (tui-open-context-inspector-modal! st #:optional (active-tab 'budget))
-         "Open the /context & /usage modal overlay."
-         (let* ((comp (tui-compactor st))
-                (hist (tui-llm-history st))
-                (used (estimate-conversation-tokens hist))
-                (total (if comp (context-compactor-effective-ceiling comp) 128000))
-                (skill-items
-                  (map (lambda (sk)
-                         `((kind . skill)
-                           (name . ,(assoc-ref sk 'name))
-                           (tokens . ,(quotient (string-length (or (assoc-ref sk 'content) "")) 4))
-                           (detail . ,(or (assoc-ref sk 'description) (assoc-ref sk 'path) ""))))
-                       (collect-skill-entries (tui-skill-reg st))))
-                (mem-items
-                  (map (lambda (m)
-                         `((kind . memory)
-                           (name . ,(assoc-ref m 'name))
-                           (tokens . ,(quotient (string-length (or (assoc-ref m 'content) "")) 4))
-                           (detail . ,(or (assoc-ref m 'content) ""))))
-                       (collect-memory-entries))))
-           (tui-push-modal-overlay!
-             st
-             (make-context-inspector-overlay
-               #:active-tab active-tab
-               #:budget `((total . ,total)
-                          (used . ,used)
-                          (breakdown . (("history" . ,used))))
-               #:items (append skill-items mem-items)
-               #:usage `((prompt-tokens . ,(tui-session-prompt-tokens st))
-                         (completion-tokens . ,(tui-session-completion-tokens st))
-                         (cached-tokens . 0)
-                         (turns . ,(tui-session-turns st)))
-               #:on-compact (lambda () (handle-compact-cmd! st ""))))))
+(define*
+  (tui-open-context-inspector-modal! st #:optional (active-tab 'budget))
+  "Open the /context & /usage modal overlay."
+  (let*
+      ((comp (tui-compactor st))
+       (hist (tui-llm-history st))
+       (used (estimate-conversation-tokens hist))
+       (total
+         (if comp
+           (context-compactor-effective-ceiling comp)
+           128000))
+       (skill-items
+         (map
+           (lambda (sk)
+             `((kind . skill) (name . ,(assoc-ref sk 'name))
+               (tokens . ,(quotient (string-length (or (assoc-ref sk 'content) "")) 4))
+               (detail . ,(or (assoc-ref sk 'description) (assoc-ref sk 'path) ""))))
+           (collect-skill-entries (tui-skill-reg st))))
+       (mem-items
+         (map
+           (lambda (m)
+             `((kind . memory) (name . ,(assoc-ref m 'name))
+               (tokens . ,(quotient (string-length (or (assoc-ref m 'content) "")) 4))
+               (detail . ,(or (assoc-ref m 'content) ""))))
+           (collect-memory-entries))))
+    (tui-push-modal-overlay! st
+                             (make-context-inspector-overlay #:active-tab
+                                                             active-tab
+                                                             #:budget
+                                                             `((total . ,total) (used . ,used) (breakdown . (("history" . ,used))))
+                                                             #:items
+                                                             (append skill-items mem-items)
+                                                             #:usage
+                                                             `((prompt-tokens . ,(tui-session-prompt-tokens st))
+                                                               (completion-tokens . ,(tui-session-completion-tokens st))
+                                                               (cached-tokens . 0)
+                                                               (turns . ,(tui-session-turns st)))
+                                                             #:on-compact
+                                                             (lambda _
+                                                               (handle-compact-cmd! st ""))))))
 
 (define (tui-open-agent-monitor-modal! st)
         "Open the /agents live subagent mission control overlay."
-        (tui-push-modal-overlay!
-          st
-          (make-agent-monitor-overlay
-            #:list-agents (lambda ()
-                            (map (lambda (lnk)
-                                   `((id . ,(subagent-link-child-id lnk))
-                                     (role . ,(or (subagent-link-label lnk) "subagent"))
-                                     (status . ,(subagent-link-status lnk))
-                                     (iterations . ,(subagent-link-turn-count lnk))))
-                                 (all-subagent-links))))))
+        (tui-push-modal-overlay! st
+                                 (make-agent-monitor-overlay #:list-agents
+                                                             (lambda ()
+                                                               (map
+                                                                 (lambda (lnk)
+                                                                   (let ((turns (subagent-link-turn-count lnk)))
+                                                                     `((id . ,(subagent-link-child-id lnk))
+                                                                       (role . ,(or (subagent-link-label lnk) "subagent"))
+                                                                       (status . ,(subagent-link-status lnk))
+                                                                       (iteration . ,turns)
+                                                                       (iterations . ,turns))))
+                                                                 (all-subagent-links))))))
 
-(define* (tui-open-command-palette! st #:optional (hooks '()) (active-tab 'commands))
-         "Open the Ctrl+K / /keys fuzzy command palette overlay."
-         (let ((km (tui-active-keymap st)))
-           (tui-push-modal-overlay!
-             st
-             (make-command-palette-overlay
-               #:active-tab active-tab
-               #:commands (map (lambda (p)
-                                 `((label . ,(string-append "/" (car p)))
-                                   (description . ,(cdr p))
-                                   (command . ,(car p))))
-                               %slash-commands)
-               #:keybindings (map (lambda (b)
-                                    (let ((act (symbol->string (assoc-ref b 'action)))
-                                          (ctx (symbol->string (assoc-ref b 'context))))
-                                      `((id . ,(string-append ctx ":" act))
-                                        (key . ,(format-key-spec (assoc-ref b 'key)))
-                                        (label . ,(format #f "~a (~a)" act ctx))
-                                        (action . ,act)
-                                        (context . ,ctx)
-                                        (description . ,(assoc-ref b 'description)))))
-                                  (keymap-bindings km))
-               #:on-execute (lambda (cmd-entry)
-                              (let ((c (or (assoc-ref cmd-entry 'command)
-                                           (assoc-ref cmd-entry 'label))))
-                                (when (string? c)
-                                  (tui-pop-modal-overlay! st)
-                                  (tui-handle-command!
-                                    st
-                                    (parse-command (if (string-prefix? "/" c) c (string-append "/" c)))
-                                    hooks))))
-               #:on-rebind (lambda (old-b new-key)
-                             (let ((act (string->symbol (or (assoc-ref old-b 'action) "noop")))
-                                   (ctx (string->symbol (or (assoc-ref old-b 'context) "global"))))
-                               (keymap-bind! km (parse-key-spec new-key) act #:context ctx)))))))
+(define*
+  (tui-open-command-palette! st #:optional (hooks '()) (active-tab 'commands))
+  "Open the Ctrl+K / /keys fuzzy command palette overlay."
+  (let ((km (tui-active-keymap st)))
+    (tui-push-modal-overlay! st
+                             (make-command-palette-overlay #:active-tab
+                                                           active-tab
+                                                           #:commands
+                                                           (map
+                                                             (lambda (p)
+                                                               `((label . ,(string-append "/" (car p)))
+                                                                 (description . ,(cdr p))
+                                                                 (command . ,(car p))))
+                                                             %slash-commands)
+                                                           #:keybindings
+                                                           (map
+                                                             (lambda (b)
+                                                               (let
+                                                                   ((act (symbol->string (assoc-ref b 'action)))
+                                                                    (ctx (symbol->string (assoc-ref b 'context))))
+                                                                 `((id . ,(string-append ctx ":" act))
+                                                                   (key . ,(format-key-spec (assoc-ref b 'key)))
+                                                                   (label . ,(format #f "~a (~a)" act ctx))
+                                                                   (action . ,act)
+                                                                   (context . ,ctx)
+                                                                   (description . ,(assoc-ref b 'description)))))
+                                                             (keymap-bindings km))
+                                                           #:on-execute
+                                                           (lambda (cmd-entry)
+                                                             (let
+                                                                 ((c (or (assoc-ref cmd-entry 'command) (assoc-ref cmd-entry 'label))))
+                                                               (when (string? c)
+                                                                 (tui-pop-modal-overlay! st)
+                                                                 (tui-handle-command! st
+                                                                                      (parse-command
+                                                                                        (if (string-prefix? "/" c)
+                                                                                          c
+                                                                                          (string-append "/" c)))
+                                                                                      hooks))))
+                                                           #:on-rebind
+                                                           (lambda (old-b new-key)
+                                                             (let*
+                                                                 ((colon (and (string? old-b) (string-index old-b #\:)))
+                                                                  (ctx-str
+                                                                    (cond
+                                                                      (colon (substring old-b 0 colon))
+                                                                      ((list? old-b) (assoc-ref old-b 'context))
+                                                                      (else #f)))
+                                                                  (act-str
+                                                                    (cond
+                                                                      (colon (substring old-b (+ colon 1)))
+                                                                      ((list? old-b) (assoc-ref old-b 'action))
+                                                                      ((string? old-b) old-b)
+                                                                      (else #f)))
+                                                                  (act (string->symbol (or act-str "noop")))
+                                                                  (ctx (string->symbol (or ctx-str "global"))))
+                                                               (keymap-bind! km (parse-key-spec new-key) act #:context ctx)))))))
 
 (define (tui-open-config-modal! st)
         "Open the /config tabbed workbench overlay."

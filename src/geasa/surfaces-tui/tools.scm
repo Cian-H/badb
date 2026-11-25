@@ -228,8 +228,7 @@ FEATURE-ID into the kernel-owned locked spec store."
                               (required . #("spec-path" "feature-id"))))))
         (registry-attach! reg
                           "spec.verify"
-                          (lambda (feature-id)
-                            (spec-tool-verify feature-id))
+                          spec-tool-verify
                           '((description .
                              "Ask the kernel to replay the LOCKED spec copy for feature-id in a disposable subprocess; returns the verdict, spec-hash, summary counts, and failure diagnostics. Verdicts come only from kernel subprocess replay of the locked copy, never from agent self-report; the gate fails closed.")
                             (_badb_defer . #t)
@@ -262,45 +261,60 @@ FEATURE-ID into the kernel-owned locked spec store."
                             (feature-id #:optional target-path spec-path)
                             (catch #t
                               (lambda ()
-                                (let* ((synth-mod
-                                         (false-if-exception (resolve-module '(geasa runtimes-synthesis plugin))))
-                                       (resolve-role (module-ref synth-mod 'resolve-synthesis-role))
-                                       (synth-fn (module-ref synth-mod 'run-synthesis-workflow))
-                                       (role (catch #t
-                                               (lambda () (resolve-role (load-config)))
-                                               (lambda _ #f)))
-                                       (res (synth-fn feature-id
-                                                      #:target-path target-path
-                                                      #:spec-path spec-path
-                                                      #:model (and role (assoc-ref role 'model))
-                                                      #:persona (and role (assoc-ref role 'persona-text))
-                                                      #:env (if role
-                                                              ((module-ref synth-mod 'synthesis-env-alist) role)
-                                                              '())
-                                                      #:llm-endpoint (if role
-                                                                       (assoc-ref ((module-ref synth-mod 'synthesis-llm-args) role) 'llm-endpoint)
-                                                                       #f)
-                                                      #:llm-api-key (if role
-                                                                      (assoc-ref ((module-ref synth-mod 'synthesis-llm-args) role) 'llm-api-key)
-                                                                      #f)))
-                                       (status (assoc-ref res 'status))
-                                       (wf-result (assoc-ref res 'result)))
-                                  (let* ((target (or target-path ((module-ref synth-mod 'default-synthesis-target) feature-id)))
-                                         (install-report
-                                           (if (string=? (or status "") "success")
-                                             (let ((rep ((module-ref synth-mod 'install-synthesized-bundle!) feature-id target)))
-                                               (catch #t
-                                                 (lambda ()
-                                                   (discover-and-mount-project-geasa! reg #:workspace (getcwd))
-                                                   (mount-bundle-workflows! reg #:workspace (getcwd)))
-                                                 (lambda (key . args)
-                                                   (format (current-error-port)
-                                                           "warning: project geasa mount failed: ~s ~s~%"
-                                                           key
-                                                           args)
-                                                   #f))
-                                               rep)
-                                             #f)))
+                                (let*
+                                    ((synth-mod
+                                       (false-if-exception (resolve-module '(geasa runtimes-synthesis plugin))))
+                                     (resolve-role (module-ref synth-mod 'resolve-synthesis-role))
+                                     (synth-fn (module-ref synth-mod 'run-synthesis-workflow))
+                                     (role
+                                       (catch #t
+                                         (lambda ()
+                                           (resolve-role (load-config)))
+                                         (lambda _
+                                           #f)))
+                                     (res
+                                       (synth-fn feature-id
+                                                 #:target-path
+                                                 target-path
+                                                 #:spec-path
+                                                 spec-path
+                                                 #:model
+                                                 (and role (assoc-ref role 'model))
+                                                 #:persona
+                                                 (and role (assoc-ref role 'persona-text))
+                                                 #:env
+                                                 (if role
+                                                   ((module-ref synth-mod 'synthesis-env-alist) role)
+                                                   '())
+                                                 #:llm-endpoint
+                                                 (if role
+                                                   (assoc-ref ((module-ref synth-mod 'synthesis-llm-args) role) 'llm-endpoint)
+                                                   #f)
+                                                 #:llm-api-key
+                                                 (if role
+                                                   (assoc-ref ((module-ref synth-mod 'synthesis-llm-args) role) 'llm-api-key)
+                                                   #f)))
+                                     (status (assoc-ref res 'status))
+                                     (wf-result (assoc-ref res 'result)))
+                                  (let*
+                                      ((target
+                                         (or target-path ((module-ref synth-mod 'default-synthesis-target) feature-id)))
+                                       (install-report
+                                         (if (string=? (or status "") "success")
+                                           (let
+                                               ((rep ((module-ref synth-mod 'install-synthesized-bundle!) feature-id target)))
+                                             (catch #t
+                                               (lambda ()
+                                                 (discover-and-mount-project-geasa! reg #:workspace (getcwd))
+                                                 (mount-bundle-workflows! reg #:workspace (getcwd)))
+                                               (lambda (key . args)
+                                                 (format (current-error-port)
+                                                         "warning: project geasa mount failed: ~s ~s~%"
+                                                         key
+                                                         args)
+                                                 #f))
+                                             rep)
+                                           #f)))
                                     (format #f
                                             "Sema plugin synthesis ~a for feature '~a'.\n~a~a~a"
                                             status
@@ -490,9 +504,11 @@ unbounded raw search on the next turn."
       (and (procedure? handoff-runner)
            (geis-tui-enabled? "surfaces-tui-handoff" workspace))
     (register-tui-handoff-tool! reg #:config config #:runner handoff-runner)
-    (when (geis-tui-enabled? "runtimes-editor" workspace)
+    (when
+        (geis-tui-enabled? "runtimes-editor" workspace)
       (register-editor-tools! reg))
-    (when (geis-tui-enabled? "capabilities-tui-git" workspace)
+    (when
+        (geis-tui-enabled? "capabilities-tui-git" workspace)
       (register-tui-git-tools! reg)))
   (when
       (geis-tui-enabled? "capabilities-structural-editing" workspace)
@@ -663,6 +679,52 @@ unbounded raw search on the next turn."
                         (mcp-manager-call-tool mcp-mgr name-or-server tool-or-args (car maybe-args))
                         (mcp-manager-call-tool mcp-mgr name-or-server tool-or-args)))
                     '((description . "Call a tool on an MCP server") (_badb_defer . #t)))
+  (registry-attach! reg
+                    "mcp.resources.list"
+                    (lambda* (#:optional server-name)
+                             (mcp-manager-list-resources mcp-mgr server-name))
+                    '((description . "List available resources from running MCP servers")
+                      (_badb_defer . #t)
+                      (parameters .
+                       ((type . "object")
+                        (properties .
+                         ((server-name . ((type . "string") (description . "Optional MCP server name")))))))))
+  (registry-attach! reg
+                    "mcp.resources.read"
+                    (lambda (server-name uri)
+                      (mcp-manager-read-resource mcp-mgr server-name uri))
+                    '((description . "Read a resource URI from a running MCP server")
+                      (_badb_defer . #t)
+                      (parameters .
+                       ((type . "object")
+                        (properties .
+                         ((server-name . ((type . "string") (description . "MCP server name")))
+                          (uri . ((type . "string") (description . "Resource URI to read")))))
+                        (required . #("server-name" "uri"))))))
+  (registry-attach! reg
+                    "mcp.prompts.list"
+                    (lambda* (#:optional server-name)
+                             (mcp-manager-list-prompts mcp-mgr server-name))
+                    '((description . "List available prompts from running MCP servers")
+                      (_badb_defer . #t)
+                      (parameters .
+                       ((type . "object")
+                        (properties .
+                         ((server-name . ((type . "string") (description . "Optional MCP server name")))))))))
+  (registry-attach! reg
+                    "mcp.prompts.get"
+                    (lambda*
+                      (server-name prompt-name #:optional (arguments '()))
+                      (mcp-manager-get-prompt mcp-mgr server-name prompt-name arguments))
+                    '((description . "Get a prompt template from a running MCP server")
+                      (_badb_defer . #t)
+                      (parameters .
+                       ((type . "object")
+                        (properties .
+                         ((server-name . ((type . "string") (description . "MCP server name")))
+                          (prompt-name . ((type . "string") (description . "Prompt template name")))
+                          (arguments . ((type . "object") (description . "Optional prompt arguments")))))
+                        (required . #("server-name" "prompt-name"))))))
   ;; Progressive geis discovery & just-in-time hydration tools
   (registry-attach! reg
                     "geis.index"

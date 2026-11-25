@@ -299,40 +299,53 @@
                                (take turns (min 5 (length turns)))))))
           (vstack-widget (cons (text-widget (clip-str hdr w) #:bold? #t) turn-ws))))
 
-(define (render-checkpoint-detail cp jentries w)
-        (let* ((files (cp-files cp))
-               (prov (find-provenance-for-cp cp jentries))
-               (hdr (format #f "Checkpoint ~a — ~a (~a)"
-                            (cp-id cp) (cp-desc cp) (cp-timestamp cp)))
-               (prov-line
-                 (if prov
-                   (format #f "Provenance: feature=~a iter=~a verdict=~a spec=~a"
-                           (or (jentry-field prov 'feature-id) "-")
-                           (or (jentry-field prov 'iteration) "-")
-                           (or (jentry-field prov 'test-verdict) "-")
-                           (clip-str (ensure-string (or (jentry-field prov 'spec-hash) "-")) 12))
-                   "Provenance: (no linked journal entry)"))
-               (file-lines
-                 (if (null? files)
-                   (list (text-widget "  Files: (none)" #:role 'dim #:dim? #t))
-                   (map (lambda (f)
-                          (let ((p (if (pair? f) (car f) (ensure-string f))))
-                            (text-widget (clip-str (string-append "  • " p) w))))
-                        (take files (min 4 (length files)))))))
-          (vstack-widget
-            (append (list (text-widget (clip-str hdr w) #:bold? #t)
-                          (text-widget (clip-str prov-line w) #:role 'info))
-                    file-lines))))
+(define*
+  (render-checkpoint-detail cp jentries w #:optional (st #f))
+  (let*
+      ((files (cp-files cp))
+       (prov
+         (if st
+           (cached-provenance-for-cp st cp jentries)
+           (find-provenance-for-cp cp jentries)))
+       (hdr
+         (format #f "Checkpoint ~a — ~a (~a)" (cp-id cp) (cp-desc cp) (cp-timestamp cp)))
+       (prov-line
+         (if prov
+           (format #f
+                   "Provenance: feature=~a iter=~a verdict=~a spec=~a"
+                   (or (jentry-field prov 'feature-id) "-")
+                   (or (jentry-field prov 'iteration) "-")
+                   (or (jentry-field prov 'test-verdict) "-")
+                   (clip-str (ensure-string (or (jentry-field prov 'spec-hash) "-")) 12))
+           "Provenance: (no linked journal entry)"))
+       (file-lines
+         (if (null? files)
+           (list (text-widget "  Files: (none)" #:role 'dim #:dim? #t))
+           (map
+             (lambda (f)
+               (let
+                   ((p
+                      (if (pair? f)
+                        (car f)
+                        (ensure-string f))))
+                 (text-widget (clip-str (string-append "  • " p) w))))
+             (take files (min 4 (length files)))))))
+    (vstack-widget
+      (append
+        (list (text-widget (clip-str hdr w) #:bold? #t)
+              (text-widget (clip-str prov-line w) #:role 'info))
+        file-lines))))
 
 (define (render-sb-detail ov st rect)
-        (let* ((tab (modal-active-tab ov))
-               (slist (sb-effective-list ov st tab))
-               (item (list-selected-item slist))
-               (w (rect-width rect)))
+        (let*
+            ((tab (modal-active-tab ov))
+             (slist (sb-effective-list ov st tab))
+             (item (list-selected-item slist))
+             (w (rect-width rect)))
           (cond
             ((not item) (text-widget "Nothing selected." #:role 'dim #:dim? #t))
             ((eq? tab 'checkpoints)
-              (render-checkpoint-detail item (session-browser-journal-entries st) w))
+              (render-checkpoint-detail item (session-browser-journal-entries st) w st))
             (else (render-session-detail item w)))))
 
 ;;;

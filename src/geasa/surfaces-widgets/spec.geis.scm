@@ -181,3 +181,4 @@
                            (string-contains (car (render-widget-to-lines m-err 30 1)) "95% (95/100 tok)"))))
 
 (spec-end)
+(spec-exit)

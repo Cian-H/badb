@@ -666,77 +666,89 @@ each row is a list of (TEXT ROLE BOLD? DIM? [REVERSE?]) tuples sorted by X."
 
 (define* (vstack-widget children #:key (gap 0))
          "Vertical stack of CHILDREN widgets separated by GAP rows."
-         (make-widget
-           'vstack
-           #:props `((gap . ,gap))
-           #:children children
-           #:measure
-           (lambda (_self avail-w avail-h)
-             (let loop ((rest children) (max-w 0) (tot-h 0) (first? #t))
-                       (if (null? rest)
-                         (cons (min avail-w max-w) (min avail-h tot-h))
-                         (let* ((g (if first? 0 gap))
-                                (rem-h (max 0 (- avail-h tot-h g)))
-                                (sz (widget-measure-size (car rest) avail-w rem-h)))
-                           (loop (cdr rest)
-                                 (max max-w (car sz))
-                                 (+ tot-h g (cdr sz))
-                                 #f)))))
-           #:render
-           (lambda (_self rect)
-             (let ((x (rect-x rect))
-                   (y (rect-y rect))
-                   (w (rect-width rect))
-                   (h (rect-height rect)))
-               (let loop ((rest children) (cy y) (rem-h h) (ops '()))
-                         (if (or (null? rest) (<= rem-h 0))
-                           ops
-                           (let* ((c (car rest))
-                                  (sz (widget-measure-size c w rem-h))
-                                  (ch (min rem-h (max 0 (cdr sz))))
-                                  (c-ops (if (> ch 0)
-                                           (widget-render-rect c (make-rect x cy w ch))
-                                           '()))
-                                  (step (+ ch gap)))
-                             (loop (cdr rest) (+ cy step) (max 0 (- rem-h step))
-                                   (append ops c-ops)))))))))
+         (make-widget 'vstack
+                      #:props
+                      `((gap . ,gap))
+                      #:children
+                      children
+                      #:measure
+                      (lambda (_self avail-w avail-h)
+                        (let loop
+                          ((rest children) (max-w 0) (tot-h 0) (first? #t))
+                          (if (null? rest)
+                            (cons (min avail-w max-w) (min avail-h tot-h))
+                            (let*
+                                ((g
+                                   (if first?
+                                     0
+                                     gap))
+                                 (rem-h (max 0 (- avail-h tot-h g)))
+                                 (sz (widget-measure-size (car rest) avail-w rem-h)))
+                              (loop (cdr rest) (max max-w (car sz)) (+ tot-h g (cdr sz)) #f)))))
+                      #:render
+                      (lambda (_self rect)
+                        (let
+                            ((x (rect-x rect)) (y (rect-y rect))
+                             (w (rect-width rect))
+                             (h (rect-height rect)))
+                          (let loop
+                            ((rest children) (cy y) (rem-h h) (rev-ops '()))
+                            (if (or (null? rest) (<= rem-h 0))
+                              (reverse rev-ops)
+                              (let*
+                                  ((c (car rest))
+                                   (sz (widget-measure-size c w rem-h))
+                                   (ch (min rem-h (max 0 (cdr sz))))
+                                   (c-ops
+                                     (if (> ch 0)
+                                       (widget-render-rect c (make-rect x cy w ch))
+                                       '()))
+                                   (step (+ ch gap)))
+                                (loop (cdr rest) (+ cy step) (max 0 (- rem-h step))
+                                      (append-reverse c-ops rev-ops)))))))))
 
 (define* (hstack-widget children #:key (gap 1))
          "Horizontal stack of CHILDREN widgets separated by GAP columns."
-         (make-widget
-           'hstack
-           #:props `((gap . ,gap))
-           #:children children
-           #:measure
-           (lambda (_self avail-w avail-h)
-             (let loop ((rest children) (tot-w 0) (max-h 0) (first? #t))
-                       (if (null? rest)
-                         (cons (min avail-w tot-w) (min avail-h max-h))
-                         (let* ((g (if first? 0 gap))
-                                (rem-w (max 0 (- avail-w tot-w g)))
-                                (sz (widget-measure-size (car rest) rem-w avail-h)))
-                           (loop (cdr rest)
-                                 (+ tot-w g (car sz))
-                                 (max max-h (cdr sz))
-                                 #f)))))
-           #:render
-           (lambda (_self rect)
-             (let ((x (rect-x rect))
-                   (y (rect-y rect))
-                   (w (rect-width rect))
-                   (h (rect-height rect)))
-               (let loop ((rest children) (cx x) (rem-w w) (ops '()))
-                         (if (or (null? rest) (<= rem-w 0))
-                           ops
-                           (let* ((c (car rest))
-                                  (sz (widget-measure-size c rem-w h))
-                                  (cw (min rem-w (max 0 (car sz))))
-                                  (c-ops (if (> cw 0)
-                                           (widget-render-rect c (make-rect cx y cw h))
-                                           '()))
-                                  (step (+ cw gap)))
-                             (loop (cdr rest) (+ cx step) (max 0 (- rem-w step))
-                                   (append ops c-ops)))))))))
+         (make-widget 'hstack
+                      #:props
+                      `((gap . ,gap))
+                      #:children
+                      children
+                      #:measure
+                      (lambda (_self avail-w avail-h)
+                        (let loop
+                          ((rest children) (tot-w 0) (max-h 0) (first? #t))
+                          (if (null? rest)
+                            (cons (min avail-w tot-w) (min avail-h max-h))
+                            (let*
+                                ((g
+                                   (if first?
+                                     0
+                                     gap))
+                                 (rem-w (max 0 (- avail-w tot-w g)))
+                                 (sz (widget-measure-size (car rest) rem-w avail-h)))
+                              (loop (cdr rest) (+ tot-w g (car sz)) (max max-h (cdr sz)) #f)))))
+                      #:render
+                      (lambda (_self rect)
+                        (let
+                            ((x (rect-x rect)) (y (rect-y rect))
+                             (w (rect-width rect))
+                             (h (rect-height rect)))
+                          (let loop
+                            ((rest children) (cx x) (rem-w w) (rev-ops '()))
+                            (if (or (null? rest) (<= rem-w 0))
+                              (reverse rev-ops)
+                              (let*
+                                  ((c (car rest))
+                                   (sz (widget-measure-size c rem-w h))
+                                   (cw (min rem-w (max 0 (car sz))))
+                                   (c-ops
+                                     (if (> cw 0)
+                                       (widget-render-rect c (make-rect cx y cw h))
+                                       '()))
+                                   (step (+ cw gap)))
+                                (loop (cdr rest) (+ cx step) (max 0 (- rem-w step))
+                                      (append-reverse c-ops rev-ops)))))))))
 
 ;;;
 ;;; Reusable UI Components
@@ -885,9 +897,9 @@ Invokes on-highlight hook if present and selection changed. Returns new <selecta
                                ((sel (selectable-list-selected-index sl))
                                 (blank-ind (make-string ind-w #\space)))
                              (let loop
-                               ((rest visible) (idx offset) (row 0) (ops '()))
+                               ((rest visible) (idx offset) (row 0) (rev-ops '()))
                                (if (or (null? rest) (>= row h))
-                                 ops
+                                 (reverse rev-ops)
                                  (let*
                                      ((selected? (= idx sel))
                                       (prefix
@@ -928,7 +940,7 @@ Invokes on-highlight hook if present and selection changed. Returns new <selecta
                                                             selected?
                                                             #:reverse?
                                                             selected?))))))
-                                   (loop (cdr rest) (+ idx 1) (+ row 1) (append ops row-ops))))))))))))))
+                                   (loop (cdr rest) (+ idx 1) (+ row 1) (append-reverse row-ops rev-ops))))))))))))))
 
 (define (tab-label-text tab counts idx)
         (let* ((base (if (pair? tab) (ensure-string (cdr tab)) (ensure-string tab)))
@@ -1209,7 +1221,7 @@ or (header . width) pairs. ROWS is a list of cell lists (strings or <widget>s)."
                                         (loop (cdr cs)
                                               (if (pair? vs)
                                                 (cdr vs)
-                                                '()) (+ cx cw g) (append (reverse cell-ops) ops))))))))
+                                                '()) (+ cx cw g) (append-reverse cell-ops ops))))))))
                             (hdr-ops
                               (if (and show-header? (not (null? cols)))
                                 (render-row y blank-ind (map table-col-header cols) 'dim #f #t)
@@ -1227,9 +1239,9 @@ or (header . width) pairs. ROWS is a list of cell lists (strings or <widget>s)."
                                   (off (max 0 (min scroll-offset (max 0 (- total cap)))))
                                   (vis (take (drop all-rows off) (min cap (max 0 (- total off))))))
                                (let loop
-                                 ((rest vis) (idx off) (dy 0) (acc hdr-ops))
+                                 ((rest vis) (idx off) (dy 0) (rev-acc (reverse hdr-ops)))
                                  (if (or (null? rest) (>= dy body-h))
-                                   acc
+                                   (reverse rev-acc)
                                    (let*
                                        ((sel? (and (integer? selected-index) (= idx selected-index)))
                                         (prefix
@@ -1245,7 +1257,7 @@ or (header . width) pairs. ROWS is a list of cell lists (strings or <widget>s)."
                                                         'default)
                                                       sel?
                                                       #f)))
-                                     (loop (cdr rest) (+ idx 1) (+ dy 1) (append acc row-ops)))))))))))))))
+                                     (loop (cdr rest) (+ idx 1) (+ dy 1) (append-reverse row-ops rev-acc)))))))))))))))
 
 ;;;
 ;;; Filter Input & Fuzzy Matcher
