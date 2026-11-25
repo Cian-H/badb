@@ -105,64 +105,101 @@ and return (values response body-text)."
                (status-code (or (string->number (string-trim-both code-str)) 200)))
           (values (build-response #:code status-code) body-text)))
 
-(define* (curl-http-post uri #:key body headers (streaming? #f))
-         "Execute an HTTP POST using curl subprocess via stdin pipeline. Used as a transparent fallback
+(define (read-curl-stream-response-headers port)
+        "Read HTTP status line and response headers from a curl -i stream PORT,
+skipping any 100 Continue preamble. Returns (values status-code headers-alist)."
+        (let read-block
+          ()
+          (let ((status-line (read-line port)))
+            (if (eof-object? status-line)
+              (values 502 '())
+              (let*
+                  ((trimmed (string-trim-right status-line #\return))
+                   (parts (string-split trimmed #\space))
+                   (code (or (and (>= (length parts) 2) (string->number (cadr parts))) 200)))
+                (let loop
+                  ((hdrs '()))
+                  (let ((line (read-line port)))
+                    (if
+                        (or (eof-object? line) (string-null? (string-trim-right line #\return)))
+                      (if (= code 100)
+                        (read-block)
+                        (values code (reverse hdrs)))
+                      (let*
+                          ((h (string-trim-right line #\return)) (colon (string-index h #\:)))
+                        (if colon
+                          (let
+                              ((k (string->symbol (string-downcase (string-trim-both (substring h 0 colon)))))
+                               (v (string-trim-both (substring h (+ colon 1)))))
+                            (loop (cons (cons k v) hdrs)))
+                          (loop hdrs)))))))))))
+
+(define*
+  (curl-http-post uri #:key body headers (streaming? #f))
+  "Execute an HTTP POST using curl subprocess via stdin pipeline. Used as a transparent fallback
 when Guile GnuTLS is not available for HTTPS requests.
 Streams payload directly over standard input without temporary files, captures real HTTP status codes."
-         (let*
-             ((url
-                (if (string? uri)
-                  uri
-                  (uri->string uri)))
-              (timeout-args
-                (let ((secs (%request-timeout-seconds)))
-                  (if (and (number? secs) (> secs 0))
-                    (list "--max-time" (number->string (inexact->exact secs)))
-                    '())))
-              (header-args
-                (curl-header-args
-                  headers
-                  (if streaming? "text/event-stream" "application/json")))
-              (body-str
-                (cond
-                  ((string? body) body)
-                  ((bytevector? body) (utf8->string body))
-                  (else ""))))
-           (if streaming?
-             (let
-                 ((cmd
-                    (append
-                      (list "curl" "-s" "-N" "-X" "POST" url "--data-binary" "@-")
-                      timeout-args
-                      header-args)))
-               (call-with-values
-                 (lambda ()
-                   (pipeline (list cmd)))
-                 (lambda (in out pids)
-                   (display body-str out)
-                   (close-port out)
-                   (values (build-response #:code 200) (make-piped-stream-port in pids)))))
-             (let
-                 ((cmd
-                    (append
-                      (list "curl"
-                            "-s"
-                            "-w"
-                            (format #f "~a%{http_code}" #\newline)
-                            "-X"
-                            "POST"
-                            url
-                            "--data-binary"
-                            "@-")
-                      timeout-args
-                      header-args)))
-               (call-with-values
-                 (lambda ()
-                   (pipeline (list cmd)))
-                 (lambda (in out pids)
-                   (display body-str out)
-                   (close-port out)
-                   (curl-output->response (curl-collect-output! in pids))))))))
+  (let*
+      ((url
+         (if (string? uri)
+           uri
+           (uri->string uri)))
+       (timeout-args
+         (let ((secs (%request-timeout-seconds)))
+           (if (and (number? secs) (> secs 0))
+             (list "--max-time" (number->string (inexact->exact secs)))
+             '())))
+       (header-args
+         (curl-header-args headers
+                           (if streaming?
+                             "text/event-stream"
+                             "application/json")))
+       (body-str
+         (cond
+           ((string? body) body)
+           ((bytevector? body) (utf8->string body))
+           (else ""))))
+    (if streaming?
+      (let
+          ((cmd
+             (append
+               (list "curl" "-s" "-i" "-N" "-X" "POST" url "--data-binary" "@-")
+               timeout-args
+               header-args)))
+        (call-with-values
+          (lambda ()
+            (pipeline (list cmd)))
+          (lambda (in out pids)
+            (display body-str out)
+            (close-port out)
+            (call-with-values
+              (lambda ()
+                (read-curl-stream-response-headers in))
+              (lambda (status-code resp-headers)
+                (values
+                  (build-response #:code status-code #:headers resp-headers)
+                  (make-piped-stream-port in pids)))))))
+      (let
+          ((cmd
+             (append
+               (list "curl"
+                     "-s"
+                     "-w"
+                     (format #f "~a%{http_code}" #\newline)
+                     "-X"
+                     "POST"
+                     url
+                     "--data-binary"
+                     "@-")
+               timeout-args
+               header-args)))
+        (call-with-values
+          (lambda ()
+            (pipeline (list cmd)))
+          (lambda (in out pids)
+            (display body-str out)
+            (close-port out)
+            (curl-output->response (curl-collect-output! in pids))))))))
 
 (define (gnutls-unavailable? key args)
         "Return #t when a web client exception (KEY, ARGS) indicates missing GnuTLS

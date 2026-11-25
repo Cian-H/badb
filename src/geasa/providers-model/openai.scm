@@ -34,6 +34,8 @@
                (json)
                #:use-module
                (srfi srfi-1)
+               #:use-module
+               (srfi srfi-13)
                #:export
                (strip-internal-tool-keys format-chat-request
                                          extract-chat-delta
@@ -370,10 +372,12 @@ Returns the raw fragment alists, or '() when the chunk has none."
 
 (define (merge-tool-call-fragment acc fragment)
         "Merge a streamed tool-call FRAGMENT into accumulator ACC (an alist
-mapping call index to a (id name args-string extra-content) tuple, or #f on
-the first fragment). Handles endpoints (e.g. Gemini) that omit \"index\" on
-parallel tool calls by keying distinct non-empty IDs to fresh indices, and
-preserves extra_content (e.g. thought_signature). Returns the new accumulator."
+mapping call index to a (id name args-chunks extra-content) tuple, or #f on
+the first fragment). Accumulates argument fragments in O(1) per chunk as a
+reversed list joined once in finalize-tool-call-fragments. Handles endpoints
+(e.g. Gemini) that omit \"index\" on parallel tool calls by keying distinct
+non-empty IDs to fresh indices, and preserves extra_content (e.g.
+thought_signature). Returns the new accumulator."
         (let*
             ((explicit-idx (fragment-index fragment))
              (id (json-ref fragment "id"))
@@ -430,11 +434,20 @@ preserves extra_content (e.g. thought_signature). Returns the new accumulator."
              (prev-id (and (pair? prev-val) (car prev-val)))
              (prev-name (and (pair? prev-val) (cadr prev-val)))
              (prev-args (and (pair? prev-val) (caddr prev-val)))
+             (prev-chunks
+               (cond
+                 ((list? prev-args) prev-args)
+                 ((string? prev-args) (list prev-args))
+                 (else '())))
+             (next-chunks
+               (if (string-null? args-str)
+                 prev-chunks
+                 (cons args-str prev-chunks)))
              (prev-extra (and (pair? prev-val) (> (length prev-val) 3) (cadddr prev-val)))
              (entry
                (list (or (and has-id? id) (or prev-id "call_0"))
                      (or (and (string? name) (not (string-null? name)) name) (or prev-name ""))
-                     (string-append (or prev-args "") args-str)
+                     next-chunks
                      (or (and (pair? frag-extra) frag-extra) prev-extra))))
           (if (pair? prev)
             (let rebuild
@@ -466,10 +479,16 @@ paths are interchangeable. Returns '() when nothing accumulated."
                   (build (+ i 1)
                          (if (pair? entry)
                            (let*
-                               ((triple (cdr entry)) (extra (and (> (length triple) 3) (cadddr triple))))
+                               ((triple (cdr entry)) (raw-args (caddr triple))
+                                (args-str
+                                  (cond
+                                    ((list? raw-args) (string-concatenate-reverse raw-args))
+                                    ((string? raw-args) raw-args)
+                                    (else "")))
+                                (extra (and (> (length triple) 3) (cadddr triple))))
                              (cons
                                `((id . ,(car triple)) (name . ,(cadr triple))
-                                 (arguments . ,(safe-json-parse (caddr triple) (caddr triple)))
+                                 (arguments . ,(safe-json-parse args-str args-str))
                                  ,@(if (pair? extra)
                                      `((extra_content . ,extra))
                                      '()))

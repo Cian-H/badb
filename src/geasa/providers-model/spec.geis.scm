@@ -950,49 +950,69 @@ data: [DONE]
 ;;; 9. Streamed Tool-Call Fragments
 ;;;
 (test-group "streamed-tool-call-fragments"
-            (let ((chunk
-                    (json-string->scm
-                      "{\"choices\": [{\"delta\": {\"tool_calls\": [{\"index\": 0, \"id\": \"call_1\", \"type\": \"function\", \"function\": {\"name\": \"read_file\", \"arguments\": \"{}\"}}]}}]}")))
-              (test-equal "tool-call fragments extracted from chunk"
-                          1 (length (extract-tool-call-deltas chunk)))
-              (test-equal "chunks without tool_calls yield nothing"
-                          '() (extract-tool-call-deltas
-                                (json-string->scm
-                                  "{\"choices\": [{\"delta\": {\"content\": \"hi\"}}]}")))
+            (let
+                ((chunk
+                   (json-string->scm
+                     "{\"choices\": [{\"delta\": {\"tool_calls\": [{\"index\": 0, \"id\": \"call_1\", \"type\": \"function\", \"function\": {\"name\": \"read_file\", \"arguments\": \"{}\"}}]}}]}")))
+              (test-equal
+                "tool-call fragments extracted from chunk"
+                1
+                (length (extract-tool-call-deltas chunk)))
+              (test-equal
+                "chunks without tool_calls yield nothing"
+                '()
+                (extract-tool-call-deltas
+                  (json-string->scm "{\"choices\": [{\"delta\": {\"content\": \"hi\"}}]}")))
               (test-equal "string chunks are parsed too"
-                          1 (length (extract-tool-call-deltas
-                                      "{\"choices\": [{\"delta\": {\"tool_calls\": [{\"index\": 0}]}}]}"))))
-
-            (let* ((f1 (json-string->scm
-                         "{\"index\": 0, \"id\": \"call_9\", \"function\": {\"name\": \"write_file\", \"arguments\": \"abc\"}}"))
-                   (f2 (json-string->scm
-                         "{\"index\": 0, \"function\": {\"arguments\": \"def\"}}"))
-                   (f3 (json-string->scm
-                         "{\"index\": 1, \"id\": \"call_x\", \"function\": {\"name\": \"bash\", \"arguments\": \"{\\\"cmd\\\":\"}}"))
-                   (f4 (json-string->scm
-                         "{\"index\": 1, \"function\": {\"arguments\": \"1}\"}}"))
-                   (acc1 (merge-tool-call-fragment #f f1))
-                   (acc2 (merge-tool-call-fragment acc1 f2))
-                   (acc3 (merge-tool-call-fragment acc2 f3))
-                   (acc4 (merge-tool-call-fragment acc3 f4)))
+                          1
+                          (length
+                            (extract-tool-call-deltas
+                              "{\"choices\": [{\"delta\": {\"tool_calls\": [{\"index\": 0}]}}]}"))))
+            (let*
+                ((f1
+                   (json-string->scm
+                     "{\"index\": 0, \"id\": \"call_9\", \"function\": {\"name\": \"write_file\", \"arguments\": \"abc\"}}"))
+                 (f2 (json-string->scm "{\"index\": 0, \"function\": {\"arguments\": \"def\"}}"))
+                 (f3
+                   (json-string->scm
+                     "{\"index\": 1, \"id\": \"call_x\", \"function\": {\"name\": \"bash\", \"arguments\": \"{\\\"cmd\\\":\"}}"))
+                 (f4 (json-string->scm "{\"index\": 1, \"function\": {\"arguments\": \"1}\"}}"))
+                 (acc1 (merge-tool-call-fragment #f f1))
+                 (acc2 (merge-tool-call-fragment acc1 f2))
+                 (acc3 (merge-tool-call-fragment acc2 f3))
+                 (acc4 (merge-tool-call-fragment acc3 f4)))
               (test-assert "first fragment creates the accumulator" (pair? acc1))
-              (test-equal "argument pieces concatenate in arrival order"
-                          "abcdef"
-                          (caddr (cdr (assv 0 acc4))))
-              (test-equal "second index accumulates independently"
-                          "bash" (cadr (cdr (assv 1 acc4))))
+              (test-equal
+                "argument pieces concatenate in arrival order"
+                '("def" "abc")
+                (caddr (cdr (assv 0 acc4))))
+              (test-equal
+                "second index accumulates independently"
+                "bash"
+                (cadr (cdr (assv 1 acc4))))
               (test-equal "missing index defaults to 0"
-                          0 (caar (merge-tool-call-fragment #f (json-string->scm "{\"function\": {\"arguments\": \"x\"}}"))))
+                          0
+                          (caar
+                            (merge-tool-call-fragment #f
+                                                      (json-string->scm "{\"function\": {\"arguments\": \"x\"}}"))))
               (test-equal "missing id defaults to call_0"
-                          "call_0" (car (cdr (assv 0 (merge-tool-call-fragment #f (json-string->scm "{\"index\": 0, \"function\": {\"name\": \"t\"}}"))))))
-              (let ((final (finalize-tool-call-fragments acc4)))
+                          "call_0"
+                          (car
+                            (cdr
+                              (assv 0
+                                    (merge-tool-call-fragment #f
+                                                              (json-string->scm "{\"index\": 0, \"function\": {\"name\": \"t\"}}"))))))
+              (let
+                  ((final (finalize-tool-call-fragments acc4)))
                 (test-equal "two calls finalized in index order" 2 (length final))
                 (test-equal "id preserved" "call_9" (assoc-ref (car final) 'id))
                 (test-equal "name preserved" "write_file" (assoc-ref (car final) 'name))
                 (test-assert "arguments parsed to an alist"
                              (equal? (assoc-ref (cadr final) 'arguments) '(("cmd" . 1))))
-                (test-equal "empty accumulator finalizes to nothing"
-                            '() (finalize-tool-call-fragments #f)))))
+                (test-equal
+                  "empty accumulator finalizes to nothing"
+                  '()
+                  (finalize-tool-call-fragments #f)))))
 
 ;;;
 ;;; 10. model-stream with tools
@@ -1753,6 +1773,56 @@ data: [DONE]
                     #f)
                   (lambda (key . args)
                     (eq? key 'misc-error))))))
+
+(test-group
+  "streaming-tool-call-delta-and-http-error"
+  ;; 1. O(N) chunked accumulation + finalization of many tool-call fragments
+  (let*
+      ((chunks
+         (append
+           (list
+             `((index . 0) (id . "call_big")
+               (function .
+                         ((name . "write_file") (arguments . ,(string-append "{\"" "data" "\":\""))))))
+           (map
+             (lambda (_)
+               '((index . 0) (function . ((arguments . "a")))))
+             (iota 100))
+           (list `((index . 0) (function . ((arguments . ,(string-append "\"" "}"))))))))
+       (acc
+         (let loop
+           ((rest chunks) (a #f))
+           (if (null? rest)
+             a
+             (loop (cdr rest) (merge-tool-call-fragment a (car rest))))))
+       (calls (finalize-tool-call-fragments acc)))
+    (test-equal "one finalized tool call" 1 (length calls))
+    (test-equal "tool call id preserved" "call_big" (assoc-ref (car calls) 'id))
+    (test-equal "tool call name preserved"
+                "write_file"
+                (assoc-ref (car calls) 'name))
+    (test-equal
+      "tool call arguments parsed accurately"
+      (make-string 100 #\a)
+      (assoc-ref (assoc-ref (car calls) 'arguments) "data")))
+  ;; 2. Streaming HTTP 4xx/5xx surfaces error instead of empty turn
+  (let
+      ((client
+         (make-model-client #:endpoint "http://127.0.0.1:10100" #:model "mock-llm"))
+       (err-poster
+         (lambda* (uri #:key body headers streaming?)
+                  (values (build-response #:code 401)
+                          (open-input-string "{\"error\":{\"message\":\"invalid api key\"}}")))))
+    (test-error "model-stream raises on HTTP 401"
+                #t
+                (model-stream client
+                              '(((role . "user") (content . "hi")))
+                              (lambda (_ __)
+                                #t)
+                              #:http-poster
+                              err-poster
+                              #:max-retries
+                              0))))
 
 (spec-end)
 (spec-exit)
