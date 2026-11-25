@@ -162,29 +162,36 @@ commits; returns a human-readable summary."
 (define %git-status-schema
         `((name . "git_status")
           (description . "Show working-tree status and current branch.")
-          (parameters . ((type . "object")
-                         (properties . ((repo . ((type . "string")))))))))
+          (parameters . ((type . "object") (properties . ((repo . ((type . "string")))))))
+          (_badb_defer . #t)))
 
 (define %git-diff-schema
         `((name . "git_diff")
           (description . "Show unstaged or staged diffs, optionally scoped to PATH.")
-          (parameters . ((type . "object")
-                         (properties . ((repo . ((type . "string")))
-                                        (staged . ((type . "boolean")))
-                                        (path . ((type . "string")))))))))
+          (parameters .
+                      ((type . "object")
+                       (properties .
+                                   ((repo . ((type . "string")))
+                                    (staged . ((type . "boolean")))
+                                    (path . ((type . "string")))))))
+          (_badb_defer . #t)))
 
 (define %git-log-schema
         `((name . "git_log")
           (description . "Show recent commit summaries (limit <= 100).")
-          (parameters . ((type . "object")
-                         (properties . ((repo . ((type . "string")))
-                                        (limit . ((type . "integer")))))))))
+          (parameters .
+                      ((type . "object")
+                       (properties . ((repo . ((type . "string"))) (limit . ((type . "integer")))))))
+          (_badb_defer . #t)))
 
 (define %git-commit-schema
         `((name . "git_commit")
           (description . "Commit current changes (optionally staging all first).")
-          (parameters . ((type . "object")
-                         (properties . ((repo . ((type . "string")))
-                                        (message . ((type . "string")))
-                                        (stage-all . ((type . "boolean")))))
-                         (required . #("message"))))))
+          (parameters .
+                      ((type . "object")
+                       (properties .
+                                   ((repo . ((type . "string")))
+                                    (message . ((type . "string")))
+                                    (stage-all . ((type . "boolean")))))
+                       (required . #("message"))))
+          (_badb_defer . #t)))

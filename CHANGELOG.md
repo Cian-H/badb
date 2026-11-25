@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.11.25.14] - 2026-11-25
+## [2026.11.25.15] - 2026-11-25
 
 ### Bug Fixes
 
@@ -35,6 +35,7 @@ All notable changes to `badb` will be documented in this file.
 - *(runtimes-synthesis)* Use open-pipe* and 0600 args file for sema (ui-m30)
 - *(agents-subagent)* Guarantee git worktree cleanup with dynamic-wind (ui-eaw)
 - *(runtimes-rollback)* Support binary file snapshots and restoration (ui-ssj)
+- *(kernel)* Guard child execlp with primitive-_exit and harden journal locking/integrity (ui-mfc)
 
 ### CI
 

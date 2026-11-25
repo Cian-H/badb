@@ -67,6 +67,10 @@
                (geasa runtimes-editor plugin)
                #:use-module
                (geasa capabilities-tui-git plugin)
+               #:use-module
+               (geasa capabilities-git plugin)
+               #:use-module
+               (geasa capabilities-lsp plugin)
                #:export
                (spec-tool-format-failure spec-tool-lock
                                          spec-tool-verify
@@ -538,6 +542,12 @@ unbounded raw search on the next turn."
   (when
       (geis-tui-enabled? "capabilities-scheme-eval" workspace)
     (register-scheme-eval-tools! reg))
+  (when
+      (geis-tui-enabled? "capabilities-git" workspace)
+    (register-git-tools! reg))
+  (when
+      (geis-tui-enabled? "capabilities-lsp" workspace)
+    (register-lsp-tools! reg))
   ;; Backward-compatibility shell aliases
   (registry-attach! reg
                     "execute_command"

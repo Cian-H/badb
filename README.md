@@ -126,7 +126,7 @@ Every capability, surface, runtime, or persona is encapsulated as a bundle under
 
 When badb starts or loads a bundle, `geis-gate` executes the bundle's `spec.geis.scm`. If any contract assertion fails, the bundle is rejected.
 
-Bundles are discovered in `BADB_GEIS_PATH` (defaults to `.badb/geasa:src/geasa`).
+Bundles are discovered in `BADB_GEIS_PATH` (defaults to `src/geasa:geis`; `.badb/geasa` is the kernel gate's read-only lock store for verified bundles).
 
 #### Project bundle isolation and permissions
 
