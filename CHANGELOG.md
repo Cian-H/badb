@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.11.25.1] - 2026-11-25
+## [2026.11.25.2] - 2026-11-25
 
 ### Bug Fixes
 
@@ -82,6 +82,7 @@ All notable changes to `badb` will be documented in this file.
 - Optimised AGENTS.md
 - Gitignore dist/ and untrack dist/badb
 - Updated AGENTS.md
+- *(scripts)* Disable auto-compile races and harden dist and verify-geasa
 
 ### Refactor
 

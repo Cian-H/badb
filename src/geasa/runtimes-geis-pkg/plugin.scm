@@ -222,15 +222,57 @@
                (lambda _ #f))
              #f)))
 
-(define (extract-subpath-to-staging! cache-dir subpath staging-dir)
-        (ensure-dir-p staging-dir)
-        (let* ((cmd (string-append "git -C " (prin1-to-string cache-dir)
-                                   " archive FETCH_HEAD " (prin1-to-string subpath)
-                                   " | tar -x -C " (prin1-to-string staging-dir)))
-               (st (system cmd)))
-          (unless (zero? st)
+(define
+  (extract-subpath-to-staging! cache-dir subpath staging-dir)
+  (define (safe-subpath? sp)
+          (and (string? sp)
+               (> (string-length sp) 0)
+               (not (char=? (string-ref sp 0) #\/))
+               (not (char=? (string-ref sp 0) #\-))
+               (every
+                 (lambda (seg)
+                   (and (> (string-length seg) 0)
+                        (not (string=? seg "."))
+                        (not (string=? seg ".."))))
+                 (string-split sp #\/))))
+  (unless (safe-subpath? subpath)
+    (error "invalid or unsafe bundle subpath" subpath))
+  (ensure-dir-p staging-dir)
+  (let*
+      ((tmpl (string-copy "/tmp/badb-pkg-archive-XXXXXX")) (port (mkstemp! tmpl)))
+    (close-port port)
+    (dynamic-wind
+      (lambda ()
+        #t)
+      (lambda ()
+        (let
+            ((st-git
+               (system* "git"
+                        "-C"
+                        cache-dir
+                        "archive"
+                        "--format=tar"
+                        "-o"
+                        tmpl
+                        "FETCH_HEAD"
+                        "--"
+                        subpath)))
+          (unless
+              (and (status:exit-val st-git) (zero? (status:exit-val st-git)))
             (error "git archive extract failed" subpath))
-          (string-append staging-dir "/" subpath)))
+          (let
+              ((st-tar (system* "tar" "-xf" tmpl "-C" staging-dir)))
+            (unless
+                (and (status:exit-val st-tar) (zero? (status:exit-val st-tar)))
+              (error "tar extract failed" subpath))))
+        (string-append staging-dir "/" subpath))
+      (lambda ()
+        (when (file-exists? tmpl)
+          (catch #t
+            (lambda ()
+              (delete-file tmpl))
+            (lambda _
+              #f)))))))
 
 (define (prin1-to-string x)
         (call-with-output-string (lambda (p) (write x p))))

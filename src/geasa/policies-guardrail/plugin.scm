@@ -306,20 +306,19 @@ at I with OPEN as the quote character, verbatim, and END points just
 past the closing quote (or at the end of CMD when unterminated)."
         (let ((n (string-length cmd)))
           (let loop
-            ((j (+ i 1)) (acc (make-string 1 open)))
+            ((j (+ i 1)))
             (cond
-              ((>= j n) (cons j acc))
+              ((>= j n) (cons n (substring cmd i n)))
               ((char=? open %dq-char)
                 (let ((c (string-ref cmd j)))
                   (cond
-                    ((and (char=? c #\\) (< (+ j 1) n))
-                      (loop (+ j 2) (string-append acc (substring cmd j (+ j 2)))))
-                    (else (loop (+ j 1) (string-append acc (make-string 1 c)))))))
+                    ((char=? c %dq-char) (cons (+ j 1) (substring cmd i (+ j 1))))
+                    ((and (char=? c #\\) (< (+ j 1) n)) (loop (+ j 2)))
+                    (else (loop (+ j 1))))))
               (else
-                (let ((c (string-ref cmd j)))
-                  (if (char=? c open)
-                    (cons (+ j 1) (string-append acc (make-string 1 c)))
-                    (loop (+ j 1) (string-append acc (make-string 1 c))))))))))
+                (if (char=? (string-ref cmd j) open)
+                  (cons (+ j 1) (substring cmd i (+ j 1)))
+                  (loop (+ j 1))))))))
 
 (define (%shell-copy-substitution cmd i)
         "Return (END . BODY) for the balanced $(...) or backquote

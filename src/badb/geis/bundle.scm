@@ -207,31 +207,35 @@ missing file, unreadable content, or a non-list result.  Never evaluates."
 ;; DEV-DEBT [manual-repin]: pins cover every bundle file, so ANY content edit
 ;; (even a comment) invalidates the manifest until pins are recomputed. No automated
 ;; check exists — add one to CI before ./scripts/test.
-(define (%validate-sha256-pins! errors-cell bundle-dir pins)
-        (define (add! reason)
-                (set-car! errors-cell (cons reason (car errors-cell))))
-        (for-each
-          (lambda (pin)
-            (let ((file (and (pair? pin) (car pin)))
-                  (hash (and (pair? pin) (cdr pin))))
-              (cond
-                ((not (and (string? file) (string? hash)))
-                  (add! (format #f "malformed sha256 pin entry: ~s" pin)))
-                ((not (= 64 (string-length hash)))
-                  (add! (format #f "sha256 pin for '~a' is not 64 hex chars" file)))
-                ((not (%all-hex? hash))
-                  (add! (format #f "sha256 pin for '~a' is not hexadecimal" file)))
-                ((not (%bundle-member-exists? bundle-dir file))
-                  (add! (format #f "sha256 pin for '~a' but file does not exist" file)))
-                (else
-                  (catch #t
-                    (lambda ()
-                      (unless (string= (sha256-hex (%read-file-string
-                                                     (string-append bundle-dir "/" file)))
-                                       hash)
-                        (add! (format #f "sha256 pin mismatch for file '~a'" file))))
-                    (lambda _ #f))))))
-          pins))
+(define
+  (%validate-sha256-pins! errors-cell bundle-dir pins)
+  (define (add! reason) (set-car! errors-cell (cons reason (car errors-cell))))
+  (for-each
+    (lambda (pin)
+      (let
+          ((file (and (pair? pin) (car pin))) (hash (and (pair? pin) (cdr pin))))
+        (cond
+          ((not (and (string? file) (string? hash)))
+            (add! (format #f "malformed sha256 pin entry: ~s" pin)))
+          ((not (%safe-relative-path? file))
+            (add! (format #f "sha256 pin '~a' is not a safe relative path" file)))
+          ((not (= 64 (string-length hash)))
+            (add! (format #f "sha256 pin for '~a' is not 64 hex chars" file)))
+          ((not (%all-hex? hash))
+            (add! (format #f "sha256 pin for '~a' is not hexadecimal" file)))
+          ((not (%bundle-member-exists? bundle-dir file))
+            (add! (format #f "sha256 pin for '~a' but file does not exist" file)))
+          (else
+            (catch #t
+              (lambda ()
+                (unless
+                    (string=
+                      (sha256-hex (%read-file-string (string-append bundle-dir "/" file)))
+                      hash)
+                  (add! (format #f "sha256 pin mismatch for file '~a'" file))))
+              (lambda (k . _a)
+                (add! (format #f "sha256 pin check failed for file '~a' (~a)" file k))))))))
+    pins))
 
 (define
   (%validate-relative-member! add! bundle-dir path path-label member-label)
@@ -891,8 +895,9 @@ Returns the list of compiled .go paths."
             scm-files)
           (reverse compiled)))
 
-(define* (geis-bundle-install bundle-dir #:key (compile? #f))
-         "Install the bundle at BUNDLE-DIR: validate its manifest, resolve its
+(define*
+  (geis-bundle-install bundle-dir #:key (compile? #f))
+  "Install the bundle at BUNDLE-DIR: validate its manifest, resolve its
 geis dependencies, lock every dependency and the target (dependencies
 first) into the gate's read-only store, verify the target against the
 locked copy, and return a report alist:
@@ -903,46 +908,51 @@ When VERIFY-VERDICT is \"pass\" and either COMPILE? is #t or the manifest
 sets (precompile . #t), pre-compile the bundle's .scm modules into
 $XDG_CACHE_HOME/badb/ccache/<bundle-sha256>/.
 Throw 'geis-bundle-error when validation fails."
-         (let ((manifest (read-geis-manifest
-                           (string-append bundle-dir "/manifest.scm"))))
-           (unless manifest
-             (throw 'geis-bundle-error
-                    (format #f "invalid manifest in bundle at '~a'" bundle-dir)))
-           (let ((errors (geis-manifest-valid? bundle-dir)))
-             (unless (null? errors)
-               (throw 'geis-bundle-error
-                      (format #f "manifest validation failed: ~a"
-                              (string-join errors "; ")))))
-           (let* ((fid (manifest-field manifest 'feature-id))
-                  (dep-dirs (resolve-geis-load-path fid))
-                  (target-hash (geis-bundle-hash bundle-dir))
-                  (locked-fids '()))
-             (for-each
-               (lambda (dir)
-                 (let* ((dep-manifest (read-geis-manifest
-                                        (string-append dir "/manifest.scm")))
-                        (dep-fid (manifest-field dep-manifest 'feature-id)))
-                   (lock-geis-bundle (%clean-path dir) dep-fid)
-                   (set! locked-fids (append locked-fids (list dep-fid)))))
-               dep-dirs)
-             (let* ((verdict (verify-locked-geis-bundle
-                               fid
-                               #:timeout 120
-                               #:load-paths (list (dirname (user-geis-store-dir)) "src" "." "geis")))
-                    (verdict-str (assoc-ref verdict 'verdict))
-                    (should-compile? (and (equal? verdict-str "pass")
-                                          (or compile?
-                                              (eq? #t (manifest-field manifest 'precompile)))))
-                    (compiled-files (if should-compile?
-                                      (geis-compile-bundle! bundle-dir target-hash fid)
-                                      '())))
-               (list (cons 'feature-id fid)
-                     (cons 'bundle-sha256 target-hash)
-                     (cons 'locked locked-fids)
-                     (cons 'verify-verdict verdict-str)
-                     (cons 'verify-reason (assoc-ref verdict 'reason))
-                     (cons 'verify-failures (assoc-ref verdict 'failures))
-                     (cons 'compiled compiled-files))))))
+  (let
+      ((manifest (read-geis-manifest (string-append bundle-dir "/manifest.scm"))))
+    (unless manifest
+      (throw 'geis-bundle-error
+             (format #f "invalid manifest in bundle at '~a'" bundle-dir)))
+    (let ((errors (geis-manifest-valid? bundle-dir)))
+      (unless (null? errors)
+        (throw 'geis-bundle-error
+               (format #f "manifest validation failed: ~a" (string-join errors "; ")))))
+    (let*
+        ((fid (manifest-field manifest 'feature-id))
+         (dep-dirs (resolve-geis-load-path fid))
+         (target-hash (geis-bundle-hash bundle-dir))
+         (rev-locked-fids '()))
+      (for-each
+        (lambda (dir)
+          (let*
+              ((dep-manifest (read-geis-manifest (string-append dir "/manifest.scm")))
+               (dep-fid (manifest-field dep-manifest 'feature-id)))
+            (lock-geis-bundle (%clean-path dir) dep-fid)
+            (set! rev-locked-fids (cons dep-fid rev-locked-fids))))
+        dep-dirs)
+      (let*
+          ((locked-fids (reverse rev-locked-fids))
+           (verdict
+             (verify-locked-geis-bundle fid
+                                        #:timeout
+                                        120
+                                        #:load-paths
+                                        (list (dirname (user-geis-store-dir)) "src" "." "geis")))
+           (verdict-str (assoc-ref verdict 'verdict))
+           (should-compile?
+             (and (equal? verdict-str "pass")
+                  (or compile? (eq? #t (manifest-field manifest 'precompile)))))
+           (compiled-files
+             (if should-compile?
+               (geis-compile-bundle! bundle-dir target-hash fid)
+               '())))
+        (list (cons 'feature-id fid)
+              (cons 'bundle-sha256 target-hash)
+              (cons 'locked locked-fids)
+              (cons 'verify-verdict verdict-str)
+              (cons 'verify-reason (assoc-ref verdict 'reason))
+              (cons 'verify-failures (assoc-ref verdict 'failures))
+              (cons 'compiled compiled-files))))))
 
 (define* (geis-bootstrap-base! #:key (from #f) (no-compile? #f))
          "Bootstrap base geasa bundles from FROM (a directory or .tar.gz archive,
@@ -1266,7 +1276,7 @@ throws 'geis-bundle-error on validation failure."
 (define*
   (geis-bundle-replay feature-id
                       #:key
-                      (timeout 120)
+                      (_timeout 120)
                       (target-path #f)
                       (workflow-runner #f)
                       (persona-resolver #f))
@@ -1296,15 +1306,8 @@ modified by the replay (cassette mode re-runs the edits)."
                (has-plugin? (file-exists? plugin-path)))
             (if
                 (and cassette (or target-path recorded-target has-plugin?))
-              (let*
-                  ((tmp-dir
-                     (and (not target-path)
-                          (not recorded-target)
-                          has-plugin?
-                          (mkdtemp "/tmp/badb-replay-XXXXXX")))
-                   (target (or target-path recorded-target (string-append tmp-dir "/plugin.scm")))
-                   (run-dir (mkdtemp "/tmp/badb-replay-run-XXXXXX"))
-                   (run-wf
+              (let
+                  ((run-wf
                      (or workflow-runner
                          (module-ref
                            (resolve-interface '(geasa runtimes-synthesis plugin))
@@ -1313,50 +1316,59 @@ modified by the replay (cassette mode re-runs the edits)."
                      (or persona-resolver
                          (module-ref
                            (resolve-interface '(geasa runtimes-synthesis plugin))
-                           'persona-prompt-text))))
+                           'persona-prompt-text)))
+                   (tmp-dir #f)
+                   (run-dir #f))
                 (dynamic-wind
                   (lambda ()
-                    (when tmp-dir (%copy-into! plugin-path target)))
+                    #t)
                   (lambda ()
-                    (let*
-                        ((res
-                           (run-wf fid
-                                   #:spec-path
-                                   spec-path
-                                   #:target-path
-                                   target
-                                   #:workflow-path
-                                   (string-append dir "/" wf)
-                                   #:persona
-                                   (resolve-persona "persona-synthesizer")
-                                   #:cassette
-                                   cassette
-                                   #:cassette-mode
-                                   "replay"
-                                   #:run-dir
-                                   run-dir))
-                         (wf-result (assoc-ref res 'result))
-                         (verdict
-                           (or
-                             (and (list? wf-result) (assoc-ref wf-result "verdict"))
-                             (assoc-ref res 'status)))
-                         (replayed-hash (sha256-hex (%read-file-string target)))
-                         (pinned-hash
-                           (if has-plugin?
-                             (sha256-hex (%read-file-string plugin-path))
-                             #f))
-                         (match
-                           (cond
-                             ((not has-plugin?) "n/a (kernel-referenced bundle)")
-                             ((string= replayed-hash pinned-hash) #t)
-                             (else #f))))
-                      (list (cons 'feature-id fid)
-                            (cons 'workflow-verdict verdict)
-                            (cons 'plugin-match match)
-                            (cons 'pinned-hash pinned-hash)
-                            (cons 'replayed-hash replayed-hash))))
+                    (when
+                        (and (not target-path) (not recorded-target) has-plugin?)
+                      (set! tmp-dir (mkdtemp "/tmp/badb-replay-XXXXXX")))
+                    (set! run-dir (mkdtemp "/tmp/badb-replay-run-XXXXXX"))
+                    (let
+                        ((target (or target-path recorded-target (string-append tmp-dir "/plugin.scm"))))
+                      (when tmp-dir (%copy-into! plugin-path target))
+                      (let*
+                          ((res
+                             (run-wf fid
+                                     #:spec-path
+                                     spec-path
+                                     #:target-path
+                                     target
+                                     #:workflow-path
+                                     (string-append dir "/" wf)
+                                     #:persona
+                                     (resolve-persona "persona-synthesizer")
+                                     #:cassette
+                                     cassette
+                                     #:cassette-mode
+                                     "replay"
+                                     #:run-dir
+                                     run-dir))
+                           (wf-result (assoc-ref res 'result))
+                           (verdict
+                             (or
+                               (and (list? wf-result) (assoc-ref wf-result "verdict"))
+                               (assoc-ref res 'status)))
+                           (replayed-hash (sha256-hex (%read-file-string target)))
+                           (pinned-hash
+                             (if has-plugin?
+                               (sha256-hex (%read-file-string plugin-path))
+                               #f))
+                           (match
+                             (cond
+                               ((not has-plugin?) "n/a (kernel-referenced bundle)")
+                               ((string= replayed-hash pinned-hash) #t)
+                               (else #f))))
+                        (list (cons 'feature-id fid)
+                              (cons 'workflow-verdict verdict)
+                              (cons 'plugin-match match)
+                              (cons 'pinned-hash pinned-hash)
+                              (cons 'replayed-hash replayed-hash)))))
                   (lambda ()
-                    (%delete-tree! run-dir)
+                    (when run-dir (%delete-tree! run-dir))
                     (when tmp-dir (%delete-tree! tmp-dir)))))
               (list (cons 'feature-id fid)
                     (cons 'workflow-verdict "fail")

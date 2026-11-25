@@ -10,9 +10,7 @@
                #:use-module
                (geasa foundation-util plugin)
                #:use-module
-               (ice-9 ftw)
-               #:use-module
-               (ice-9 posix))
+               (ice-9 ftw))
 
 (spec-begin "policies-tui-handoff")
 
