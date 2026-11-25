@@ -187,26 +187,29 @@
                     l
                     (loop (cdr l) (+ i 1)))))
 
-(define* (chunk-plain-lines text #:key (window-size 35) (overlap 5))
-         "Chunk plain text into window-sized slices with overlap.
+(define*
+  (chunk-plain-lines text #:key (window-size 35) (overlap 5))
+  "Chunk plain text into window-sized slices with overlap.
 Returns list of ((section start-line end-line text) ...)."
-         (let* ((lines (string-split text #\newline))
-                (total (length lines)))
-           (if (zero? total)
-             '()
-             (let loop ((offset 0) (res '()))
-                       (let* ((remaining (drop-n lines offset))
-                              (slice (take-n remaining window-size))
-                              (slice-len (length slice))
-                              (chunk-start (+ offset 1))
-                              (chunk-end (+ offset slice-len))
-                              (chunk-text (string-join slice "\n"))
-                              (new-res (cons (list #f chunk-start chunk-end chunk-text) res))
-                              (step (max 1 (- window-size overlap)))
-                              (next-offset (+ offset step)))
-                         (if (or (>= next-offset total) (<= (length remaining) window-size))
-                           (reverse new-res)
-                           (loop next-offset new-res)))))))
+  (let*
+      ((lines (string-split text #\newline)) (total (length lines)))
+    (if (zero? total)
+      '()
+      (let ((step (max 1 (- window-size overlap))))
+        (let loop
+          ((offset 0) (remaining lines) (rem-len total) (res '()))
+          (let*
+              ((slice (take-n remaining window-size))
+               (slice-len (length slice))
+               (chunk-start (+ offset 1))
+               (chunk-end (+ offset slice-len))
+               (chunk-text (string-join slice "\n"))
+               (new-res (cons (list #f chunk-start chunk-end chunk-text) res))
+               (next-offset (+ offset step)))
+            (if
+                (or (>= next-offset total) (<= rem-len window-size))
+              (reverse new-res)
+              (loop next-offset (drop-n remaining step) (- rem-len step) new-res))))))))
 
 (define (chunk-markdown _source-id text)
         "Chunk markdown TEXT by headers (#, ##, ###) into a list of chunk specs:
@@ -293,15 +296,19 @@ Returns list of ((section start-line end-line text) ...)."
   (chunk-code-lines text #:key (max-lines 60))
   "Chunk code TEXT by top-level declaration boundaries, preserving symbol section names.
 Falls back to chunk-plain-lines if no declarations are detected."
-  (let*
-      ((lines (string-split text #\newline)) (total (length lines)))
-    (if (zero? total)
-      '()
+  (let ((lines (string-split text #\newline)))
+    (if
+        (or (null? lines)
+            (and (null? (cdr lines)) (string-null? (car lines)) (string-null? text)))
+      (if (string-null? text)
+        (chunk-plain-lines text)
+        '())
       (let loop
         ((ln 1) (rem lines)
          (cur-sec #f)
          (sec-start 1)
          (accum '())
+         (accum-len 0)
          (results '())
          (found-sec? #f))
         (cond
@@ -320,14 +327,14 @@ Falls back to chunk-plain-lines if no declarations are detected."
             (let*
                 ((line (car rem))
                  (new-sec (detect-code-section line))
-                 (split-here? (or (and new-sec (pair? accum)) (>= (length accum) max-lines))))
+                 (split-here? (or (and new-sec (pair? accum)) (>= accum-len max-lines))))
               (if split-here?
                 (let
                     ((completed (list cur-sec sec-start (- ln 1) (string-join (reverse accum) "\n"))))
-                  (loop (+ ln 1) (cdr rem) (or new-sec cur-sec) ln (list line)
+                  (loop (+ ln 1) (cdr rem) (or new-sec cur-sec) ln (list line) 1
                         (cons completed results) (or found-sec? (and new-sec #t))))
                 (loop (+ ln 1) (cdr rem) (or new-sec cur-sec) sec-start (cons line accum)
-                      results (or found-sec? (and new-sec #t)))))))))))
+                      (+ accum-len 1) results (or found-sec? (and new-sec #t)))))))))))
 
 ;;;
 ;;; Indexing & Scoring
@@ -386,14 +393,32 @@ Falls back to chunk-plain-lines if no declarations are detected."
 
 (define (bm25-purge-source! idx source-id)
         "Remove all chunks matching SOURCE-ID from IDX's FTS5 table and chunk table."
-        (let ((db (index-fts-db idx)))
-          (when
-              (and db source-id (not (string-null? source-id)))
-            (let
-                ((stmt (sqlite-prepare db "DELETE FROM chunks WHERE source_id = ?")))
-              (sqlite-bind stmt 1 source-id)
-              (sqlite-fold cons '() stmt)
-              (sqlite-finalize stmt)))))
+        (when
+            (and source-id (not (string-null? source-id)))
+          (let ((db (index-fts-db idx)))
+            (when db
+              (let
+                  ((stmt (sqlite-prepare db "DELETE FROM chunks WHERE source_id = ?")))
+                (sqlite-bind stmt 1 source-id)
+                (sqlite-fold cons '() stmt)
+                (sqlite-finalize stmt))))
+          (let*
+              ((removed-docs 0) (removed-tokens 0)
+               (kept
+                 (hamt-fold
+                   (lambda (k c acc)
+                     (if (equal? (chunk-source-id c) source-id)
+                       (begin (set! removed-docs (+ removed-docs 1))
+                              (set! removed-tokens (+ removed-tokens (or (chunk-token-count c) 0)))
+                              acc)
+                       (hamt-set acc k c)))
+                   (make-hamt string-hash string=?)
+                   (index-chunks-table idx))))
+            (when (> removed-docs 0)
+              (set-index-chunks-table! idx kept)
+              (set-index-doc-count! idx (max 0 (- (index-doc-count idx) removed-docs)))
+              (set-index-total-tokens! idx
+                                       (max 0 (- (index-total-tokens idx) removed-tokens)))))))
 
 (define*
   (bm25-search idx

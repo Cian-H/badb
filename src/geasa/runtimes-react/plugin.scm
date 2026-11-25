@@ -230,6 +230,8 @@ If 'properties' is missing from an object schema, inject an empty properties ali
             ((name (or (assoc-ref tool "name") (assoc-ref tool 'name)))
              (server (or (assoc-ref tool 'server) (assoc-ref tool "server") "unknown"))
              (desc (or (assoc-ref tool "description") (assoc-ref tool 'description) ""))
+             (annotations (or (assoc-ref tool "annotations") (assoc-ref tool 'annotations)))
+             (ui-meta (mcp-tool-ui-metadata tool))
              (schema
                (sanitize-tool-parameters
                  (or (assoc-ref tool "inputSchema")
@@ -242,7 +244,13 @@ If 'properties' is missing from an object schema, inject an empty properties ali
                        (parameters . ,schema)
                        (_badb_source . "mcp")
                        (_badb_server . ,server)
-                       (_badb_original_id . ,name))))))
+                       (_badb_original_id . ,name)
+                       ,@(if annotations
+                           `((_badb_annotations . ,annotations))
+                           '())
+                       ,@(if ui-meta
+                           `((_badb_ui . ,ui-meta))
+                           '()))))))
 
 (define*
   (collect-available-tools reg mcp-mgr #:optional (extra-tools '()))
@@ -577,7 +585,8 @@ provenance to JRN, and returns (values result is-error?)."
         (catch #t
           (lambda ()
             (let*
-                ((raw-res
+                ((mcp-err? #f)
+                 (raw-res
                    (cond
                      ((and reg (lookup-registry-feature reg name)) =>
                                                                    (lambda (impl)
@@ -593,16 +602,24 @@ provenance to JRN, and returns (values result is-error?)."
                              (mcp-manager-list-tools mcp-mgr)))
                        =>
                        (lambda (matched)
-                         (mcp-manager-call-tool mcp-mgr (prop-ref matched 'name) args)))
+                         (let
+                             ((full (mcp-manager-call-tool-result mcp-mgr (prop-ref matched 'name) args)))
+                           (when
+                               (and (list? full)
+                                    (eq? (or (assoc-ref full "isError") (assq-ref full 'isError)) #t))
+                             (set! mcp-err? #t))
+                           (mcp-format-tool-result full))))
                      (else
                        (error (format #f "Tool '~a' not found in registry or active MCP servers" name)))))
-                 (res (apply-post raw-res #f)))
+                 (res (apply-post raw-res mcp-err?)))
               (log-tool-execution! jrn
                                    name
                                    args
-                                   "success"
+                                   (if mcp-err?
+                                     "error"
+                                     "success")
                                    `((result-summary . ,(object->string res))))
-              (values res #f)))
+              (values res mcp-err?)))
           (lambda (key . err-args)
             (let*
                 ((err-msg (format #f "Execution of tool '~a' failed (~a): ~s" name key err-args))
@@ -821,74 +838,79 @@ return content-str unchanged (fail-open). If OFFLOAD-HOOK is given, invoke
           "geis.deactivate"
           "tool_search"))
 
-(define* (partition-tools-for-step all-tools
-                                   #:optional
-                                   (core-names %default-core-tools)
-                                   (active-names '())
-                                   (deferred? #f))
-         "Partition ALL-TOOLS into hydrated tool specs and deferred tool specs.
+(define*
+  (partition-tools-for-step all-tools
+                            #:optional
+                            (core-names %default-core-tools)
+                            (active-names '())
+                            (deferred? #f))
+  "Partition ALL-TOOLS into hydrated tool specs and deferred tool specs.
 When DEFERRED? is true and there are more than 10 tools, any non-core/non-active tool
 (or any tool marked with (_badb_defer . #t)) is deferred, and a synthetic 'tool_search'
 tool is added to hydrated tools."
-         (if (or (not deferred?) (<= (length all-tools) 10))
-           (values all-tools '())
-           (let loop ((rest all-tools) (hydrated '()) (deferred '()))
-                     (if (null? rest)
-                       (if (null? deferred)
-                         (values (reverse hydrated) '())
-                         (let* ((names (map tool-spec-name (reverse deferred)))
-                                (count (length names))
-                                (desc (if (> count 15)
-                                        (format #f "Deferred tools available via tool_search(query): ~a"
-                                                (string-join names ", "))
-                                        (format #f "Deferred tools available via tool_search(query):\n~a"
-                                                (string-join
-                                                  (map (lambda (t)
-                                                         (let* ((n (tool-spec-name t))
-                                                                (d (tool-spec-description t))
-                                                                (d-short (if (> (string-length d) 60)
-                                                                           (string-append (substring d 0 60) "...")
-                                                                           d)))
-                                                           (format #f "- ~a: ~a" n d-short)))
-                                                       (reverse deferred))
-                                                  "\n"))))
-                                (tool-search-tool
-                                  `((name . "tool_search")
-                                    (description . ,desc)
-                                    (parameters .
-                                                ((type . "object")
-                                                 (properties .
-                                                             ((query . ((type . "string") (description . "Tool name, keyword, or 'all'")))))
-                                                 (required . #("query")))))))
-                           (values (append (reverse hydrated) (list tool-search-tool))
-                                   (reverse deferred))))
-                       (let* ((t (car rest))
-                              (entry (tool-spec-entry-alist t))
-                              (name (tool-spec-name t))
-                              (defer-pair (or (assoc '_badb_defer entry)
-                                              (assoc "_badb_defer" entry)
-                                              (assoc '_badb_defer t)
-                                              (assoc "_badb_defer" t)))
-                              (norm-core (map normalize-tool-name core-names))
-                              (norm-active (map normalize-tool-name active-names))
-                              (norm-name (normalize-tool-name name))
-                              (is-core? (and (or (member name core-names)
-                                                 (member norm-name norm-core))
-                                             #t))
-                              (is-active? (and (or (member name active-names)
-                                                   (member norm-name norm-active))
-                                               #t))
-                              (explicit-defer? (and defer-pair (eq? (cdr defer-pair) #t)))
-                              (explicit-nodefer? (and defer-pair (eq? (cdr defer-pair) #f))))
-                         (cond
-                           (explicit-nodefer?
-                             (loop (cdr rest) (cons t hydrated) deferred))
-                           (is-active?
-                             (loop (cdr rest) (cons t hydrated) deferred))
-                           ((or explicit-defer? (not is-core?))
-                             (loop (cdr rest) hydrated (cons t deferred)))
-                           (else
-                             (loop (cdr rest) (cons t hydrated) deferred))))))))
+  (if
+      (or (not deferred?) (<= (length all-tools) 10))
+    (values all-tools '())
+    (let
+        ((norm-core (map normalize-tool-name core-names))
+         (norm-active (map normalize-tool-name active-names)))
+      (let loop
+        ((rest all-tools) (hydrated '()) (deferred '()))
+        (if (null? rest)
+          (if (null? deferred)
+            (values (reverse hydrated) '())
+            (let*
+                ((rev-deferred (reverse deferred))
+                 (names (map tool-spec-name rev-deferred))
+                 (count (length names))
+                 (desc
+                   (if (> count 15)
+                     (format #f
+                             "Deferred tools available via tool_search(query): ~a"
+                             (string-join names ", "))
+                     (format #f
+                             "Deferred tools available via tool_search(query):\n~a"
+                             (string-join
+                               (map
+                                 (lambda (t)
+                                   (let*
+                                       ((n (tool-spec-name t))
+                                        (d (tool-spec-description t))
+                                        (d-short
+                                          (if (> (string-length d) 60)
+                                            (string-append (substring d 0 60) "...")
+                                            d)))
+                                     (format #f "- ~a: ~a" n d-short)))
+                                 rev-deferred)
+                               "\n"))))
+                 (tool-search-tool
+                   `((name . "tool_search") (description . ,desc)
+                     (parameters .
+                                 ((type . "object")
+                                  (properties .
+                                              ((query . ((type . "string") (description . "Tool name, keyword, or 'all'")))))
+                                  (required . #("query")))))))
+              (values (append (reverse hydrated) (list tool-search-tool)) rev-deferred)))
+          (let*
+              ((t (car rest)) (entry (tool-spec-entry-alist t))
+               (name (tool-spec-name t))
+               (defer-pair
+                 (or (assoc '_badb_defer entry)
+                     (assoc "_badb_defer" entry)
+                     (assoc '_badb_defer t)
+                     (assoc "_badb_defer" t)))
+               (norm-name (normalize-tool-name name))
+               (is-core? (and (or (member name core-names) (member norm-name norm-core)) #t))
+               (is-active?
+                 (and (or (member name active-names) (member norm-name norm-active)) #t))
+               (explicit-defer? (and defer-pair (eq? (cdr defer-pair) #t)))
+               (explicit-nodefer? (and defer-pair (eq? (cdr defer-pair) #f))))
+            (cond
+              (explicit-nodefer? (loop (cdr rest) (cons t hydrated) deferred))
+              (is-active? (loop (cdr rest) (cons t hydrated) deferred))
+              ((or explicit-defer? (not is-core?))
+                (loop (cdr rest) hydrated (cons t deferred)))
+              (else (loop (cdr rest) (cons t hydrated) deferred)))))))))
 
 ;;; Duplicate-call interception seam.  An 'intercept-tool-call hook on the
 ;;; session may veto execution of a tool call before it runs; the vetoed

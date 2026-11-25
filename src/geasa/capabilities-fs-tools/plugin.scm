@@ -663,12 +663,17 @@ characters (best-effort binary detection for search skipping)."
         (let loop
           ((i 0) (acc '()))
           (if (>= i (string-length glob))
-            (make-regexp (string-append "^" (string-concatenate (reverse acc)) "$"))
+            (catch #t
+              (lambda ()
+                (make-regexp (string-append "^" (string-concatenate (reverse acc)) "$")))
+              (lambda _
+                (make-regexp "^$")))
             (let ((c (string-ref glob i)))
               (cond
                 ((char=? c #\*) (loop (+ i 1) (cons "[^/]*" acc)))
                 ((char=? c #\?) (loop (+ i 1) (cons "." acc)))
-                ((char=? c #\.) (loop (+ i 1) (cons "\\." acc)))
+                ((memv c '(#\. #\+ #\( #\) #\[ #\] #\{ #\} #\^ #\$ #\| #\\))
+                  (loop (+ i 1) (cons (string #\\ c) acc)))
                 (else (loop (+ i 1) (cons (make-string 1 c) acc))))))))
 
 (define %file-search-skip-dirs
@@ -690,7 +695,7 @@ ignore-listed and dot directories, dot-log files cannot sneak in."
               (let ((full (string-append dir "/" (car items))))
                 (cond
                   ((and (file-exists? full) (file-is-directory? full))
-                    (loop (cdr items) (append acc (%walk-search-files full))))
+                    (loop (cdr items) (append-reverse (%walk-search-files full) acc)))
                   ((string-suffix? ".log" (car items)) (loop (cdr items) acc))
                   (else (loop (cdr items) (cons full acc)))))))))
 
@@ -772,7 +777,7 @@ stdout."
                               #f))))
                      (and lines (cons (%fs-search-indexes rx lines) lines))))))
             (let loop
-              ((rest files) (hits '()) (blocks '()) (truncated? #f))
+              ((rest files) (hits '()) (rev-blocks '()) (n-blocks 0) (truncated? #f))
               (if (or (null? rest) truncated?)
                 (let*
                     ((n-matches (fold + 0 (map cdr hits)))
@@ -798,7 +803,7 @@ stdout."
                                hit-list)
                              "\n"))
                          ((eq? mode 'files) (string-join (map car hit-list) "\n"))
-                         (else (string-join (reverse blocks) "\n"))))
+                         (else (string-join (reverse rev-blocks) "\n"))))
                      (footer
                        (cond
                          (truncated?
@@ -808,21 +813,22 @@ stdout."
                          ((and (eq? mode 'content) (> n-matches 0))
                            "\n[Tip: the N:HHH→anchors above are read_file's 0-based line numbers and content hashes - pass them directly to edit_lines from/from_hash/to/to_hash.]")
                          (else ""))))
-                  (string-append (string-append header "\n" body) footer))
+                  (string-append header "\n" body footer))
                 (let ((r (%search (car rest))))
-                  (cond
-                    ((or (not r) (null? (car r))) (loop (cdr rest) hits blocks truncated?))
-                    (else
-                      (let*
-                          ((f (car rest)) (idxs (car r))
-                           (lines (cdr r))
-                           (hits* (cons (cons f (length idxs)) hits))
-                           (rendered
-                             (if (eq? mode 'content)
-                               (%fs-search-blocks f lines idxs ctxt)
-                               '())))
-                        (loop (cdr rest) hits* (append blocks rendered)
-                              (and (eq? mode 'content) (>= (+ (length blocks) (length rendered)) maxr)))))))))))))
+                  (if (or (not r) (null? (car r)))
+                    (loop (cdr rest) hits rev-blocks n-blocks truncated?)
+                    (let*
+                        ((f (car rest)) (idxs (car r))
+                         (lines (cdr r))
+                         (hits* (cons (cons f (length idxs)) hits))
+                         (rendered
+                           (if (eq? mode 'content)
+                             (%fs-search-blocks f lines idxs ctxt)
+                             '()))
+                         (added (length rendered))
+                         (next-n (+ n-blocks added)))
+                      (loop (cdr rest) hits* (append-reverse rendered rev-blocks) next-n
+                            (and (eq? mode 'content) (>= next-n maxr))))))))))))
     (format #f "Error: 'pattern' must be a search string")))
 
 (define (%fs-search-indexes rx lines)
@@ -838,32 +844,29 @@ stdout."
         "Render content blocks for match INDEXES in LINES of file F, each
 surrounded by CTXT context lines, as N:HHH→text using read_file's
 0-based line numbering and content anchors."
-        (let
-            ((render-range
+        (let*
+            ((vec (list->vector lines))
+             (last-idx (- (vector-length vec) 1))
+             (render-range
                (lambda (lo hi)
                  (let rb
                    ((idx lo) (stop hi) (acc '()))
-                   (cond
-                     ((> idx stop) (reverse acc))
-                     (else
+                   (if (> idx stop)
+                     (reverse acc)
+                     (let ((ln (vector-ref vec idx)))
                        (rb (+ idx 1)
                            stop
-                           (cons
-                             (format #f
-                                     "~a:~a:~a→~a"
-                                     f
-                                     idx
-                                     (fs-line-anchor (list-ref lines idx))
-                                     (list-ref lines idx))
-                             acc))))))))
-          (map
-            (lambda (r)
-              (string-join (render-range (car r) (cadr r)) "\n"))
-            (%merge-ranges
-              (map
-                (lambda (i)
-                  (list (max 0 (- i ctxt)) (min (- (length lines) 1) (+ i ctxt))))
-                indexes)))))
+                           (cons (format #f "~a:~a:~a→~a" f idx (fs-line-anchor ln) ln) acc))))))))
+          (if (< last-idx 0)
+            '()
+            (map
+              (lambda (r)
+                (string-join (render-range (car r) (cadr r)) "\n"))
+              (%merge-ranges
+                (map
+                  (lambda (i)
+                    (list (max 0 (- i ctxt)) (min last-idx (+ i ctxt))))
+                  indexes))))))
 
 (define (%fs-search-filelist root glob-rx)
         "Return the files to search under ROOT: ROOT itself when it is a
