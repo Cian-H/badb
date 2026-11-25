@@ -1820,120 +1820,125 @@ stop AGENT on exit (normal or exceptional)."
 using a literal badb instance over ACP (separated client & server + handshake).
 Returns an alist summarizing status, content, worktree-path, branch, verification,
 and merge results."
-  (let*
-      ((sw (create-subagent-worktree #:repo repo #:base base))
-       (sub-id (subagent-worktree-id sw))
-       (wt-path (subagent-worktree-path sw))
-       (label (%truncate-label prompt 60))
-       (sys-prompt
-         (or system-prompt
-             "You are an autonomous sub-agent working in an isolated Git worktree sandbox. Inspect, modify, or test files inside your sandbox to fulfill the task. Changes are committed and verified before merging."))
-       (agent
-         (cond
-           ((remote-subagent? remote) remote)
-           ((pair? remote)
-             (make-remote-subagent #:id
-                                   sub-id
-                                   #:transport
-                                   (or (assoc-ref remote 'transport) 'tcp)
-                                   #:host
-                                   (or (assoc-ref remote 'host) "127.0.0.1")
-                                   #:port
-                                   (assoc-ref remote 'port)
-                                   #:socket-path
-                                   (assoc-ref remote 'socket-path)
-                                   #:command
-                                   (assoc-ref remote 'command)
-                                   #:workspace
-                                   wt-path
-                                   #:parent-id
-                                   parent-id
-                                   #:event-bus
-                                   event-bus
-                                   #:label
-                                   label
-                                   #:permission-handler
-                                   permission-handler
-                                   #:on-update
-                                   on-update
-                                   #:allowed-tools
-                                   (or allowed-tools %default-worktree-tools)
-                                   #:max-iterations
-                                   max-iterations
-                                   #:system-prompt
-                                   sys-prompt))
-           (else
-             (make-local-subagent #:id
-                                  sub-id
-                                  #:workspace
-                                  wt-path
-                                  #:parent-id
-                                  parent-id
-                                  #:event-bus
-                                  event-bus
-                                  #:label
-                                  label
-                                  #:model-client
-                                  client
-                                  #:permission-policy
-                                  permission-policy
-                                  #:permission-handler
-                                  permission-handler
-                                  #:on-update
-                                  on-update
-                                  #:allowed-tools
-                                  (or allowed-tools %default-worktree-tools)
-                                  #:max-iterations
-                                  max-iterations
-                                  #:system-prompt
-                                  sys-prompt)))))
-    (let*
-        ((res
-           (call-with-subagent agent
-                               (lambda (ag)
-                                 (subagent-prompt! ag prompt))))
-         (status (assoc-ref res 'status))
-         (content (assoc-ref res 'content)))
-      (%write-subagent-trajectory! journal-dir sub-id prompt res)
-      (let*
-          ((status-res (%git wt-path "status" "--porcelain=v1"))
-           (has-uncommitted? (and (car status-res) (not (string-null? (cdr status-res)))))
-           (_
-             (when has-uncommitted?
-               (%git wt-path "add" "-A")
-               (%git wt-path
-                     "commit"
-                     "-m"
-                     (format #f "Subagent transaction ~a auto-commit" sub-id))))
-           (diff-after (%git wt-path "diff" "HEAD" base))
-           (has-real-changes? (and (car diff-after) (not (string-null? (cdr diff-after)))))
-           (v-res
-             (if (and has-real-changes? verify?)
-               (subagent-worktree-verify sw #:verifier verifier #:command verify-command)
-               '((passed? . #t))))
-           (verified? (assoc-ref v-res 'passed?))
-           (m-res
-             (if (and auto-merge? verified? has-real-changes?)
-               (subagent-worktree-merge! sw #:verifier verifier #:command verify-command)
-               `((merged? . #f)
-                 (reason .
-                         ,(if auto-merge?
-                            "no-changes-to-merge"
-                            "auto-merge-disabled")))))
-           (merged? (assoc-ref m-res 'merged?)))
-        (unless keep-worktree? (cleanup-subagent-worktree! sw))
-        `((sub-id . ,sub-id) (status . ,status)
-          (content .
-                   ,(or
-                      (and (string? content) (not (string-null? content)) content)
-                      (format #f "[Sub-agent finished with status: ~a]" status)))
-          (worktree-path . ,wt-path)
-          (branch . ,(subagent-worktree-branch sw))
-          (has-changes? . ,has-real-changes?)
-          (verified? . ,verified?)
-          (merged? . ,merged?)
-          (verification . ,v-res)
-          (merge-result . ,m-res))))))
+  (let
+      ((sw (create-subagent-worktree #:repo repo #:base base)))
+    (dynamic-wind
+      (lambda ()
+        #f)
+      (lambda ()
+        (let*
+            ((sub-id (subagent-worktree-id sw))
+             (wt-path (subagent-worktree-path sw))
+             (label (%truncate-label prompt 60))
+             (sys-prompt
+               (or system-prompt
+                   "You are an autonomous sub-agent working in an isolated Git worktree sandbox. Inspect, modify, or test files inside your sandbox to fulfill the task. Changes are committed and verified before merging."))
+             (agent
+               (cond
+                 ((remote-subagent? remote) remote)
+                 ((pair? remote)
+                   (make-remote-subagent #:id
+                                         sub-id
+                                         #:transport
+                                         (or (assoc-ref remote 'transport) 'tcp)
+                                         #:host
+                                         (or (assoc-ref remote 'host) "127.0.0.1")
+                                         #:port
+                                         (assoc-ref remote 'port)
+                                         #:socket-path
+                                         (assoc-ref remote 'socket-path)
+                                         #:command
+                                         (assoc-ref remote 'command)
+                                         #:workspace
+                                         wt-path
+                                         #:parent-id
+                                         parent-id
+                                         #:event-bus
+                                         event-bus
+                                         #:label
+                                         label
+                                         #:permission-handler
+                                         permission-handler
+                                         #:on-update
+                                         on-update
+                                         #:allowed-tools
+                                         (or allowed-tools %default-worktree-tools)
+                                         #:max-iterations
+                                         max-iterations
+                                         #:system-prompt
+                                         sys-prompt))
+                 (else
+                   (make-local-subagent #:id
+                                        sub-id
+                                        #:workspace
+                                        wt-path
+                                        #:parent-id
+                                        parent-id
+                                        #:event-bus
+                                        event-bus
+                                        #:label
+                                        label
+                                        #:model-client
+                                        client
+                                        #:permission-policy
+                                        permission-policy
+                                        #:permission-handler
+                                        permission-handler
+                                        #:on-update
+                                        on-update
+                                        #:allowed-tools
+                                        (or allowed-tools %default-worktree-tools)
+                                        #:max-iterations
+                                        max-iterations
+                                        #:system-prompt
+                                        sys-prompt))))
+             (res
+               (call-with-subagent agent
+                                   (lambda (ag)
+                                     (subagent-prompt! ag prompt))))
+             (status (assoc-ref res 'status))
+             (content (assoc-ref res 'content)))
+          (%write-subagent-trajectory! journal-dir sub-id prompt res)
+          (let*
+              ((status-res (%git wt-path "status" "--porcelain=v1"))
+               (has-uncommitted? (and (car status-res) (not (string-null? (cdr status-res)))))
+               (_
+                 (when has-uncommitted?
+                   (%git wt-path "add" "-A")
+                   (%git wt-path
+                         "commit"
+                         "-m"
+                         (format #f "Subagent transaction ~a auto-commit" sub-id))))
+               (diff-after (%git wt-path "diff" "HEAD" base))
+               (has-real-changes? (and (car diff-after) (not (string-null? (cdr diff-after)))))
+               (v-res
+                 (if (and has-real-changes? verify?)
+                   (subagent-worktree-verify sw #:verifier verifier #:command verify-command)
+                   '((passed? . #t))))
+               (verified? (assoc-ref v-res 'passed?))
+               (m-res
+                 (if (and auto-merge? verified? has-real-changes?)
+                   (subagent-worktree-merge! sw #:verifier verifier #:command verify-command)
+                   `((merged? . #f)
+                     (reason .
+                             ,(if auto-merge?
+                                "no-changes-to-merge"
+                                "auto-merge-disabled")))))
+               (merged? (assoc-ref m-res 'merged?)))
+            `((sub-id . ,sub-id) (status . ,status)
+              (content .
+                       ,(or
+                          (and (string? content) (not (string-null? content)) content)
+                          (format #f "[Sub-agent finished with status: ~a]" status)))
+              (worktree-path . ,wt-path)
+              (branch . ,(subagent-worktree-branch sw))
+              (has-changes? . ,has-real-changes?)
+              (verified? . ,verified?)
+              (merged? . ,merged?)
+              (verification . ,v-res)
+              (merge-result . ,m-res)))))
+      (lambda ()
+        (unless keep-worktree? (false-if-exception (cleanup-subagent-worktree! sw)))))))
 
 (define run-agent-transaction run-subagent-worktree)
 

@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.11.25.8] - 2026-11-25
+## [2026.11.25.9] - 2026-11-25
 
 ### Bug Fixes
 
@@ -32,6 +32,7 @@ All notable changes to `badb` will be documented in this file.
 - *(security)* Harden shell guardrails, geis bundle validation, and handoff policy
 - *(capabilities)* Fix LSP stdio binary framing and code-nav symbol and memory safety
 - *(surfaces-tui)* Fix action callbacks and optimize widget and transcript rendering
+- *(runtimes-synthesis)* Use open-pipe* and 0600 args file for sema (ui-m30)
 
 ### CI
 

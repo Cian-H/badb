@@ -608,5 +608,49 @@
               (clear-subagent-links!)
               (system* "rm" "-rf" tmp-dir)))
 
+(test-group "subagent-worktree-exception-cleanup"
+            (let*
+                ((tmp-repo (mkdtemp "/tmp/badb-wt-exn-XXXXXX"))
+                 (_ (system* "git" "-C" tmp-repo "init"))
+                 (_2 (system* "git" "-C" tmp-repo "config" "user.name" "Test User"))
+                 (_3 (system* "git" "-C" tmp-repo "config" "user.email" "test@example.com"))
+                 (_4
+                   (call-with-output-file
+                     (string-append tmp-repo "/README.md")
+                     (lambda (p)
+                       (display "# Test Repo\n" p))))
+                 (_5 (system* "git" "-C" tmp-repo "add" "README.md"))
+                 (_6 (system* "git" "-C" tmp-repo "commit" "-m" "Initial commit"))
+                 (threw? #f))
+              (dynamic-wind
+                (lambda ()
+                  #f)
+                (lambda ()
+                  (catch #t
+                    (lambda ()
+                      (run-subagent-worktree "Crash mid-run"
+                                             #:repo
+                                             tmp-repo
+                                             #:remote
+                                             '((transport . unix) (socket-path . "/tmp/nonexistent-badb-wt-sock"))
+                                             #:journal-dir
+                                             (string-append tmp-repo "/.badb/journal/subagents")))
+                    (lambda _
+                      (set! threw? #t)))
+                  (test-assert "run-subagent-worktree propagated the exception" threw?)
+                  (let*
+                      ((wt-root (string-append tmp-repo "/.badb/worktrees"))
+                       (leftovers
+                         (if (file-exists? wt-root)
+                           (or
+                             (scandir wt-root
+                                      (lambda (n)
+                                        (not (member n '("." "..")))))
+                             '())
+                           '())))
+                    (test-equal "zero leftover worktree directories after exception" '() leftovers)))
+                (lambda ()
+                  (system* "rm" "-rf" tmp-repo)))))
+
 (spec-end)
 (spec-exit)
