@@ -1,4 +1,4 @@
-#!/usr/bin/env -S guile -e main -s
+#!/usr/bin/env -S guile --no-auto-compile -e main -s
 !#
 ;;; format-scheme — Format Scheme source files using cl-indentify and manage Geasa bundle integrity.
 

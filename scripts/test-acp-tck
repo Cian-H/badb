@@ -1,4 +1,4 @@
-#!/usr/bin/env -S guile -e main -s
+#!/usr/bin/env -S guile --no-auto-compile -e main -s
 !#
 ;;; test-acp-tck — Run the upstream ACP Test Compatibility Kit against `badb acp`.
 ;;;

@@ -1,4 +1,4 @@
-#!/usr/bin/env -S guile -e main -s
+#!/usr/bin/env -S guile --no-auto-compile -e main -s
 !#
 ;;; test-adversarial — Run the adversarial challenger suites under fresh-source
 ;;; semantics (GUILE_AUTO_COMPILE=0) so kernel error shapes are exercised from

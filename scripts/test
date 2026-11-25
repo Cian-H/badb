@@ -1,4 +1,4 @@
-#!/usr/bin/env -S guile -e main -s
+#!/usr/bin/env -S guile --no-auto-compile -e main -s
 !#
 ;;; test — Run badb bootstrap test suite and subsystem Geasa contracts.
 

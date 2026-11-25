@@ -1,4 +1,4 @@
-#!/usr/bin/env -S guile -e main -s
+#!/usr/bin/env -S guile --no-auto-compile -e main -s
 !#
 ;;; dist — Build a zero-install relocatable badb tarball (`guix pack -RR`).
 ;;;
@@ -23,6 +23,8 @@
 (use-modules (badb dist)
              (ice-9 popen)
              (ice-9 rdelim)
+             (rnrs bytevectors)
+             (rnrs io ports)
              (srfi srfi-1))
 
 (define (main args)
@@ -58,24 +60,38 @@
                 (bin-out (or raw-out
                              (string-drop-right tarball (string-length ".tar.gz")))))
            (format #t "Building single-file executable: ~a~%" bin-out)
-           (let* ((cmd (string-join (cons "guix" guix-argv) " "))
-                  (p (open-input-pipe cmd))
+           (let* ((p (apply open-pipe* OPEN_READ "guix" guix-argv))
                   (out-str (let loop ((last-line #f))
                              (let ((line (read-line p)))
                                (if (eof-object? line)
                                  last-line
                                  (begin (display line) (newline) (loop line))))))
-                  (st (close-pipe p)))
-             (unless (and (number? st) (zero? (status:exit-val st)) out-str)
-               (exit (or (and (number? st) (status:exit-val st)) 1)))
+                  (st (close-pipe p))
+                  (ev (and (number? st) (status:exit-val st))))
+             (unless (and ev (zero? ev) out-str)
+               (exit (or ev 1)))
              (let* ((store-tarball (string-trim-both out-str))
-                    (hash-port (open-input-pipe (string-append "sha256sum " store-tarball)))
+                    (hash-port (open-pipe* OPEN_READ "sha256sum" store-tarball))
                     (hash-line (read-line hash-port))
                     (_ (close-pipe hash-port))
                     (hash (car (string-split hash-line #\space))))
                (mkdir-p (dirname bin-out))
-               (call-with-output-file bin-out
-                 (lambda (out-port)
-                   (display (single-file-stub hash) out-port)))
-               (system* "sh" "-c" (format #f "cat ~s >> ~s && chmod 0755 ~s" store-tarball bin-out bin-out))
+               (let ((out-port (open-file bin-out "wb")))
+                 (dynamic-wind
+                   (lambda () #t)
+                   (lambda ()
+                     (put-bytevector out-port
+                                     (string->utf8 (single-file-stub hash)))
+                     (let ((in-port (open-file store-tarball "rb")))
+                       (dynamic-wind
+                         (lambda () #t)
+                         (lambda ()
+                           (let copy-loop ()
+                             (let ((chunk (get-bytevector-n in-port 65536)))
+                               (unless (eof-object? chunk)
+                                 (put-bytevector out-port chunk)
+                                 (copy-loop)))))
+                         (lambda () (close-port in-port)))))
+                   (lambda () (close-port out-port))))
+               (chmod bin-out #o755)
                (format #t "Built single-file executable: ~a~%" bin-out))))))))))

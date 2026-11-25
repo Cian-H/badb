@@ -1,4 +1,4 @@
-#!/usr/bin/env -S guile -e main -s
+#!/usr/bin/env -S guile --no-auto-compile -e main -s
 !#
 ;;; verify-geasa — Lock and verify all subsystem geasa contracts in parallel.
 
@@ -69,24 +69,26 @@
                         (values p a)))))
       (if (null? new-active)
           passed?
-          (let* ((readable (car (select (map car new-active) '() '() 1)))
-                 (p (if (null? readable) (caar new-active) (car readable)))
-                 (entry (assq p new-active))
-                 (item (cdr entry))
-                 (output (let read-lines ((acc '()))
-                           (let ((line (read-line p)))
-                             (if (eof-object? line)
-                                 (string-join (reverse acc) "\n")
-                                 (read-lines (cons line acc))))))
-                 (status (close-pipe p))
-                 (ok? (zero? (status:exit-val status))))
-            (unless (string-null? output)
-              (display output)
-              (newline)
-              (force-output))
-            (loop new-pending
-                  (delq entry new-active)
-                  (and passed? ok?)))))))
+          (let ((readable (car (select (map car new-active) '() '() 1))))
+            (if (null? readable)
+                (loop new-pending new-active passed?)
+                (let* ((p (car readable))
+                       (entry (assq p new-active))
+                       (output (let read-lines ((acc '()))
+                                 (let ((line (read-line p)))
+                                   (if (eof-object? line)
+                                       (string-join (reverse acc) "\n")
+                                       (read-lines (cons line acc))))))
+                       (status (close-pipe p))
+                       (ev (status:exit-val status))
+                       (ok? (and ev (zero? ev))))
+                  (unless (string-null? output)
+                    (display output)
+                    (newline)
+                    (force-output))
+                  (loop new-pending
+                        (delq entry new-active)
+                        (and passed? ok?)))))))))
 
 (define (verify-flat-worker fid)
   (let* ((res (verify-locked-geis fid))
