@@ -294,21 +294,37 @@ verify-locked-geis."
 (define (%now-seconds)
         (let ((t (gettimeofday))) (+ (car t) (/ (cdr t) 1000000.0))))
 
-(define (%spawn-spec-process locked-path load-paths)
-        (let* ((out-pipe (pipe)) (err-pipe (pipe)) (pid (primitive-fork)))
-          (if (= pid 0)
-            (begin
-              (close-port (car out-pipe)) (close-port (car err-pipe))
-              (dup2 (fileno (cdr out-pipe)) 1) (dup2 (fileno (cdr err-pipe)) 2)
-              (close-port (cdr out-pipe)) (close-port (cdr err-pipe))
-              (setenv "GUILE_AUTO_COMPILE" "0")
-              (apply execlp "guile" "guile" "--no-auto-compile"
-                     (append (apply append (map (lambda (d) (list "-L" d)) load-paths))
-                             (list locked-path)))
-              (primitive-exit 127))
-            (begin
-              (close-port (cdr out-pipe)) (close-port (cdr err-pipe))
-              (list pid (car out-pipe) (car err-pipe))))))
+(define
+  (%spawn-spec-process locked-path load-paths)
+  (let*
+      ((out-pipe (pipe)) (err-pipe (pipe)) (pid (primitive-fork)))
+    (if (= pid 0)
+      (begin (close-port (car out-pipe))
+             (close-port (car err-pipe))
+             (dup2 (fileno (cdr out-pipe)) 1)
+             (dup2 (fileno (cdr err-pipe)) 2)
+             (close-port (cdr out-pipe))
+             (close-port (cdr err-pipe))
+             (setenv "GUILE_AUTO_COMPILE" "0")
+             (catch #t
+               (lambda ()
+                 (apply execlp
+                        "guile"
+                        "guile"
+                        "--no-auto-compile"
+                        (append
+                          (apply append
+                                 (map
+                                   (lambda (d)
+                                     (list "-L" d))
+                                   load-paths))
+                          (list locked-path))))
+               (lambda _
+                 (primitive-_exit 127)))
+             (primitive-_exit 127))
+      (begin (close-port (cdr out-pipe))
+             (close-port (cdr err-pipe))
+             (list pid (car out-pipe) (car err-pipe))))))
 
 (define (%drain-ports-with-timeout! out-port err-port timeout)
         (let ((deadline (+ (%now-seconds) timeout))

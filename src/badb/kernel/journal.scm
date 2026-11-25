@@ -171,16 +171,28 @@
           with-iter))
 
 (define (journal-append! journal entry)
-        (unless (journal? journal) (error "journal-append!: expected a <journal> object" journal))
-        (let* ((prepared (prepare-entry journal entry))
-               (json-str (journal-entry->json-string prepared))
-               (path (journal-path journal)))
+        (unless (journal? journal)
+          (error "journal-append!: expected a <journal> object" journal))
+        (let*
+            ((prepared (prepare-entry journal entry))
+             (json-str (journal-entry->json-string prepared))
+             (path (journal-path journal)))
           (ensure-parent-directory! path)
           (let ((port (open-file path "a")))
-            (catch #t
-              (lambda () (display json-str port) (newline port) (force-output port))
-              (lambda (key . args) (close-port port) (apply throw key args)))
-            (close-port port))
+            (dynamic-wind
+              (lambda ()
+                (flock port LOCK_EX))
+              (lambda ()
+                (display json-str port)
+                (newline port)
+                (force-output port))
+              (lambda ()
+                (catch #t
+                  (lambda ()
+                    (flock port LOCK_UN))
+                  (lambda _
+                    #f))
+                (close-port port))))
           prepared))
 
 (define (safe-journal-append! jrn entry)
@@ -229,29 +241,61 @@
                                                                       (else (loop (+ count 1))))))))
                             0))))
 
+(define (%parse-journal-line line line-num)
+        (if (string-null? (string-trim-both line))
+          (list (cons 'valid #f)
+                (cons 'corrupt-line line-num)
+                (cons 'error "Unexpected blank line in journal"))
+          (catch #t
+            (lambda ()
+              (let ((obj (json-string->scm line)))
+                (if
+                    (and (list? obj) (or (null? obj) (pair? (car obj))))
+                  obj
+                  (list (cons 'valid #f)
+                        (cons 'corrupt-line line-num)
+                        (cons 'error "Entry is not a JSON object")))))
+            (lambda (k . _a)
+              (list (cons 'valid #f)
+                    (cons 'corrupt-line line-num)
+                    (cons 'error (format #f "Invalid JSON: ~a" k)))))))
+
+(define
+  (%verify-journal-line line line-num prev-iter)
+  (let
+      ((parsed (%parse-journal-line line line-num)))
+    (if
+        (and (pair? parsed) (eq? (caar parsed) 'valid))
+      parsed
+      (let
+          ((iter (journal-entry-ref parsed 'iteration)))
+        (cond
+          ((not (number? iter))
+            (list (cons 'valid #f)
+                  (cons 'corrupt-line line-num)
+                  (cons 'error "Missing or non-numeric iteration")))
+          ((and prev-iter (<= iter prev-iter))
+            (list (cons 'valid #f)
+                  (cons 'corrupt-line line-num)
+                  (cons 'error
+                        (format #f "Non-monotonic iteration: expected > ~a, got ~a" prev-iter iter))))
+          (else iter))))))
+
 (define (journal-verify-integrity journal)
-        (unless (journal? journal) (error "journal-verify-integrity: expected a <journal> object" journal))
+        (unless (journal? journal)
+          (error "journal-verify-integrity: expected a <journal> object" journal))
         (let ((path (journal-path journal)))
           (if (file-exists? path)
             (call-with-input-file path
                                   (lambda (port)
-                                    (let loop ((line-num 1) (prev-iter #f) (count 0))
-                                              (let ((line (read-line port)))
-                                                (if (eof-object? line) (list (cons 'valid #t) (cons 'count count))
-                                                                       (let ((parsed (catch #t (lambda () (json-string->scm line))
-                                                                                               (lambda (k . a) (cons 'corrupt (format #f "Invalid JSON: ~a" k))))))
-                                                                         (cond
-                                                                           ((and (pair? parsed) (eq? (car parsed) 'corrupt))
-                                                                             (list (cons 'valid #f) (cons 'corrupt-line line-num) (cons 'error (cdr parsed))))
-                                                                           ((not (and (list? parsed) (or (null? parsed) (pair? (car parsed)))))
-                                                                             (list (cons 'valid #f) (cons 'corrupt-line line-num) (cons 'error "Entry is not a JSON object")))
-                                                                           (else
-                                                                             (let ((iter (journal-entry-ref parsed 'iteration)))
-                                                                               (cond
-                                                                                 ((or (not iter) (not (number? iter)))
-                                                                                   (list (cons 'valid #f) (cons 'corrupt-line line-num) (cons 'error "Missing or non-numeric iteration")))
-                                                                                 ((and prev-iter (<= iter prev-iter))
-                                                                                   (list (cons 'valid #f) (cons 'corrupt-line line-num)
-                                                                                         (cons 'error (format #f "Non-monotonic iteration: expected > ~a, got ~a" prev-iter iter))))
-                                                                                 (else (loop (+ line-num 1) iter (+ count 1)))))))))))))
+                                    (let loop
+                                      ((line-num 1) (prev-iter #f) (count 0))
+                                      (let ((line (read-line port)))
+                                        (if (eof-object? line)
+                                          (list (cons 'valid #t) (cons 'count count))
+                                          (let
+                                              ((res (%verify-journal-line line line-num prev-iter)))
+                                            (if (number? res)
+                                              (loop (+ line-num 1) res (+ count 1))
+                                              res)))))))
             '((valid . #f) (corrupt-line . 0) (error . "Journal file does not exist")))))

@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.11.25.13] - 2026-11-25
+## [2026.11.25.14] - 2026-11-25
 
 ### Bug Fixes
 
@@ -104,6 +104,7 @@ All notable changes to `badb` will be documented in this file.
 - *(geasa)* Remove dead definitions and decompose TUI key handlers (ui-gku, ui-j2l, ui-p1v)
 - Static analysis, peval optimization, and lint cleanup pass
 - *(surfaces-overlay)* Consolidate push-child-modal! into overlay-push-child-modal! (ui-vzm)
+- *(surfaces-tui)* Decompose tui-handle-command! and handle-idle-key! dispatchers (ui-621)
 
 ### Testing
 
