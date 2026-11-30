@@ -29,97 +29,80 @@
                #:use-module
                (web uri)
                #:export
-               (current-mcp-auth-http-get
-                 current-mcp-auth-http-post
-                 current-mcp-auth-code-handler
-                 parse-www-authenticate
-                 base64url-encode
-                 generate-pkce-pair
-                 build-authorization-url
-                 mcp-auth-discover-metadata
-                 fetch-client-credentials-token
-                 exchange-authorization-code
-                 exchange-enterprise-token
-                 refresh-oauth-token
-                 mcp-auth-token-cache-get
-                 mcp-auth-token-cache-set!
-                 mcp-auth-token-cache-clear!
-                 mcp-auth-resolve-token!
-                 mcp-auth-handle-401!))
+               (default-auth-http-post current-mcp-auth-http-get
+                                       current-mcp-auth-http-post
+                                       current-mcp-auth-code-handler
+                                       parse-www-authenticate
+                                       base64url-encode
+                                       generate-pkce-pair
+                                       build-authorization-url
+                                       mcp-auth-discover-metadata
+                                       fetch-client-credentials-token
+                                       exchange-authorization-code
+                                       exchange-enterprise-token
+                                       refresh-oauth-token
+                                       mcp-auth-token-cache-get
+                                       mcp-auth-token-cache-set!
+                                       mcp-auth-token-cache-clear!
+                                       mcp-auth-resolve-token!
+                                       mcp-auth-handle-401!))
 
 ;;;
 ;;; Parameterizable HTTP & Interactive Auth Hooks
 ;;;
+(define (decode-mcp-http-response resp raw-body)
+        "Decode Guile HTTP response RESP and RAW-BODY into (values code headers text)."
+        (let
+            ((text
+               (cond
+                 ((bytevector? raw-body) (utf8->string raw-body))
+                 ((string? raw-body) raw-body)
+                 (else ""))))
+          (values (response-code resp) (response-headers resp) text)))
+
+(define (normalize-mcp-http-header p)
+        "Normalize header pair P into a Guile (web http) header pair."
+        (let
+            ((k
+               (if (symbol? (car p))
+                 (car p)
+                 (string->symbol (string-downcase (ensure-string (car p))))))
+             (v (cdr p)))
+          (cond
+            ((valid-header? k v) (cons k v))
+            ((and (eq? k 'accept) (list? v) (every symbol? v)) (cons 'accept (map list v)))
+            ((string? v)
+              (catch #t
+                (lambda ()
+                  (cons k (parse-header k v)))
+                (lambda _
+                  (cons k v))))
+            (else (cons k v)))))
+
 (define (default-auth-http-get url headers)
-        (define (normalize-hdr p)
-                (let
-                    ((k
-                       (if (symbol? (car p))
-                         (car p)
-                         (string->symbol (string-downcase (ensure-string (car p))))))
-                     (v (cdr p)))
-                  (cond
-                    ((valid-header? k v) (cons k v))
-                    ((and (eq? k 'accept) (list? v) (every symbol? v)) (cons 'accept (map list v)))
-                    ((string? v)
-                      (catch #t
-                        (lambda ()
-                          (cons k (parse-header k v)))
-                        (lambda _
-                          (cons k v))))
-                    (else (cons k v)))))
         (call-with-values
           (lambda ()
             (http-get (string->uri url)
                       #:headers
-                      (map normalize-hdr (or headers '()))
+                      (map normalize-mcp-http-header (or headers '()))
                       #:streaming?
                       #f))
-          (lambda (resp raw-body)
-            (let
-                ((text
-                   (cond
-                     ((bytevector? raw-body) (utf8->string raw-body))
-                     ((string? raw-body) raw-body)
-                     (else ""))))
-              (values (response-code resp) (response-headers resp) text)))))
+          decode-mcp-http-response))
 
 (define
   (default-auth-http-post url body-str headers)
-  (define (normalize-hdr p)
-          (let
-              ((k
-                 (if (symbol? (car p))
-                   (car p)
-                   (string->symbol (string-downcase (ensure-string (car p))))))
-               (v (cdr p)))
-            (cond
-              ((valid-header? k v) (cons k v))
-              ((and (eq? k 'accept) (list? v) (every symbol? v)) (cons 'accept (map list v)))
-              ((string? v)
-                (catch #t
-                  (lambda ()
-                    (cons k (parse-header k v)))
-                  (lambda _
-                    (cons k v))))
-              (else (cons k v)))))
+  "Perform an HTTP POST to URL with BODY-STR and HEADERS via (web client).
+Returns (values status-code response-headers body-string)."
   (call-with-values
     (lambda ()
       (http-post (string->uri url)
                  #:body
                  (string->utf8 body-str)
                  #:headers
-                 (map normalize-hdr (or headers '()))
+                 (map normalize-mcp-http-header (or headers '()))
                  #:streaming?
                  #f))
-    (lambda (resp raw-body)
-      (let
-          ((text
-             (cond
-               ((bytevector? raw-body) (utf8->string raw-body))
-               ((string? raw-body) raw-body)
-               (else ""))))
-        (values (response-code resp) (response-headers resp) text)))))
+    decode-mcp-http-response))
 
 (define current-mcp-auth-http-get (make-parameter #f))
 (define current-mcp-auth-http-post (make-parameter #f))

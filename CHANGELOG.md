@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.11.30.2] - 2026-11-30
+## [2026.11.30.3] - 2026-11-30
 
 ### Bug Fixes
 
@@ -37,6 +37,7 @@ All notable changes to `badb` will be documented in this file.
 - *(runtimes-rollback)* Support binary file snapshots and restoration (ui-ssj)
 - *(kernel)* Guard child execlp with primitive-_exit and harden journal locking/integrity (ui-mfc)
 - *(surfaces-tui)* Wire guardrail policy into scheme_eval and decompose UI hotspots
+- *(runtimes-workflows)* Enforce wall-clock #:timeout in execute-sema-workflow
 
 ### CI
 

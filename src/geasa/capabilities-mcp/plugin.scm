@@ -463,40 +463,7 @@ using json-string->scm. Skips empty lines. Returns EOF object on EOF."
   (default-mcp-http-post url body-str headers)
   "Perform an HTTP POST to URL with BODY-STR and HEADERS via (web client).
 Returns (values status-code response-headers body-string)."
-  (define (normalize-hdr p)
-          (let
-              ((k
-                 (if (symbol? (car p))
-                   (car p)
-                   (string->symbol (string-downcase (ensure-string (car p))))))
-               (v (cdr p)))
-            (cond
-              ((valid-header? k v) (cons k v))
-              ((and (eq? k 'accept) (list? v) (every symbol? v)) (cons 'accept (map list v)))
-              ((string? v)
-                (catch #t
-                  (lambda ()
-                    (cons k (parse-header k v)))
-                  (lambda _
-                    (cons k v))))
-              (else (cons k v)))))
-  (call-with-values
-    (lambda ()
-      (http-post (string->uri url)
-                 #:body
-                 (string->utf8 body-str)
-                 #:headers
-                 (map normalize-hdr (or headers '()))
-                 #:streaming?
-                 #f))
-    (lambda (resp raw-body)
-      (let
-          ((text
-             (cond
-               ((bytevector? raw-body) (utf8->string raw-body))
-               ((string? raw-body) raw-body)
-               (else ""))))
-        (values (response-code resp) (response-headers resp) text)))))
+  (default-auth-http-post url body-str headers))
 
 (define (parse-mcp-sse-response client body-str)
         "Parse SSE data: JSON-RPC events from BODY-STR, dispatching notifications
