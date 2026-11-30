@@ -87,5 +87,52 @@
               (test-assert "index.json created"
                            (file-exists? (string-append tmp-dir "/.badb/geasa/index.json")))))
 
+(test-group "workflows-timeout"
+            (let*
+                ((tmp-dir (mkdtemp "/tmp/badb-workflow-timeout-XXXXXX"))
+                 (wf-path (string-append tmp-dir "/slow.sema"))
+                 (reg (make-registry)))
+              (registry-attach! reg
+                                "slow"
+                                (lambda ()
+                                  (sleep 3)
+                                  'done))
+              (call-with-output-file wf-path
+                                     (lambda (p)
+                                       (display "(defworkflow test-slow\n  (step step-1 (call-tool \"slow\")))\n" p)))
+              (let
+                  ((result (execute-sema-workflow wf-path #:registry reg #:timeout 1)))
+                (test-equal
+                  "in-process timeout returns error status"
+                  'error
+                  (assoc-ref result 'status))
+                (test-assert "in-process timeout reports reason"
+                             (let ((reason (assoc-ref result 'reason)))
+                               (and (string? reason) (string-contains reason "timed out")))))
+              (let*
+                  ((fake-sema (string-append tmp-dir "/fake-sema.sh"))
+                   (prev-sema (getenv "SEMA_BIN")))
+                (call-with-output-file fake-sema
+                                       (lambda (p)
+                                         (display "#!/bin/sh\nsleep 3\n" p)))
+                (chmod fake-sema #o755)
+                (dynamic-wind
+                  (lambda ()
+                    (setenv "SEMA_BIN" fake-sema))
+                  (lambda ()
+                    (let
+                        ((result (execute-sema-workflow wf-path #:engine 'sema #:timeout 1)))
+                      (test-equal
+                        "sema CLI timeout returns error status"
+                        'error
+                        (assoc-ref result 'status))
+                      (test-assert "sema CLI timeout reports reason"
+                                   (let ((reason (assoc-ref result 'reason)))
+                                     (and (string? reason) (string-contains reason "timed out"))))))
+                  (lambda ()
+                    (if prev-sema
+                      (setenv "SEMA_BIN" prev-sema)
+                      (unsetenv "SEMA_BIN")))))))
+
 (spec-end)
 (spec-exit)

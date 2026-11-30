@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.11.30.1] - 2026-11-30
+## [2026.11.30.2] - 2026-11-30
 
 ### Bug Fixes
 
@@ -36,6 +36,7 @@ All notable changes to `badb` will be documented in this file.
 - *(agents-subagent)* Guarantee git worktree cleanup with dynamic-wind (ui-eaw)
 - *(runtimes-rollback)* Support binary file snapshots and restoration (ui-ssj)
 - *(kernel)* Guard child execlp with primitive-_exit and harden journal locking/integrity (ui-mfc)
+- *(surfaces-tui)* Wire guardrail policy into scheme_eval and decompose UI hotspots
 
 ### CI
 

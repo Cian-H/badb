@@ -21,6 +21,8 @@
                #:use-module
                (ice-9 rdelim)
                #:use-module
+               (ice-9 threads)
+               #:use-module
                (srfi srfi-1)
                #:export
                (execute-sema-workflow bootstrap-project-geasa!
@@ -42,79 +44,166 @@
 ;;;
 ;;; Workflow Execution Engine
 ;;;
-(define* (execute-sema-workflow workflow-path
-                                #:key
-                                (registry #f)
-                                (args '())
-                                (engine 'auto)
-                                (timeout 60))
-         "Execute a .sema workflow script from WORKFLOW-PATH.
+(define
+  (call-with-workflow-timeout timeout-sec thunk on-timeout)
+  "Execute THUNK with a wall-clock timeout when TIMEOUT-SEC is positive.
+Call ON-TIMEOUT with the integer timeout seconds if it expires."
+  (if (and (number? timeout-sec) (> timeout-sec 0))
+    (let*
+        ((sec (max 1 (inexact->exact (ceiling timeout-sec))))
+         (deadline (+ (car (gettimeofday)) sec))
+         (mtx (make-mutex))
+         (cv (make-condition-variable))
+         (done? #f)
+         (res #f)
+         (worker
+           (call-with-new-thread
+             (lambda ()
+               (let
+                   ((val
+                      (catch #t
+                        thunk
+                        (lambda (k . a)
+                          `((status . error)
+                            (reason . ,(format #f "Workflow execution failed: (~a) ~s" k a)))))))
+                 (with-mutex mtx (set! res val) (set! done? #t) (signal-condition-variable cv)))))))
+      (let
+          ((finished?
+             (with-mutex mtx
+                         (let loop
+                           ()
+                           (cond
+                             (done? #t)
+                             ((wait-condition-variable cv mtx deadline) (loop))
+                             (else #f))))))
+        (if finished?
+          (begin
+            (catch #t
+              (lambda ()
+                (join-thread worker))
+              (lambda _
+                #f))
+            res)
+          (begin
+            (catch #t
+              (lambda ()
+                (cancel-thread worker))
+              (lambda _
+                #f))
+            (on-timeout sec)))))
+    (thunk)))
+
+(define*
+  (execute-sema-workflow workflow-path
+                         #:key
+                         (registry #f)
+                         (args '())
+                         (engine 'auto)
+                         (timeout 60))
+  "Execute a .sema workflow script from WORKFLOW-PATH.
 When REGISTRY is provided (or ENGINE is 'native), executes the workflow
 in-process against REGISTRY. When ENGINE is 'sema (and SEMA_BIN available),
-runs via the external sema CLI."
-         (let ((sema-bin (find-sema-executable)))
-           (if (and (eq? engine 'sema) sema-bin)
-             ;; External sema CLI runner
-             (let* ((args-json (scm->json-string (or args '())))
-                    (pipe (open-pipe* "r" sema-bin "workflow" "run" workflow-path "--args" args-json))
-                    (output (read-string pipe))
-                    (status (close-pipe pipe)))
-               `((status . ,(if (zero? (status:exit-val status)) 'ok 'error))
-                 (output . ,output)))
-             ;; In-process interpreter against registry
-             (catch #t
-               (lambda ()
-                 (let* ((content (file->string workflow-path))
-                        (forms (call-with-input-string content
-                                                       (lambda (p)
-                                                         (let loop ((acc '()))
-                                                                   (let ((x (read p)))
-                                                                     (if (eof-object? x)
-                                                                       (reverse acc)
-                                                                       (loop (cons x acc))))))))
-                        (executed-steps '()))
-                   (for-each
-                     (lambda (form)
-                       (when (pair? form)
-                         (case (car form)
-                           ((defworkflow workflow)
-                             (let ((body (if (and (pair? (cdr form)) (symbol? (cadr form)))
-                                           (cddr form)
-                                           (cdr form))))
-                               (for-each
-                                 (lambda (step-form)
-                                   (when (and (pair? step-form) (eq? (car step-form) 'step))
-                                     (let* ((action (caddr step-form))
-                                            (t-name (if (and (pair? action) (eq? (car action) 'call-tool))
-                                                      (cadr action)
-                                                      (symbol->string (car action))))
-                                            (t-args (if (and (pair? action) (eq? (car action) 'call-tool))
-                                                      (cddr action)
-                                                      (cdr action)))
-                                            (proc (and registry (registry-lookup registry t-name))))
-                                       (when (procedure? proc)
-                                         (let ((res (apply proc t-args)))
-                                           (set! executed-steps
-                                                 (cons (cons t-name res) executed-steps)))))))
-                                 body)))
-                           ((step call-tool)
-                             (let* ((t-name (if (eq? (car form) 'step)
-                                              (cadr (caddr form))
-                                              (cadr form)))
-                                    (t-args (if (eq? (car form) 'step)
-                                              (cddr (caddr form))
-                                              (cddr form)))
-                                    (proc (and registry (registry-lookup registry t-name))))
-                               (when (procedure? proc)
-                                 (let ((res (apply proc t-args)))
-                                   (set! executed-steps (cons (cons t-name res) executed-steps))))))
-                           (else #f))))
-                     forms)
-                   `((status . ok)
-                     (executed . ,(reverse executed-steps)))))
-               (lambda (k . a)
-                 `((status . error)
-                   (reason . ,(format #f "Workflow execution failed: (~a) ~s" k a))))))))
+runs via the external sema CLI. Enforces TIMEOUT seconds when positive."
+  (call-with-workflow-timeout timeout
+                              (lambda ()
+                                (let ((sema-bin (find-sema-executable)))
+                                  (if (and (eq? engine 'sema) sema-bin)
+                                    ;; External sema CLI runner
+                                    (let
+                                        ((args-json (scm->json-string (or args '()))) (pipe #f))
+                                      (dynamic-wind
+                                        (lambda ()
+                                          #f)
+                                        (lambda ()
+                                          (set! pipe
+                                                (open-pipe* "r" sema-bin "workflow" "run" workflow-path "--args" args-json))
+                                          (let
+                                              ((output (read-string pipe)) (status (close-pipe pipe)))
+                                            (set! pipe #f)
+                                            `((status .
+                                                      ,(if (zero? (status:exit-val status))
+                                                         'ok
+                                                         'error))
+                                              (output . ,output))))
+                                        (lambda ()
+                                          (when pipe
+                                            (catch #t
+                                              (lambda ()
+                                                (close-pipe pipe))
+                                              (lambda _
+                                                #f))))))
+                                    ;; In-process interpreter against registry
+                                    (catch #t
+                                      (lambda ()
+                                        (let*
+                                            ((content (file->string workflow-path))
+                                             (forms
+                                               (call-with-input-string content
+                                                                       (lambda (p)
+                                                                         (let loop
+                                                                           ((acc '()))
+                                                                           (let ((x (read p)))
+                                                                             (if (eof-object? x)
+                                                                               (reverse acc)
+                                                                               (loop (cons x acc))))))))
+                                             (executed-steps '()))
+                                          (for-each
+                                            (lambda (form)
+                                              (when (pair? form)
+                                                (case (car form)
+                                                  ((defworkflow workflow)
+                                                    (let
+                                                        ((body
+                                                           (if
+                                                               (and (pair? (cdr form)) (symbol? (cadr form)))
+                                                             (cddr form)
+                                                             (cdr form))))
+                                                      (for-each
+                                                        (lambda (step-form)
+                                                          (when
+                                                              (and (pair? step-form) (eq? (car step-form) 'step))
+                                                            (let*
+                                                                ((action (caddr step-form))
+                                                                 (t-name
+                                                                   (if
+                                                                       (and (pair? action) (eq? (car action) 'call-tool))
+                                                                     (cadr action)
+                                                                     (symbol->string (car action))))
+                                                                 (t-args
+                                                                   (if
+                                                                       (and (pair? action) (eq? (car action) 'call-tool))
+                                                                     (cddr action)
+                                                                     (cdr action)))
+                                                                 (proc (and registry (registry-lookup registry t-name))))
+                                                              (when (procedure? proc)
+                                                                (let ((res (apply proc t-args)))
+                                                                  (set! executed-steps (cons (cons t-name res) executed-steps)))))))
+                                                        body)))
+                                                  ((step call-tool)
+                                                    (let*
+                                                        ((t-name
+                                                           (if (eq? (car form) 'step)
+                                                             (cadr (caddr form))
+                                                             (cadr form)))
+                                                         (t-args
+                                                           (if (eq? (car form) 'step)
+                                                             (cddr (caddr form))
+                                                             (cddr form)))
+                                                         (proc (and registry (registry-lookup registry t-name))))
+                                                      (when (procedure? proc)
+                                                        (let ((res (apply proc t-args)))
+                                                          (set! executed-steps (cons (cons t-name res) executed-steps))))))
+                                                  (else #f))))
+                                            forms)
+                                          `((status . ok) (executed . ,(reverse executed-steps)))))
+                                      (lambda (k . a)
+                                        (if (eq? k 'workflow-timeout)
+                                          (apply throw k a)
+                                          `((status . error)
+                                            (reason . ,(format #f "Workflow execution failed: (~a) ~s" k a)))))))))
+                              (lambda (sec)
+                                `((status . error)
+                                  (reason . ,(format #f "Workflow execution timed out after ~a seconds" sec))))))
 
 ;;;
 ;;; Project Infrastructure Bootstrapping
