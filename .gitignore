@@ -18,3 +18,9 @@ todo.md
 *.gate.lock*
 
 dist/
+
+# Harness specific configs
+.gemini/
+.opencode/
+opencode.json
+.pi/

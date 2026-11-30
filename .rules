@@ -1,0 +1,9 @@
+<!-- gortex:communities:start -->
+## Community Skills
+
+| Area | Description | Explore |
+|------|-------------|---------|
+| E2e Tui | 6 symbols | `analyze(operation:"communities", id:"community-1")` |
+| E2e Fail | 5 symbols | `analyze(operation:"communities", id:"community-0")` |
+
+<!-- gortex:communities:end -->

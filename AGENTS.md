@@ -123,3 +123,13 @@ schema, kernel limits, test inventory):
   (e.g. `surfaces-tui` wiring) need separate staging.
 - For TUI scenario work, use the existing `tui-test` skill and
   `test/e2e/lib.sh`.
+
+<!-- gortex:communities:start -->
+## Community Skills
+
+| Area | Description | Explore |
+|------|-------------|---------|
+| E2e Tui | 6 symbols | `analyze(operation:"communities", id:"community-1")` |
+| E2e Fail | 5 symbols | `analyze(operation:"communities", id:"community-0")` |
+
+<!-- gortex:communities:end -->

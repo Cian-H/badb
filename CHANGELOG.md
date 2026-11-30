@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.11.25.15] - 2026-11-25
+## [2026.11.30] - 2026-11-30
 
 ### Bug Fixes
 
@@ -91,6 +91,7 @@ All notable changes to `badb` will be documented in this file.
 - Gitignore dist/ and untrack dist/badb
 - Updated AGENTS.md
 - *(scripts)* Disable auto-compile races and harden dist and verify-geasa
+- *(surfaces-tui)* Align BADB_GEIS_PATH docs and wire git/lsp capability tools (ui-vc0)
 
 ### Performance
 
