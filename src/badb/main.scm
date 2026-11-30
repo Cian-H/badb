@@ -269,128 +269,188 @@
                         (loop (cddr a) p (cadr a)))
                       (else (loop (cdr a) p r))))))
 
+(define (require-geis-pkg-arg! args cmd usage)
+        "Ensure ARGS is non-empty for CMD, otherwise print USAGE to stderr and exit 1."
+        (when (null? args)
+          (format (current-error-port) "Error: badb geis ~a requires ~a\n" cmd usage)
+          (exit 1))
+        (car args))
+
+(define
+  (report-geis-pkg-result! res fallback-reason ok-fmt . ok-args)
+  "Print OK-FMT with OK-ARGS when RES is ok, or print reason to stderr and exit 1."
+  (if (assoc-ref res 'ok)
+    (apply format #t ok-fmt ok-args)
+    (begin
+      (format (current-error-port)
+              "Error: ~a\n"
+              (or (assoc-ref res 'reason) fallback-reason))
+      (exit 1))))
+
 (define (run-geis-pkg-subcommand cmd args scope)
-        (let* ((pkg-mod (resolve-interface '(geasa runtimes-geis-pkg plugin)))
-               (cfg-mod (resolve-interface '(geasa foundation-config plugin))))
+        (let*
+            ((pkg-mod (resolve-interface '(geasa runtimes-geis-pkg plugin)))
+             (cfg-mod (resolve-interface '(geasa foundation-config plugin))))
           (case (string->symbol cmd)
             ((add)
-              (when (null? args)
-                (format (current-error-port) "Error: badb geis add requires <url>#<subpath>[@<ref>]\n")
-                (exit 1))
-              (call-with-values
-                (lambda () (%parse-geis-add-spec (car args) (cdr args)))
-                (lambda (url subpath ref)
-                  (unless (and url subpath (not (string-null? subpath)))
-                    (format (current-error-port) "Error: badb geis add requires <subpath> (via #<subpath> or --path)\n")
-                    (exit 1))
-                  (let ((res ((module-ref pkg-mod 'geis-pkg-install!)
-                              url subpath #:ref ref #:scope scope)))
-                    (if (assoc-ref res 'ok)
-                      (format #t "Installed ~a (~a) in ~a scope\n"
-                              (assoc-ref res 'feature-id) (assoc-ref res 'version) scope)
-                      (begin
-                        (format (current-error-port) "Error: ~a\n" (or (assoc-ref res 'reason) "install failed"))
-                        (exit 1)))))))
+              (let
+                  ((spec (require-geis-pkg-arg! args cmd "<url>#<subpath>[@<ref>]")))
+                (call-with-values
+                  (lambda ()
+                    (%parse-geis-add-spec spec (cdr args)))
+                  (lambda (url subpath ref)
+                    (unless
+                        (and url subpath (not (string-null? subpath)))
+                      (format (current-error-port)
+                              "Error: badb geis add requires <subpath> (via #<subpath> or --path)\n")
+                      (exit 1))
+                    (let
+                        ((res
+                           ((module-ref pkg-mod 'geis-pkg-install!) url subpath #:ref ref #:scope scope)))
+                      (report-geis-pkg-result! res
+                                               "install failed"
+                                               "Installed ~a (~a) in ~a scope\n"
+                                               (assoc-ref res 'feature-id)
+                                               (assoc-ref res 'version)
+                                               scope))))))
             ((remove)
-              (when (null? args)
-                (format (current-error-port) "Error: badb geis remove requires <fid>\n")
-                (exit 1))
-              (let ((res ((module-ref pkg-mod 'geis-pkg-remove!) (car args) #:scope scope)))
-                (if (assoc-ref res 'ok)
-                  (format #t "Removed ~a from ~a scope\n" (car args) scope)
-                  (begin
-                    (format (current-error-port) "Error: ~a\n" (or (assoc-ref res 'reason) "remove failed"))
-                    (exit 1)))))
+              (let*
+                  ((fid (require-geis-pkg-arg! args cmd "<fid>"))
+                   (res ((module-ref pkg-mod 'geis-pkg-remove!) fid #:scope scope)))
+                (report-geis-pkg-result! res
+                                         "remove failed"
+                                         "Removed ~a from ~a scope\n"
+                                         fid
+                                         scope)))
             ((pin unpin)
-              (when (null? args)
-                (format (current-error-port) "Error: badb geis ~a requires <fid>\n" cmd)
-                (exit 1))
-              (let* ((pin? (equal? cmd "pin"))
-                     (res ((module-ref pkg-mod 'geis-pkg-pin!) (car args) #:scope scope #:pinned? pin?)))
-                (if (assoc-ref res 'ok)
-                  (format #t "~a ~a in ~a scope\n" (if pin? "Pinned" "Unpinned") (car args) scope)
-                  (begin
-                    (format (current-error-port) "Error: ~a\n" (or (assoc-ref res 'reason) "pin failed"))
-                    (exit 1)))))
+              (let*
+                  ((fid (require-geis-pkg-arg! args cmd "<fid>"))
+                   (pin? (equal? cmd "pin"))
+                   (res ((module-ref pkg-mod 'geis-pkg-pin!) fid #:scope scope #:pinned? pin?)))
+                (report-geis-pkg-result! res
+                                         "pin failed"
+                                         "~a ~a in ~a scope\n"
+                                         (if pin?
+                                           "Pinned"
+                                           "Unpinned")
+                                         fid
+                                         scope)))
             ((rollback)
-              (when (null? args)
-                (format (current-error-port) "Error: badb geis rollback requires <fid>\n")
-                (exit 1))
-              (let ((res ((module-ref pkg-mod 'geis-pkg-rollback!) (car args) #:scope scope)))
-                (if (assoc-ref res 'ok)
-                  (format #t "Rolled back ~a in ~a scope\n" (car args) scope)
-                  (begin
-                    (format (current-error-port) "Error: ~a\n" (or (assoc-ref res 'reason) "rollback failed"))
-                    (exit 1)))))
+              (let*
+                  ((fid (require-geis-pkg-arg! args cmd "<fid>"))
+                   (res ((module-ref pkg-mod 'geis-pkg-rollback!) fid #:scope scope)))
+                (report-geis-pkg-result! res
+                                         "rollback failed"
+                                         "Rolled back ~a in ~a scope\n"
+                                         fid
+                                         scope)))
             ((enable disable)
-              (when (null? args)
-                (format (current-error-port) "Error: badb geis ~a requires <fid>\n" cmd)
-                (exit 1))
-              (let* ((fn (module-ref pkg-mod (if (equal? cmd "enable") 'geis-pkg-enable! 'geis-pkg-disable!)))
-                     (res (fn (car args) #:scope scope)))
-                (if (assoc-ref res 'ok)
-                  (format #t "~a ~a in ~a scope\n" (if (equal? cmd "enable") "Enabled" "Disabled") (car args) scope)
-                  (begin
-                    (format (current-error-port) "Error: ~a\n" (or (assoc-ref res 'reason) "operation failed"))
-                    (exit 1)))))
+              (let*
+                  ((fid (require-geis-pkg-arg! args cmd "<fid>"))
+                   (en? (equal? cmd "enable"))
+                   (fn
+                     (module-ref pkg-mod
+                                 (if en?
+                                   'geis-pkg-enable!
+                                   'geis-pkg-disable!)))
+                   (res
+                     (fn fid
+                         #:scope
+                         scope)))
+                (report-geis-pkg-result! res
+                                         "operation failed"
+                                         "~a ~a in ~a scope\n"
+                                         (if en?
+                                           "Enabled"
+                                           "Disabled")
+                                         fid
+                                         scope)))
             ((sync)
-              (let* ((cfg ((module-ref cfg-mod 'load-config)))
-                     (declared ((module-ref cfg-mod 'badb-config-geasa) cfg #:scope scope))
-                     (res ((module-ref pkg-mod 'geis-pkg-sync!) declared #:scope scope)))
-                (format #t "Synced ~a scope: ~a installed, ~a unchanged, ~a failed\n"
+              (let*
+                  ((cfg ((module-ref cfg-mod 'load-config)))
+                   (declared ((module-ref cfg-mod 'badb-config-geasa) cfg #:scope scope))
+                   (res ((module-ref pkg-mod 'geis-pkg-sync!) declared #:scope scope)))
+                (format #t
+                        "Synced ~a scope: ~a installed, ~a unchanged, ~a failed\n"
                         scope
                         (length (or (assoc-ref res 'installed) '()))
                         (length (or (assoc-ref res 'unchanged) '()))
                         (length (or (assoc-ref res 'failed) '())))
                 (unless (assoc-ref res 'ok) (exit 1))))
             ((update)
-              (let* ((force? (and (member "--force" args) #t))
-                     (targets (filter (lambda (a) (not (equal? a "--force"))) args))
-                     (entries ((module-ref pkg-mod 'geis-pkg-list) scope))
-                     (selected (if (null? targets)
-                                 entries
-                                 (filter (lambda (e) (member (car e) targets)) entries))))
+              (let*
+                  ((force? (and (member "--force" args) #t))
+                   (targets
+                     (filter
+                       (lambda (a)
+                         (not (equal? a "--force")))
+                       args))
+                   (entries ((module-ref pkg-mod 'geis-pkg-list) scope))
+                   (selected
+                     (if (null? targets)
+                       entries
+                       (filter
+                         (lambda (e)
+                           (member (car e) targets))
+                         entries))))
                 (for-each
                   (lambda (entry)
-                    (let* ((fid (car entry))
-                           (props (cdr entry))
-                           (src (assoc-ref props 'source))
-                           (pinned? (assoc-ref props 'pinned?))
-                           (dirty? ((module-ref pkg-mod 'geis-pkg-locally-modified?) scope fid)))
+                    (let*
+                        ((fid (car entry)) (props (cdr entry))
+                         (src (assoc-ref props 'source))
+                         (pinned? (assoc-ref props 'pinned?))
+                         (dirty? ((module-ref pkg-mod 'geis-pkg-locally-modified?) scope fid)))
                       (cond
-                        ((and (not force?) pinned?)
-                          (format #t "Skipped ~a (pinned)\n" fid))
-                        ((and (not force?) dirty?)
-                          (format #t "Skipped ~a (locally modified)\n" fid))
+                        ((and (not force?) pinned?) (format #t "Skipped ~a (pinned)\n" fid))
+                        ((and (not force?) dirty?) (format #t "Skipped ~a (locally modified)\n" fid))
                         ((and (list? src) (assoc-ref src 'url) (assoc-ref src 'path))
-                          (let ((res ((module-ref pkg-mod 'geis-pkg-install!)
-                                      (assoc-ref src 'url)
-                                      (assoc-ref src 'path)
-                                      #:ref (or (assoc-ref src 'ref) "main")
-                                      #:scope scope
-                                      #:pin? (and pinned? #t))))
+                          (let
+                              ((res
+                                 ((module-ref pkg-mod 'geis-pkg-install!)
+                                  (assoc-ref src 'url)
+                                  (assoc-ref src 'path)
+                                  #:ref
+                                  (or (assoc-ref src 'ref) "main")
+                                  #:scope
+                                  scope
+                                  #:pin?
+                                  (and pinned? #t))))
                             (if (assoc-ref res 'ok)
                               (format #t "Updated ~a (~a)\n" fid (assoc-ref res 'version))
                               (format (current-error-port) "Failed ~a: ~a\n" fid (assoc-ref res 'reason)))))
-                        (else
-                          (format #t "Skipped ~a (no git source)\n" fid)))))
+                        (else (format #t "Skipped ~a (no git source)\n" fid)))))
                   selected)))
             ((list)
-              (let ((entries ((module-ref pkg-mod 'geis-pkg-list) scope)))
+              (let
+                  ((entries ((module-ref pkg-mod 'geis-pkg-list) scope)))
                 (if (null? entries)
                   (format #t "No geasa in ~a scope.\n" scope)
                   (for-each
                     (lambda (entry)
-                      (let* ((fid (car entry))
-                             (props (cdr entry))
-                             (ver (or (assoc-ref props 'version) "?"))
-                             (en? (if (assoc 'enabled? props) (assoc-ref props 'enabled?) #t))
-                             (pin? (assoc-ref props 'pinned?))
-                             (src (assoc-ref props 'source))
-                             (origin (if (list? src) (or (assoc-ref src 'url) "local") "local")))
-                        (format #t "~a\t~a\t~a\t~a\t~a\n"
-                                fid ver (if en? "enabled" "disabled")
-                                (if pin? "pinned" "unpinned") origin)))
+                      (let*
+                          ((fid (car entry)) (props (cdr entry))
+                           (ver (or (assoc-ref props 'version) "?"))
+                           (en?
+                             (if (assoc 'enabled? props)
+                               (assoc-ref props 'enabled?)
+                               #t))
+                           (pin? (assoc-ref props 'pinned?))
+                           (src (assoc-ref props 'source))
+                           (origin
+                             (if (list? src)
+                               (or (assoc-ref src 'url) "local")
+                               "local")))
+                        (format #t
+                                "~a\t~a\t~a\t~a\t~a\n"
+                                fid
+                                ver
+                                (if en?
+                                  "enabled"
+                                  "disabled")
+                                (if pin?
+                                  "pinned"
+                                  "unpinned")
+                                origin)))
                     entries)))))))
 
 (define (run-geis-command options)

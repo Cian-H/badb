@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.11.30.6] - 2026-11-30
+## [2026.11.30.7] - 2026-11-30
 
 ### Bug Fixes
 
@@ -113,6 +113,7 @@ All notable changes to `badb` will be documented in this file.
 - *(surfaces-overlay)* Consolidate push-child-modal! into overlay-push-child-modal! (ui-vzm)
 - *(surfaces-tui)* Decompose tui-handle-command! and handle-idle-key! dispatchers (ui-621)
 - *(capabilities-mcp)* Deduplicate HTTP header normalization and response decoding
+- *(capabilities-code-nav)* Deduplicate find-ts-node and simplify classify-ts-scheme
 
 ### Testing
 
