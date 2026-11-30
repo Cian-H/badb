@@ -145,55 +145,58 @@ CLASSIFY-NODE should return (list name type line) or #f. Returns list of symbols
                                      (loop-c (+ i 1) (collect (ts-node-child node i) acc))
                                      acc)))))
 
+(define %scheme-def-kinds
+        '(("define-module" . module)
+          ("define-record-type" . record)
+          ("define-syntax" . syntax)))
+
+(define (scheme-module-name nn source)
+        "Extract space-joined module name from Tree-sitter node NN."
+        (if (and nn (string=? (ts-node-type nn) "list"))
+          (let loop
+            ((j 0) (nc (ts-node-child-count nn)) (parts '()))
+            (if (>= j nc)
+              (string-join (reverse parts) " ")
+              (let ((ch (ts-node-child nn j)))
+                (loop (+ j 1) nc
+                      (if (ts-node-named? ch)
+                        (cons (node->text ch source) parts)
+                        parts)))))
+          (and nn (ts-node-named? nn) (node->text nn source))))
+
+(define (scheme-def-name ft nn source)
+        "Extract the defined symbol name for Scheme form FT with second child NN."
+        (cond
+          ((not nn) #f)
+          ((string=? ft "define-module") (scheme-module-name nn source))
+          ((or (string=? ft "define") (string=? ft "define*"))
+            (if
+                (and (string=? (ts-node-type nn) "list") (> (ts-node-child-count nn) 1))
+              (let ((first-param (ts-node-child nn 1)))
+                (and (ts-node-named? first-param) (node->text first-param source)))
+              (and (ts-node-named? nn) (node->text nn source))))
+          (else (and (ts-node-named? nn) (node->text nn source)))))
+
 (define (classify-ts-scheme node source)
-        (let ((nt (ts-node-type node))
-              (nc (ts-node-child-count node)))
-          (and (string=? nt "list")
-               (>= nc 2)
-               (let ((fc (ts-node-child node 1)))
-                 (and (ts-node-named? fc)
-                      (let ((ft (node->text fc source)))
-                        (and (or (string=? ft "define")
-                                 (string=? ft "define*")
-                                 (string=? ft "define-syntax")
-                                 (string=? ft "define-module")
-                                 (string=? ft "define-record-type"))
-                             (let* ((nn (ts-node-child node 2))
-                                    (nn-type (ts-node-type nn))
-                                    (name
-                                      (cond
-                                        ((string=? ft "define-module")
-                                          (if (and nn (string=? nn-type "list"))
-                                            (let loop-names ((j 0) (parts '()))
-                                                            (if (< j (ts-node-child-count nn))
-                                                              (let ((ch (ts-node-child nn j)))
-                                                                (if (ts-node-named? ch)
-                                                                  (loop-names (+ j 1) (cons (node->text ch source) parts))
-                                                                  (loop-names (+ j 1) parts)))
-                                                              (string-join (reverse parts) " ")))
-                                            (and nn (ts-node-named? nn) (node->text nn source))))
-                                        ((string=? ft "define-record-type")
-                                          (and nn (ts-node-named? nn) (node->text nn source)))
-                                        ((string=? ft "define-syntax")
-                                          (and nn (ts-node-named? nn) (node->text nn source)))
-                                        ((or (string=? ft "define") (string=? ft "define*"))
-                                          (if (and nn (string=? nn-type "list") (> (ts-node-child-count nn) 1))
-                                            (let ((first-param (ts-node-child nn 1)))
-                                              (and (ts-node-named? first-param) (node->text first-param source)))
-                                            (and nn (ts-node-named? nn) (node->text nn source))))
-                                        (else #f)))
-                                    (ln (node->line node))
-                                    (st (cond
-                                          ((string=? ft "define-module") 'module)
-                                          ((string=? ft "define-record-type") 'record)
-                                          ((string=? ft "define-syntax") 'syntax)
-                                          ((or (string=? ft "define") (string=? ft "define*"))
-                                            (if (and nn (string=? nn-type "list") (> (ts-node-child-count nn) 0))
-                                              'function
-                                              'variable))
-                                          (else 'variable))))
-                               (and name (not (string-null? name))
-                                    (list name st ln))))))))))
+        "Classify a Tree-sitter Scheme list NODE as (name kind line) or #f."
+        (and (string=? (ts-node-type node) "list")
+             (>= (ts-node-child-count node) 2)
+             (let ((fc (ts-node-child node 1)))
+               (and (ts-node-named? fc)
+                    (let*
+                        ((ft (node->text fc source)) (fixed-kind (assoc-ref %scheme-def-kinds ft)))
+                      (and
+                        (or fixed-kind (string=? ft "define") (string=? ft "define*"))
+                        (let*
+                            ((nn (ts-node-child node 2))
+                             (name (scheme-def-name ft nn source))
+                             (kind
+                               (or fixed-kind
+                                   (if
+                                       (and nn (string=? (ts-node-type nn) "list") (> (ts-node-child-count nn) 0))
+                                     'function
+                                     'variable))))
+                          (and name (not (string-null? name)) (list name kind (node->line node))))))))))
 
 (define (extract-ts-scheme root source)
         (ts-walk-collect root (lambda (n) (classify-ts-scheme n source))))
@@ -248,70 +251,27 @@ CLASSIFY-NODE should return (list name type line) or #f. Returns list of symbols
                 #f))
             #f)))
 
-(define (find-ts-node node source symbol-name lang-type)
-        (let ((nc (ts-node-child-count node)))
-          (define (is-def? n)
-                  (cond
-                    ((eq? lang-type 'scheme)
-                      (and (string=? (ts-node-type n) "list")
-                           (>= (ts-node-child-count n) 2)
-                           (let ((fc (ts-node-child n 1)))
-                             (and (ts-node-named? fc)
-                                  (let ((ft (node->text fc source)))
-                                    (or (string=? ft "define")
-                                        (string=? ft "define*")
-                                        (string=? ft "define-syntax")
-                                        (string=? ft "define-module")
-                                        (string=? ft "define-record-type")))))))
-                    ((eq? lang-type 'python)
-                      (or (string=? (ts-node-type n) "function_definition")
-                          (string=? (ts-node-type n) "class_definition")))
-                    ((eq? lang-type 'javascript)
-                      (or (string=? (ts-node-type n) "function_declaration")
-                          (string=? (ts-node-type n) "class_declaration")
-                          (string=? (ts-node-type n) "method_definition")
-                          (string=? (ts-node-type n) "lexical_declaration")))
-                    ((eq? lang-type 'c)
-                      (or (string=? (ts-node-type n) "function_definition")
-                          (string=? (ts-node-type n) "preproc_def")))
-                    ((eq? lang-type 'rust)
-                      (or (string=? (ts-node-type n) "function_item")
-                          (string=? (ts-node-type n) "struct_item")
-                          (string=? (ts-node-type n) "enum_item")
-                          (string=? (ts-node-type n) "trait_item")
-                          (string=? (ts-node-type n) "impl_item")))
-                    (else #f)))
-          (define (get-name n)
-                  (cond
-                    ((eq? lang-type 'scheme)
-                      (and (string=? (ts-node-type n) "list")
-                           (>= (ts-node-child-count n) 3)
-                           (let* ((fc (ts-node-child n 1))
-                                  (ft (node->text fc source))
-                                  (nn (ts-node-child n 2))
-                                  (nn-type (ts-node-type nn)))
-                             (cond
-                               ((or (string=? ft "define-module") (string=? ft "define-record-type") (string=? ft "define-syntax"))
-                                 (and nn (ts-node-named? nn) (node->text nn source)))
-                               ((or (string=? ft "define") (string=? ft "define*"))
-                                 (if (and (string=? nn-type "list") (> (ts-node-child-count nn) 1))
-                                   (let ((first-param (ts-node-child nn 1)))
-                                     (and (ts-node-named? first-param) (node->text first-param source)))
-                                   (and nn (ts-node-named? nn) (node->text nn source))))
-                               (else #f)))))
-                    (else
-                      (let ((nn (find-named-child n "name" source)))
-                        (and nn (node->text nn source))))))
-          (if (and (is-def? node)
-                   (let ((nt2 (get-name node)))
-                     (and nt2 (string=? nt2 symbol-name))))
-            node
-            (let loop-c ((i 0))
-                        (if (< i nc)
-                          (let* ((ch (ts-node-child node i))
-                                 (r (find-ts-node ch source symbol-name lang-type)))
-                            (if r r (loop-c (+ i 1))))
-                          #f)))))
+(define
+  (find-ts-node node source symbol-name lang-type)
+  "Recursively find the first Tree-sitter NODE matching SYMBOL-NAME for LANG-TYPE."
+  (let*
+      ((classifier
+         (case lang-type
+           ((scheme) classify-ts-scheme)
+           ((python) classify-ts-python)
+           ((javascript) classify-ts-js)
+           ((c) classify-ts-c)
+           ((rust) classify-ts-rust)
+           (else #f)))
+       (info (and classifier (classifier node source))))
+    (if (and info (string=? (car info) symbol-name))
+      node
+      (let loop-c
+        ((i 0) (nc (ts-node-child-count node)))
+        (and (< i nc)
+             (or
+               (find-ts-node (ts-node-child node i) source symbol-name lang-type)
+               (loop-c (+ i 1) nc)))))))
 
 ;;; Line and File Reading Helpers
 ;;;
