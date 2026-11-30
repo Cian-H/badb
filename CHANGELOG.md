@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.11.30.8] - 2026-11-30
+## [2026.11.30.9] - 2026-11-30
 
 ### Bug Fixes
 
@@ -122,6 +122,7 @@ All notable changes to `badb` will be documented in this file.
 - Deduplicate suites, remove legacy E2E overlap, and strengthen thin specs
 - *(runtimes-editor)* Set EDITOR in spec so it passes in clean env
 - *(geasa)* Enforce spec-exit gates and update adversarial surface suite
+- *(e2e)* Add CLI edge-case assertions and TUI scenarios 14-16
 
 ## [0.144.9] - 2026-11-16
 
