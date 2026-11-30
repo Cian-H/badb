@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.11.30.4] - 2026-11-30
+## [2026.11.30.5] - 2026-11-30
 
 ### Bug Fixes
 
@@ -38,6 +38,7 @@ All notable changes to `badb` will be documented in this file.
 - *(kernel)* Guard child execlp with primitive-_exit and harden journal locking/integrity (ui-mfc)
 - *(surfaces-tui)* Wire guardrail policy into scheme_eval and decompose UI hotspots
 - *(runtimes-workflows)* Enforce wall-clock #:timeout in execute-sema-workflow
+- *(providers-model)* Re-export anthropic extractors in plugin module
 
 ### CI
 

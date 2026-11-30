@@ -274,9 +274,6 @@
             (lambda _
               #f)))))))
 
-(define (prin1-to-string x)
-        (call-with-output-string (lambda (p) (write x p))))
-
 (define (prune-old-rollbacks! rb-dir keep-name)
         (when (file-exists? rb-dir)
           (for-each (lambda (entry)
