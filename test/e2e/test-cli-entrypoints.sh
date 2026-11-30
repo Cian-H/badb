@@ -100,6 +100,76 @@ set -e
 assert_eq "scripts/badb with unrecognized option exits 1" "1" "$rc_bad"
 assert_contains "scripts/badb reports unrecognized option in stderr" "unrecognized option" "$out_bad"
 
+# Test unknown command fails closed
+set +e
+out_unknown_cmd=$(./scripts/badb nonexistent-subcommand-xyz 2>&1)
+rc_unknown_cmd=$?
+set -e
+assert_eq "scripts/badb with unknown command exits 1" "1" "$rc_unknown_cmd"
+
+# Test geis list & scope flags
+out_geis_list=$(./scripts/badb geis list 2>&1)
+assert_eq "scripts/badb geis list exits 0" "0" "$?"
+out_geis_list_user=$(./scripts/badb geis list --user 2>&1)
+assert_eq "scripts/badb geis list --user exits 0" "0" "$?"
+out_geis_list_proj=$(./scripts/badb geis list --project 2>&1)
+assert_eq "scripts/badb geis list --project exits 0" "0" "$?"
+
+# Test geis verify on targeted bundle
+out_geis_verify=$(./scripts/badb geis verify capabilities-mcp 2>&1)
+assert_eq "scripts/badb geis verify capabilities-mcp exits 0" "0" "$?"
+
+# Test geis install on nonexistent directory fails closed
+set +e
+out_geis_install_bad=$(./scripts/badb geis install /tmp/nonexistent-geis-dir-e2e 2>&1)
+rc_geis_install_bad=$?
+set -e
+if [ "$rc_geis_install_bad" -ne 0 ]; then
+  echo "  PASS: scripts/badb geis install nonexistent dir fails closed (rc=$rc_geis_install_bad)"
+  PASS_COUNT=$((PASS_COUNT + 1))
+else
+  echo "  FAIL: scripts/badb geis install nonexistent dir should fail closed" >&2
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+fi
+
+# Test geis pkg subcommand missing-arg & error edge cases
+set +e
+out_add_missing=$(./scripts/badb geis add 2>&1)
+rc_add_missing=$?
+set -e
+assert_eq "scripts/badb geis add without args exits 1" "1" "$rc_add_missing"
+assert_contains "scripts/badb geis add reports missing spec" "requires <url>#<subpath>[@<ref>]" "$out_add_missing"
+
+set +e
+out_add_nosub=$(./scripts/badb geis add https://example.com/repo.git 2>&1)
+rc_add_nosub=$?
+set -e
+assert_eq "scripts/badb geis add without subpath exits 1" "1" "$rc_add_nosub"
+assert_contains "scripts/badb geis add reports missing subpath" "requires <subpath>" "$out_add_nosub"
+
+set +e
+out_pin_missing=$(./scripts/badb geis pin 2>&1)
+rc_pin_missing=$?
+set -e
+assert_eq "scripts/badb geis pin without dir exits 1" "1" "$rc_pin_missing"
+assert_contains "scripts/badb geis pin reports missing bundle-dir" "requires <bundle-dir>" "$out_pin_missing"
+
+for pkg_cmd in remove unpin rollback enable disable; do
+  set +e
+  out_pkg_missing=$(./scripts/badb geis "$pkg_cmd" 2>&1)
+  rc_pkg_missing=$?
+  set -e
+  assert_eq "scripts/badb geis $pkg_cmd without fid exits 1" "1" "$rc_pkg_missing"
+  assert_contains "scripts/badb geis $pkg_cmd reports missing fid" "requires <fid>" "$out_pkg_missing"
+done
+
+set +e
+out_en_missing_fid=$(./scripts/badb geis enable nonexistent-fid-e2e 2>&1)
+rc_en_missing_fid=$?
+set -e
+assert_eq "scripts/badb geis enable unknown fid exits 1" "1" "$rc_en_missing_fid"
+assert_contains "scripts/badb geis enable unknown fid prints Error:" "Error:" "$out_en_missing_fid"
+
 # -----------------------------------------------------------------------------
 # 2. badb mcp-filetree entrypoint tests
 # -----------------------------------------------------------------------------
@@ -122,6 +192,12 @@ assert_contains "badb mcp-filetree tools/list includes 'read' tool" '"name":"rea
 find_call='{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"find","arguments":{"pattern":"manifest.scm"}}}'
 out_mcp_call=$(printf '%s\n%s\n' "$init_request" "$find_call" | ./scripts/badb mcp-filetree 2>/dev/null)
 assert_contains "badb mcp-filetree tools/call returns matched file" 'manifest.scm' "$out_mcp_call"
+
+# Edge case: unknown tool + malformed JSON line do not crash mcp-filetree
+unknown_tool_call='{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"no_such_tool","arguments":{}}}'
+out_mcp_edge=$(printf '%s\n%s\n%s\n%s\n' "$init_request" '{not-valid-json' "$unknown_tool_call" "$tools_request" | ./scripts/badb mcp-filetree 2>/dev/null)
+assert_contains "badb mcp-filetree handles unknown tool with JSON-RPC error" '"id":4' "$out_mcp_edge"
+assert_contains "badb mcp-filetree survives malformed JSON and answers subsequent request" '"id":2' "$out_mcp_edge"
 
 # -----------------------------------------------------------------------------
 # 3. scripts/test entrypoint tests
