@@ -1095,6 +1095,186 @@
                                                                   (ctx (string->symbol (or ctx-str "global"))))
                                                                (keymap-bind! km (parse-key-spec new-key) act #:context ctx)))))))
 
+(define
+  (config-modal-provider-entries cfg cur-ep cur-model)
+  "Build provider tab entries for the /config modal."
+  (let*
+      ((raw-provs
+         (if cfg
+           (badb-config-providers cfg)
+           '()))
+       (preset-entries
+         (map
+           (lambda (p)
+             (let*
+                 ((pname (ensure-string (car p)))
+                  (plist
+                    (if (list? (cdr p))
+                      (cdr p)
+                      '()))
+                  (ep (ensure-string (or (get-prop plist 'endpoint "") "")))
+                  (raw-mdl
+                    (or (get-prop plist 'model #f)
+                        (let ((ms (get-prop plist 'models #f))) (and (pair? ms) (car ms)))
+                        ""))
+                  (mdl (ensure-string raw-mdl))
+                  (summary
+                    (if (string-null? mdl)
+                      ep
+                      (format #f "~a @ ~a" mdl ep)))
+                  (active? (and (string? cur-ep) (string? ep) (string=? ep cur-ep))))
+               `((key . ,pname) (label . ,pname)
+                 (summary . ,summary)
+                 (active? . ,active?)
+                 (value .
+                        ,(if active?
+                           (string-append "★ " summary)
+                           summary))
+                 (description .
+                              ,(format #f "Endpoint: ~a | Model: ~a (Space/Enter to activate)" ep mdl)))))
+           raw-provs))
+       (base-entries
+         (list
+           `((key . "change-model") (label . "Model")
+             (action . open-model-menu)
+             (value .
+                    ,(if (string-null? cur-model)
+                       "(none)"
+                       cur-model))
+             (description .
+                          "Space/Enter to pick from live/recorded models or set a custom model"))
+           `((key . "change-endpoint") (label . "Endpoint")
+             (action . open-endpoint-menu)
+             (value .
+                    ,(if (string-null? (ensure-string (or cur-ep "")))
+                       "(none)"
+                       cur-ep))
+             (description . "Space/Enter to pick an endpoint preset or set a custom URL")))))
+    (append base-entries preset-entries)))
+
+(define
+  (config-modal-guardrail-entries pol allow-missing?)
+  "Build guardrail tab entries for the /config modal."
+  (list
+    `((key . "level") (label . "Guardrail level")
+      (value .
+             ,(if pol
+                (symbol->string (guardrail-policy-level pol))
+                "cautious"))
+      (choices . ("strict" "cautious" "permissive"))
+      (description . "Space/Enter to cycle: strict / cautious / permissive"))
+    `((key . "allow-missing-thinking")
+      (label . "Allow missing thinking")
+      (type . boolean)
+      (value . ,(and allow-missing? #t))
+      (description . "Space/Enter to toggle whether thinking field may be omitted"))))
+
+(define (config-modal-theme-entries cur-theme)
+        "Build theme tab entries for the /config modal."
+        (map
+          (lambda (tname)
+            (let ((tstr (ensure-string tname)))
+              `((key . ,tstr) (label . ,tstr)
+                (value .
+                       ,(if (string-ci=? tstr (ensure-string cur-theme))
+                          "active"
+                          ""))
+                (description .
+                             ,(format #f "Highlight to preview ~a; Space/Enter to apply" tstr)))))
+          (all-theme-names)))
+
+(define
+  (config-modal-synthesizer-entries cfg synth-model)
+  "Build synthesizer tab entries for the /config modal."
+  (let*
+      ((recorded-models
+         (if cfg
+           (config-recorded-models cfg)
+           '()))
+       (synth-choices
+         (delete-duplicates
+           (cons synth-model (append '("auto" "local") recorded-models))
+           equal?)))
+    (list
+      `((key . "synthesis-model")
+        (label . "Synthesis model")
+        (value . ,synth-model)
+        (choices . ,synth-choices)
+        (description . "Space/Enter to cycle synthesis model"))
+      `((key . "choose-synth-model")
+        (label . "Choose/Set synthesis model")
+        (action . open-synth-model-menu)
+        (value . ,synth-model)
+        (description .
+                     "Space/Enter to pick from recorded models or enter a custom model"))
+      `((key . "choose-synth-provider")
+        (label . "Synthesis provider")
+        (action . open-synth-provider-menu)
+        (value . "configure")
+        (description .
+                     "Space/Enter to pick synthesis provider or inherit chat provider")))))
+
+(define (config-modal-on-highlight st item)
+        "Handle highlight/activation callbacks from the /config modal."
+        (when (pair? item)
+          (cond
+            ((eq? (assq-ref item 'tab) 'action)
+              (let ((act (assq-ref item 'action)))
+                (when (symbol? act)
+                  (tui-pop-modal-overlay! st)
+                  (tui-apply-menu-selection! st (cons (cons "" "") act) #f))))
+            ((eq? (assq-ref item 'tab) 'providers)
+              (let ((pname (assq-ref item 'key)))
+                (when
+                    (and (string? pname) (not (string=? pname "active")))
+                  (handle-provider-cmd! st pname))))
+            (else
+              (let ((tname (assq-ref item 'key)))
+                (when (string? tname)
+                  (tui-apply-live-theme! st tname)
+                  (set-tui-render-dirty?! st #t)))))))
+
+(define
+  (config-modal-on-save st cfg pol scope snapshot)
+  "Persist /config modal selections from SNAPSHOT into ST, CFG, and POL."
+  (let*
+      ((themes-list (or (assq-ref snapshot 'theme) '()))
+       (active-th
+         (find
+           (lambda (it)
+             (equal? (assq-ref it 'value) "active"))
+           themes-list))
+       (guard-list (or (assq-ref snapshot 'guardrails) '()))
+       (lvl-entry
+         (find
+           (lambda (it)
+             (equal? (assq-ref it 'key) "level"))
+           guard-list))
+       (lvl-str (and lvl-entry (assq-ref lvl-entry 'value)))
+       (synth-list (or (assq-ref snapshot 'synthesizer) '()))
+       (synth-entry
+         (find
+           (lambda (it)
+             (equal? (assq-ref it 'key) "synthesis-model"))
+           synth-list))
+       (synth-val (and synth-entry (assq-ref synth-entry 'value))))
+    (when active-th
+      (let ((tname (assq-ref active-th 'key)))
+        (tui-apply-live-theme! st tname)
+        (when cfg (badb-config-set-ui-theme! cfg tname))))
+    (when (and pol (string? lvl-str))
+      (set-guardrail-policy-level! pol (string->symbol lvl-str)))
+    (when (and cfg (string? synth-val))
+      (badb-config-set-synthesis-model! cfg synth-val))
+    (unless (equal? (getenv "BADB_CLEAN") "1")
+      (if (eq? scope 'user)
+        (catch #t
+          (lambda ()
+            (save-global-config! cfg))
+          (lambda _
+            #f))
+        (tui-try-save-config! st)))))
+
 (define (tui-open-config-modal! st)
         "Open the /config tabbed workbench overlay."
         (let*
@@ -1107,174 +1287,22 @@
              (cur-ep (tui-cur-endpoint st))
              (cur-model (ensure-string (or (tui-cur-model st) "")))
              (allow-missing? (and cfg (badb-config-allow-missing-thinking? cfg cur-ep)))
-             (synth-model (or (and cfg (badb-config-synthesis-model cfg)) "auto"))
-             (recorded-models
-               (if cfg
-                 (config-recorded-models cfg)
-                 '()))
-             (synth-choices
-               (delete-duplicates
-                 (cons synth-model (append '("auto" "local") recorded-models))
-                 equal?)))
+             (synth-model (or (and cfg (badb-config-synthesis-model cfg)) "auto")))
           (tui-push-modal-overlay! st
                                    (make-config-modal-overlay #:providers
-                                                              (let*
-                                                                  ((raw-provs
-                                                                     (if cfg
-                                                                       (badb-config-providers cfg)
-                                                                       '()))
-                                                                   (preset-entries
-                                                                     (map
-                                                                       (lambda (p)
-                                                                         (let*
-                                                                             ((pname (ensure-string (car p)))
-                                                                              (plist
-                                                                                (if (list? (cdr p))
-                                                                                  (cdr p)
-                                                                                  '()))
-                                                                              (raw-ep (get-prop plist 'endpoint ""))
-                                                                              (ep (ensure-string (or raw-ep "")))
-                                                                              (raw-mdl
-                                                                                (or (get-prop plist 'model #f)
-                                                                                    (let ((ms (get-prop plist 'models #f))) (and (pair? ms) (car ms)))
-                                                                                    ""))
-                                                                              (mdl (ensure-string raw-mdl))
-                                                                              (summary
-                                                                                (if (string-null? mdl)
-                                                                                  ep
-                                                                                  (format #f "~a @ ~a" mdl ep)))
-                                                                              (active? (and (string? cur-ep) (string? ep) (string=? ep cur-ep))))
-                                                                           `((key . ,pname) (label . ,pname)
-                                                                             (summary . ,summary)
-                                                                             (active? . ,active?)
-                                                                             (value .
-                                                                                    ,(if active?
-                                                                                       (string-append "★ " summary)
-                                                                                       summary))
-                                                                             (description .
-                                                                                          ,(format #f "Endpoint: ~a | Model: ~a (Space/Enter to activate)" ep mdl)))))
-                                                                       raw-provs))
-                                                                   (base-entries
-                                                                     (list
-                                                                       `((key . "change-model") (label . "Model")
-                                                                         (action . open-model-menu)
-                                                                         (value .
-                                                                                ,(if (string-null? cur-model)
-                                                                                   "(none)"
-                                                                                   cur-model))
-                                                                         (description .
-                                                                                      "Space/Enter to pick from live/recorded models or set a custom model"))
-                                                                       `((key . "change-endpoint") (label . "Endpoint")
-                                                                         (action . open-endpoint-menu)
-                                                                         (value .
-                                                                                ,(if (string-null? (ensure-string (or cur-ep "")))
-                                                                                   "(none)"
-                                                                                   cur-ep))
-                                                                         (description . "Space/Enter to pick an endpoint preset or set a custom URL")))))
-                                                                (append base-entries preset-entries))
+                                                              (config-modal-provider-entries cfg cur-ep cur-model)
                                                               #:guardrails
-                                                              (list
-                                                                `((key . "level") (label . "Guardrail level")
-                                                                  (value .
-                                                                         ,(if pol
-                                                                            (symbol->string (guardrail-policy-level pol))
-                                                                            "cautious"))
-                                                                  (choices . ("strict" "cautious" "permissive"))
-                                                                  (description . "Space/Enter to cycle: strict / cautious / permissive"))
-                                                                `((key . "allow-missing-thinking")
-                                                                  (label . "Allow missing thinking")
-                                                                  (type . boolean)
-                                                                  (value . ,(and allow-missing? #t))
-                                                                  (description . "Space/Enter to toggle whether thinking field may be omitted")))
+                                                              (config-modal-guardrail-entries pol allow-missing?)
                                                               #:themes
-                                                              (map
-                                                                (lambda (tname)
-                                                                  (let ((tstr (ensure-string tname)))
-                                                                    `((key . ,tstr) (label . ,tstr)
-                                                                      (value .
-                                                                             ,(if (string-ci=? tstr (ensure-string cur-theme))
-                                                                                "active"
-                                                                                ""))
-                                                                      (description .
-                                                                                   ,(format #f "Highlight to preview ~a; Space/Enter to apply" tstr)))))
-                                                                (all-theme-names))
+                                                              (config-modal-theme-entries cur-theme)
                                                               #:synthesizer
-                                                              (list
-                                                                `((key . "synthesis-model")
-                                                                  (label . "Synthesis model")
-                                                                  (value . ,synth-model)
-                                                                  (choices . ,synth-choices)
-                                                                  (description . "Space/Enter to cycle synthesis model"))
-                                                                `((key . "choose-synth-model")
-                                                                  (label . "Choose/Set synthesis model")
-                                                                  (action . open-synth-model-menu)
-                                                                  (value . ,synth-model)
-                                                                  (description .
-                                                                               "Space/Enter to pick from recorded models or enter a custom model"))
-                                                                `((key . "choose-synth-provider")
-                                                                  (label . "Synthesis provider")
-                                                                  (action . open-synth-provider-menu)
-                                                                  (value . "configure")
-                                                                  (description .
-                                                                               "Space/Enter to pick synthesis provider or inherit chat provider")))
+                                                              (config-modal-synthesizer-entries cfg synth-model)
                                                               #:on-highlight
                                                               (lambda (item)
-                                                                (when (pair? item)
-                                                                  (cond
-                                                                    ((eq? (assq-ref item 'tab) 'action)
-                                                                      (let ((act (assq-ref item 'action)))
-                                                                        (when (symbol? act)
-                                                                          (tui-pop-modal-overlay! st)
-                                                                          (tui-apply-menu-selection! st (cons (cons "" "") act) #f))))
-                                                                    ((eq? (assq-ref item 'tab) 'providers)
-                                                                      (let ((pname (assq-ref item 'key)))
-                                                                        (when
-                                                                            (and (string? pname) (not (string=? pname "active")))
-                                                                          (handle-provider-cmd! st pname))))
-                                                                    (else
-                                                                      (let ((tname (assq-ref item 'key)))
-                                                                        (when (string? tname)
-                                                                          (tui-apply-live-theme! st tname)
-                                                                          (set-tui-render-dirty?! st #t)))))))
+                                                                (config-modal-on-highlight st item))
                                                               #:on-save
                                                               (lambda (scope snapshot)
-                                                                (let*
-                                                                    ((themes-list (or (assq-ref snapshot 'theme) '()))
-                                                                     (active-th
-                                                                       (find
-                                                                         (lambda (it)
-                                                                           (equal? (assq-ref it 'value) "active"))
-                                                                         themes-list))
-                                                                     (guard-list (or (assq-ref snapshot 'guardrails) '()))
-                                                                     (lvl-entry
-                                                                       (find
-                                                                         (lambda (it)
-                                                                           (equal? (assq-ref it 'key) "level"))
-                                                                         guard-list))
-                                                                     (lvl-str (and lvl-entry (assq-ref lvl-entry 'value)))
-                                                                     (synth-list (or (assq-ref snapshot 'synthesizer) '()))
-                                                                     (synth-entry
-                                                                       (find
-                                                                         (lambda (it)
-                                                                           (equal? (assq-ref it 'key) "synthesis-model"))
-                                                                         synth-list))
-                                                                     (synth-val (and synth-entry (assq-ref synth-entry 'value))))
-                                                                  (when active-th
-                                                                    (let ((tname (assq-ref active-th 'key)))
-                                                                      (tui-apply-live-theme! st tname)
-                                                                      (when cfg (badb-config-set-ui-theme! cfg tname))))
-                                                                  (when (and pol (string? lvl-str))
-                                                                    (set-guardrail-policy-level! pol (string->symbol lvl-str)))
-                                                                  (when (and cfg (string? synth-val))
-                                                                    (badb-config-set-synthesis-model! cfg synth-val))
-                                                                  (unless (equal? (getenv "BADB_CLEAN") "1")
-                                                                    (if (eq? scope 'user)
-                                                                      (catch #t
-                                                                        (lambda ()
-                                                                          (save-global-config! cfg))
-                                                                        (lambda _
-                                                                          #f))
-                                                                      (tui-try-save-config! st)))))))))
+                                                                (config-modal-on-save st cfg pol scope snapshot))))))
 
 (define (%run-git-capture args)
         (catch #t

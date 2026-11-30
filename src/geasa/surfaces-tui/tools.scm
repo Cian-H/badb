@@ -541,7 +541,7 @@ unbounded raw search on the next turn."
   ;; 6. Sandboxed Scheme evaluation
   (when
       (geis-tui-enabled? "capabilities-scheme-eval" workspace)
-    (register-scheme-eval-tools! reg))
+    (register-scheme-eval-tools! reg #:guardrail policy))
   (when
       (geis-tui-enabled? "capabilities-git" workspace)
     (register-git-tools! reg))

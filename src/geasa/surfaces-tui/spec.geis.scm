@@ -3,6 +3,12 @@
 ;;; Verifies text wrapping, command parsing, and TUI helper functions.
 
 (define-module (test test-tui) #:use-module
+               (geasa policies-guardrail plugin)
+               #:use-module
+               (geasa runtimes-rollback plugin)
+               #:use-module
+               (geasa runtimes-verify plugin)
+               #:use-module
                (srfi srfi-1)
                #:use-module
                (badb spec)
@@ -2920,6 +2926,41 @@
               (test-assert
                 "startup banner includes Ctrl+K quick-action strip"
                 (string-contains last-row "Ctrl+K Palette"))))
+
+(test-group "ui-xb3-scheme-eval-policy"
+            (let*
+                ((reg (make-registry))
+                 (jrn (make-journal "/tmp/badb-test-tui-xb3-jrn.jsonl"))
+                 (rollback-mgr
+                   (make-rollback-manager #:workspace-dir (getcwd) #:registry reg #:journal jrn))
+                 (verifier (make-verifier))
+                 (cfg (make-badb-config #:model-name "test-model"))
+                 (mcp-mgr (make-mcp-manager cfg))
+                 (policy
+                   (make-guardrail-policy #:level
+                                          'cautious
+                                          #:rules
+                                          (list (make-pattern-rule "bash" "rm -rf" 'deny "blocked by test policy")))))
+              (register-builtin-tui-tools! reg
+                                           rollback-mgr
+                                           verifier
+                                           mcp-mgr
+                                           (lambda ()
+                                             '())
+                                           #:policy
+                                           policy
+                                           #:workspace
+                                           (getcwd))
+              (let
+                  ((eval-fn (registry-lookup reg "scheme_eval")))
+                (test-assert "scheme_eval is registered" (procedure? eval-fn))
+                (when (procedure? eval-fn)
+                  (let
+                      ((denied-res
+                         (eval-fn '((code . "(call-tool \"bash\" '((command . \"rm -rf /\")))")))))
+                    (test-assert
+                      "scheme_eval nested call-tool obeys guardrail deny policy"
+                      (and (string? denied-res) (string-contains denied-res "guardrail-denied"))))))))
 
 (spec-end)
 

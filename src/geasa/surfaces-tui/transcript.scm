@@ -424,109 +424,117 @@ spinner glyph while working."
 
 (define %key-label-rx (make-regexp "^[ \t]*([A-Za-z0-9_-]+( [A-Za-z0-9_-]+){0,2}):[ \t]+"))
 
+(define
+  (match-special-token line pos len last-colon)
+  "Try matching a styled token at POS in LINE.
+Returns (values next-pos chunk-or-#f) or (values #f #f) when none matches."
+  (let ((c0 (string-ref line pos)))
+    (cond
+      ((char=? c0 #\[)
+        (let*
+            ((rem (substring line pos))
+             (tag-match
+               (find
+                 (lambda (e)
+                   (string-prefix? (car e) rem))
+                 %status-tags)))
+          (cond
+            (tag-match (values (+ pos (string-length (car tag-match))) tag-match))
+            ((string-prefix? "[CODE:" rem) (parse-code-tag-token line pos len))
+            (else (values #f #f)))))
+      ((and (or (char=? c0 #\•) (char=? c0 #\❯))
+            (< (+ pos 1) len)
+            (char=? (string-ref line (+ pos 1)) #\space))
+        (values (+ pos 2) (list (substring line pos (+ pos 2)) 'accent #t #f)))
+      ((and last-colon
+            (< pos last-colon)
+            (< (+ last-colon 1) len)
+            (regexp-exec %key-label-rx (substring line pos)))
+        =>
+        (lambda (m)
+          (let ((full-match (match:substring m 0)))
+            (values (+ pos (string-length full-match)) (list full-match 'accent #f #f)))))
+      ((char=? c0 #\`)
+        (let*
+            ((end-pos (string-index line #\` (+ pos 1)))
+             (code-end (and end-pos (+ end-pos 1))))
+          (if code-end
+            (values code-end (list (substring line pos code-end) 'accent #f #f))
+            (values len (list (substring line pos) 'default #f #f)))))
+      (else (values #f #f)))))
+
+(define
+  (special-token-start? line idx len last-colon)
+  "Return #t if a styled token begins at IDX in LINE."
+  (let ((c (string-ref line idx)))
+    (cond
+      ((char=? c #\`) #t)
+      ((or (char=? c #\•) (char=? c #\❯))
+        (and (< (+ idx 1) len) (char=? (string-ref line (+ idx 1)) #\space)))
+      ((char=? c #\[)
+        (let ((sub-rem (substring line idx)))
+          (or
+            (any
+              (lambda (t)
+                (string-prefix? (car t) sub-rem))
+              %status-tags)
+            (string-prefix? "[CODE:" sub-rem)
+            (string-prefix? "[/CODE]" sub-rem))))
+      ((and last-colon (< idx last-colon) (< (+ last-colon 1) len))
+        (and (regexp-exec %key-label-rx (substring line idx)) #t))
+      (else #f))))
+
+(define (parse-code-tag-token line pos len)
+        "Parse a [CODE:role]content[/CODE] span at POS in LINE.
+Returns (values next-pos chunk-or-#f)."
+        (let*
+            ((rem (substring line pos))
+             (end-pos (string-contains rem "[/CODE]"))
+             (code-end (and end-pos (+ pos end-pos 7))))
+          (if (not code-end)
+            (values len (list rem 'default #f #f))
+            (let*
+                ((full-match (substring line pos code-end))
+                 (colon-pos (string-index full-match #\:))
+                 (role-start
+                   (if colon-pos
+                     (+ colon-pos 1)
+                     6))
+                 (bracket-pos (string-index full-match #\]))
+                 (role
+                   (if (and bracket-pos (> bracket-pos role-start))
+                     (string->symbol (substring full-match role-start bracket-pos))
+                     'accent))
+                 (content-end-pos (string-contains full-match "[/CODE]"))
+                 (content (substring full-match (+ bracket-pos 1) content-end-pos)))
+              (values code-end
+                      (if (string-null? content)
+                        #f
+                        (list content role #f #f)))))))
+
 (define (segment-line line)
         "Segment LINE into styled chunks of the form ((chunk-str theme-role bold? dim?) ...)."
         (let*
             ((len (string-length line)) (last-colon (string-rindex line #\:)))
-          (define (special-at? idx)
-                  (let ((c (string-ref line idx)))
-                    (cond
-                      ((char=? c #\`) #t)
-                      ((or (char=? c #\•) (char=? c #\❯))
-                        (and (< (+ idx 1) len) (char=? (string-ref line (+ idx 1)) #\space)))
-                      ((char=? c #\[)
-                        (let ((sub-rem (substring line idx)))
-                          (or
-                            (any
-                              (lambda (t)
-                                (string-prefix? (car t) sub-rem))
-                              %status-tags)
-                            (string-prefix? "[CODE:" sub-rem)
-                            (string-prefix? "[/CODE]" sub-rem))))
-                      ((and last-colon (< idx last-colon) (< (+ last-colon 1) len))
-                        (and (regexp-exec %key-label-rx (substring line idx)) #t))
-                      (else #f))))
           (let loop
             ((pos 0) (acc '()))
             (if (>= pos len)
               (reverse acc)
-              (let*
-                  ((c0 (string-ref line pos))
-                   (rem
-                     (and
-                       (or (char=? c0 #\[)
-                           (char=? c0 #\`)
-                           (char=? c0 #\•)
-                           (char=? c0 #\❯)
-                           (and last-colon (< pos last-colon) (< (+ last-colon 1) len)))
-                       (substring line pos)))
-                   (tag-match
-                     (and rem
-                          (char=? c0 #\[)
-                          (find
-                            (lambda (tag-entry)
-                              (string-prefix? (car tag-entry) rem))
-                            %status-tags))))
-                (cond
-                  (tag-match
-                    (let*
-                        ((tag-str (car tag-match))
-                         (theme-role (cadr tag-match))
-                         (bold? (caddr tag-match))
-                         (dim? (cadddr tag-match)))
-                      (loop (+ pos (string-length tag-str))
-                            (cons (list tag-str theme-role bold? dim?) acc))))
-                  ((and rem (or (string-prefix? "• " rem) (string-prefix? "❯ " rem)))
-                    (let ((bullet-str (substring rem 0 2)))
-                      (loop (+ pos 2) (cons (list bullet-str 'accent #t #f) acc))))
-                  ((and rem
-                        last-colon
-                        (< pos last-colon)
-                        (< (+ last-colon 1) len)
-                        (regexp-exec %key-label-rx rem))
-                    =>
-                    (lambda (m)
-                      (let*
-                          ((full-match (match:substring m 0)) (match-len (string-length full-match)))
-                        (loop (+ pos match-len) (cons (list full-match 'accent #f #f) acc)))))
-                  ((and rem (char=? c0 #\[) (string-prefix? "[CODE:" rem))
-                    (let*
-                        ((end-pos (string-contains rem "[/CODE]"))
-                         (code-end (and end-pos (+ pos end-pos 7))))
-                      (if code-end
-                        (let*
-                            ((full-match (substring line pos code-end))
-                             (colon-pos (string-index full-match #\:))
-                             (role-start
-                               (if colon-pos
-                                 (+ colon-pos 1)
-                                 6))
-                             (bracket-pos (string-index full-match #\]))
-                             (role
-                               (if (and bracket-pos (> bracket-pos role-start))
-                                 (string->symbol (substring full-match role-start bracket-pos))
-                                 'accent))
-                             (content-end-pos (string-contains full-match "[/CODE]"))
-                             (content (substring full-match (+ bracket-pos 1) content-end-pos)))
-                          (loop code-end
-                                (if (string-null? content)
-                                  acc
-                                  (cons (list content role #f #f) acc))))
-                        (loop len (cons (list (substring line pos) 'default #f #f) acc)))))
-                  ((and rem (char=? c0 #\`))
-                    (let*
-                        ((end-pos (string-index rem #\` 1)) (code-end (and end-pos (+ pos end-pos 1))))
-                      (if code-end
-                        (loop code-end (cons (list (substring line pos code-end) 'accent #f #f) acc))
-                        (loop len (cons (list (substring line pos) 'default #f #f) acc)))))
-                  (else
+              (call-with-values
+                (lambda ()
+                  (match-special-token line pos len last-colon))
+                (lambda (next-pos chunk)
+                  (if next-pos
+                    (loop next-pos
+                          (if chunk
+                            (cons chunk acc)
+                            acc))
                     (let find-next
                       ((end (+ pos 1)))
-                      (cond
-                        ((>= end len) (reverse (cons (list (substring line pos) 'default #f #f) acc)))
-                        ((special-at? end)
-                          (loop end (cons (list (substring line pos end) 'default #f #f) acc)))
-                        (else (find-next (+ end 1))))))))))))
+                      (if
+                          (or (>= end len) (special-token-start? line end len last-colon))
+                        (loop end (cons (list (substring line pos end) 'default #f #f) acc))
+                        (find-next (+ end 1)))))))))))
 
 (define (block-row-segments row)
         "Return pre-computed styled segments for a block-body ROW if attached,
