@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.11.30.3] - 2026-11-30
+## [2026.11.30.4] - 2026-11-30
 
 ### Bug Fixes
 
@@ -110,6 +110,7 @@ All notable changes to `badb` will be documented in this file.
 - Static analysis, peval optimization, and lint cleanup pass
 - *(surfaces-overlay)* Consolidate push-child-modal! into overlay-push-child-modal! (ui-vzm)
 - *(surfaces-tui)* Decompose tui-handle-command! and handle-idle-key! dispatchers (ui-621)
+- *(capabilities-mcp)* Deduplicate HTTP header normalization and response decoding
 
 ### Testing
 
