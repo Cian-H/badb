@@ -2994,6 +2994,44 @@
                 #f
                 (overlay-stack-top-modal (tui-overlay-stack st)))))
 
+(test-group "agent-monitor-get-events"
+            (let*
+                ((st
+                   (make-tui-state #:nref
+                                   (lambda _
+                                     (lambda _
+                                       -1))))
+                 (cid "spec-monitor-sub-1")
+                 (pub! (@@ (geasa agents-coordination plugin) harness-event-publish!))
+                 (ms-user (@@ (geasa surfaces-overlay plugin) modal-state-user))
+                 (get-ev-fn
+                   (@@ (geasa surfaces-agent-monitor plugin) agent-monitor-get-events-fn)))
+              (register-subagent-link! cid
+                                       "spec-root"
+                                       #:kind
+                                       'local
+                                       #:status
+                                       'running
+                                       #:label
+                                       "test-sub")
+              (pub! cid 'tool-call '((tool . "read_file")))
+              (tui-open-agent-monitor-modal! st)
+              (let*
+                  ((ov (tui-active-overlay st))
+                   (ms (overlay-data ov))
+                   (st-mon (ms-user ms))
+                   (get-ev (get-ev-fn st-mon))
+                   (evts (and (procedure? get-ev) (get-ev cid))))
+                (test-assert "agent monitor has get-events callback" (procedure? get-ev))
+                (test-assert
+                  "get-events returns published subagent event"
+                  (and (pair? evts) (pair? (car evts))))
+                (test-equal "event text includes tool name"
+                            "read_file"
+                            (assq-ref (car evts) 'text)))
+              (tui-pop-modal-overlay! st)
+              (unregister-subagent-link! cid)))
+
 (spec-end)
 
 (spec-exit)

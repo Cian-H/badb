@@ -22,6 +22,8 @@
                #:use-module
                (geasa agents-lifecycle plugin)
                #:use-module
+               (geasa agents-coordination plugin)
+               #:use-module
                (geasa policies-guardrail plugin)
                #:use-module
                (geasa runtimes-context plugin)
@@ -1035,7 +1037,28 @@
                                                                        (status . ,(subagent-link-status lnk))
                                                                        (iteration . ,turns)
                                                                        (iterations . ,turns))))
-                                                                 (all-subagent-links))))))
+                                                                 (all-subagent-links)))
+                                                             #:get-events
+                                                             (lambda (id)
+                                                               (map
+                                                                 (lambda (ev)
+                                                                   (let*
+                                                                       ((k (harness-event-kind ev))
+                                                                        (p (harness-event-payload ev))
+                                                                        (txt
+                                                                          (or
+                                                                            (and (pair? p)
+                                                                                 (or (assq-ref p 'text)
+                                                                                     (assq-ref p 'tool)
+                                                                                     (assq-ref p 'status)
+                                                                                     (assq-ref p 'error)))
+                                                                            (format #f "~s" p))))
+                                                                     `((kind . ,k)
+                                                                       (text .
+                                                                             ,(if (string? txt)
+                                                                                txt
+                                                                                (format #f "~a" txt))))))
+                                                                 (harness-event-poll #:source-id id #:limit 16))))))
 
 (define*
   (tui-open-command-palette! st #:optional (hooks '()) (active-tab 'commands))

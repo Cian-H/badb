@@ -41,6 +41,7 @@ All notable changes to `badb` will be documented in this file.
 - *(providers-model)* Re-export anthropic extractors in plugin module
 - *(runtimes-react)* Prevent recursive offloading of ctx_search and read_file
 - *(surfaces-tui)* Pop modal overlay stack when dismissing overlays mid-run
+- *(agents-subagent)* Default subagent parent-id to current harness id
 
 ### CI
 
