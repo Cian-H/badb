@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.01.4] - 2026-12-01
+## [2026.12.01.5] - 2026-12-01
 
 ### Bug Fixes
 
@@ -89,6 +89,7 @@ All notable changes to `badb` will be documented in this file.
 - *(tui-handoff)* Add editor_edit_draft, +line jump, and capabilities-tui-git
 - *(mcp)* Add MCP 2026-07-28 Streamable HTTP, OAuth 2.1 PKCE, and server primitives
 - *(providers-model)* Fix(providers-model): parse and validate curl stream response headers
+- *(surfaces-acp)* Add session/steer notification to inject steering messages
 
 ### Miscellaneous Tasks
 

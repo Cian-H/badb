@@ -369,6 +369,49 @@
               (system* "rm" "-rf" tmp-dir)))
 
 (test-group
+  "live-subagent-registry"
+  (let* ((tmp-dir (mkdtemp "/tmp/badb-lsub-registry-XXXXXX"))
+         (client
+           (make-model-client #:endpoint "http://127.0.0.1:10100" #:model "mock-llm"))
+         (mock-poster
+           (lambda* (uri #:key body headers streaming?)
+                    (values (build-response #:code 200)
+                            (scm->json-string
+                              '((choices . #(((message . ((role . "assistant")
+                                                          (content . "Registry turn done.")))))))))))
+         (agent (make-local-subagent #:workspace tmp-dir #:model-client client))
+         (sub-id (local-subagent-id agent)))
+    (test-equal "unknown id is not live" #f (live-subagent "lsub-missing"))
+    (test-equal "unknown id steer" #f (subagent-steer-by-id! "lsub-missing" "ignored"))
+    (test-equal "unknown id cancel" #f (subagent-cancel-by-id! "lsub-missing"))
+    (test-assert "unstarted agent is not live" (not (live-subagent sub-id)))
+    (parameterize ((current-http-post mock-poster))
+                  (call-with-subagent
+                    agent
+                    (lambda (ag)
+                      (test-assert "started agent is live" (eq? (live-subagent sub-id) ag))
+                      (test-assert "live-subagents lists the agent" (memq ag (live-subagents)))
+                      (test-equal "blank steer is rejected"
+                                  #f
+                                  (subagent-steer-by-id! sub-id "   "))
+                      (test-assert "steer reaches the live agent"
+                                   (subagent-steer-by-id! sub-id "Focus on core.scm"))
+                      (test-assert "prompt still completes with a queued steer"
+                                   (string-contains
+                                     (assoc-ref (local-subagent-prompt! ag "Answer the registry prompt")
+                                                'content)
+                                     "Registry turn done."))
+                      (test-assert "cancel reaches the live agent"
+                                   (subagent-cancel-by-id! sub-id)))))
+    (test-equal "stopped after call-with-subagent" 'stopped (subagent-status agent))
+    (test-assert "agent unregistered after stop" (not (live-subagent sub-id)))
+    (test-assert "live-subagents no longer lists the agent"
+                 (not (memq agent (live-subagents))))
+    (test-equal "steer after stop" #f (subagent-steer-by-id! sub-id "too late"))
+    (test-equal "cancel after stop" #f (subagent-cancel-by-id! sub-id))
+    (system* "rm" "-rf" tmp-dir)))
+
+(test-group
   "remote-superagent-and-remote-subagent-tcp"
   (let*
       ((tmp-dir (mkdtemp "/tmp/badb-rsub-tcp-XXXXXX"))

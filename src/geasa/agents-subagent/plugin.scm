@@ -125,6 +125,10 @@
                                     subagent-start!
                                     subagent-prompt!
                                     subagent-cancel!
+                                    subagent-cancel-by-id!
+                                    subagent-steer-by-id!
+                                    live-subagent
+                                    live-subagents
                                     subagent-stop!
                                     subagent-status
                                     subagent-session-id
@@ -1700,14 +1704,94 @@ background threads. Idempotent."
           (when t (join-thread t)))
         #t)
 
+;; ---- Live Subagent Registry --------------------------------------------------
+;;
+;; A caller that only knows a subagent id — the TUI agent monitor — needs a way
+;; back to the started agent to steer it or stop its turn.  The registry maps
+;; subagent id -> started agent and is populated by `subagent-start!` and
+;; cleared by `subagent-stop!`.
+
+(define %live-subagents-lock (make-mutex))
+(define %live-subagents '())
+
+(define (%subagent-identifier agent)
+        (cond
+          ((local-subagent? agent) (local-subagent-id agent))
+          ((remote-subagent? agent) (remote-subagent-id agent))
+          (else #f)))
+
+(define (%live-subagent-key id)
+        (and id (if (string? id) id (format #f "~a" id))))
+
+(define (register-live-subagent! agent)
+        "Record AGENT as live so id-based steer and stop lookups can reach it.
+Returns the registered subagent id, or #f when AGENT has none."
+        (let ((id (%subagent-identifier agent)))
+          (when id
+            (with-mutex %live-subagents-lock
+                        (set! %live-subagents
+                              (cons (cons id agent)
+                                    (filter (lambda (pair) (not (equal? id (car pair))))
+                                            %live-subagents)))))
+          id))
+
+(define (unregister-live-subagent! id)
+        "Drop ID from the live registry.  Returns #t when ID was registered."
+        (let ((hid (%live-subagent-key id)))
+          (with-mutex %live-subagents-lock
+                      (let ((found? (and (assoc hid %live-subagents) #t)))
+                        (when found?
+                          (set! %live-subagents
+                                (filter (lambda (pair) (not (equal? hid (car pair))))
+                                        %live-subagents)))
+                        found?))))
+
+(define (live-subagent id)
+        "Return the started <subagent> registered under ID, or #f."
+        (let ((hid (%live-subagent-key id)))
+          (with-mutex %live-subagents-lock
+                      (and=> (assoc hid %live-subagents) cdr))))
+
+(define (live-subagents)
+        "Return every started <subagent> currently in the registry."
+        (with-mutex %live-subagents-lock (map cdr %live-subagents)))
+
+(define (subagent-steer-by-id! id message)
+        "Inject MESSAGE as a user steering turn into the started subagent
+registered under ID; the subagent drains it at its next iteration boundary.
+Returns #t when the message was sent, #f when ID is not live or MESSAGE is
+blank."
+        (let* ((agent (live-subagent id))
+               (text (and (string? message) (string-trim-both message))))
+          (and agent
+               (string? text)
+               (not (string-null? text))
+               (acp-client-steer! (subagent-client agent) text)
+               (begin
+                 (subagent-emit-step! (%subagent-identifier agent) 'message
+                                      `((text . ,(format #f "steer: ~a" text))))
+                 #t))))
+
+(define (subagent-cancel-by-id! id)
+        "Send session/cancel to the started subagent registered under ID, halting
+its turn at the next iteration boundary and marking its link 'cancelled.  The
+owning `call-with-subagent` then closes the agent.  Returns #t when the cancel
+was sent, #f when ID is not live."
+        (let ((agent (live-subagent id)))
+          (and agent (begin (subagent-cancel! agent) #t))))
+
 (define (subagent? x) (or (local-subagent? x) (remote-subagent? x)))
 
 (define (subagent-start! agent)
-        (cond
-          ((local-subagent? agent) (local-subagent-start! agent))
-          ((remote-subagent? agent) (remote-subagent-start! agent))
-          ((remote-superagent? agent) (remote-superagent-start! agent))
-          (else (error "subagent-start!: expected subagent or superagent" agent))))
+        (let ((started (cond
+                         ((local-subagent? agent) (local-subagent-start! agent))
+                         ((remote-subagent? agent) (remote-subagent-start! agent))
+                         ((remote-superagent? agent) (remote-superagent-start! agent))
+                         (else
+                           (error "subagent-start!: expected subagent or superagent"
+                                  agent)))))
+          (register-live-subagent! agent)
+          started))
 
 (define*
   (subagent-prompt! agent prompt #:key (on-update #f))
@@ -1727,11 +1811,15 @@ background threads. Idempotent."
             (error "subagent-cancel!: expected <local-subagent> or <remote-subagent>" agent))))
 
 (define (subagent-stop! agent)
-        (cond
-          ((local-subagent? agent) (local-subagent-stop! agent))
-          ((remote-subagent? agent) (remote-subagent-stop! agent))
-          ((remote-superagent? agent) (remote-superagent-stop! agent))
-          (else (error "subagent-stop!: expected subagent or superagent" agent))))
+        (let ((stopped (cond
+                         ((local-subagent? agent) (local-subagent-stop! agent))
+                         ((remote-subagent? agent) (remote-subagent-stop! agent))
+                         ((remote-superagent? agent) (remote-superagent-stop! agent))
+                         (else
+                           (error "subagent-stop!: expected subagent or superagent"
+                                  agent)))))
+          (unregister-live-subagent! (%subagent-identifier agent))
+          stopped))
 
 (define (subagent-status agent)
         (cond
