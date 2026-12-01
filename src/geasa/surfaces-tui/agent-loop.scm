@@ -472,6 +472,10 @@ and set urgent-steer-requested?."
                                                              (list
                                                                (default-collapse-message
                                                                  `((role . "assistant") (thoughts . ,th) (content . ,ct)))))))
+                      (when
+                          (and (not th) (or (not ct) (string-null? (string-trim-both ct))))
+                        (tui-add-sys-msg! st
+                                          "Model returned an empty response — the endpoint may have replied in an unsupported structured format or truncated the output. Type 'Continue' to retry."))
                       (let
                           ((widget-txt (format-response-widgets-notice ct 76))
                            (img-txt (tui-format-response-images-notice ct 76)))

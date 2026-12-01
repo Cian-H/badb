@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.01.8] - 2026-12-01
+## [2026.12.01.9] - 2026-12-01
 
 ### Bug Fixes
 
@@ -44,6 +44,7 @@ All notable changes to `badb` will be documented in this file.
 - *(agents-subagent)* Default subagent parent-id to current harness id
 - *(surfaces-tui)* Wire agent monitor event tailing to harness event bus
 - *(providers-model)* Decode structured reasoning/content payloads
+- *(runtimes-react)* Decode structured reasoning and surface finish_reason truncation
 
 ### CI
 
