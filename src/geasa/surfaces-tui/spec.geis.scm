@@ -1855,7 +1855,8 @@
                          (string-contains
                            (format-conversation-transcript '(((role . user) (content . "x"))))
                            "=== USER ==="))
-            (test-assert "slash commands list contains dump" (assoc "dump" %slash-commands))
+            (test-assert "slash commands list omits top-level dump" (not (assoc "dump" %slash-commands)))
+            (test-assert "slash commands list contains debug" (assoc "debug" %slash-commands))
             (test-assert "slash commands list contains exit" (assoc "exit" %slash-commands)))
 
 ;;;

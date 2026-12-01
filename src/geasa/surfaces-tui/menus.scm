@@ -678,9 +678,6 @@ menu-pop restores CURRENT-THEME-NAME and invokes ON-CANCEL if provided."
             ("fork"
              "Create a conversation branch at checkpoint"
              (prefill-command . "/fork "))
-            ("dump"
-             "Export conversation transcript to a text file"
-             (prefill-command . "/dump "))
             ("clear" "Clear chat viewport history" (run-command . "clear"))))
           ("Model & Config"
            "Model, configuration, guardrails"
@@ -873,6 +870,11 @@ Creates any missing intermediate category nodes automatically."
   (register-slash-command! "journal"
                            "View checkpoint provenance & bindings shift plot"
                            '(run-command . "journal")
+                           #:path
+                           '("Geasa & Synthesis" "Diagnostics"))
+  (register-slash-command! "debug"
+                           "Debug menu: dump-chat, dump-trajectory, dump-state, Guile hooks"
+                           'open-debug-menu
                            #:path
                            '("Geasa & Synthesis" "Diagnostics")))
 

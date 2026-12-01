@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.01.9] - 2026-12-01
+## [2026.12.01.10] - 2026-12-01
 
 ### Bug Fixes
 
@@ -45,6 +45,7 @@ All notable changes to `badb` will be documented in this file.
 - *(surfaces-tui)* Wire agent monitor event tailing to harness event bus
 - *(providers-model)* Decode structured reasoning/content payloads
 - *(runtimes-react)* Decode structured reasoning and surface finish_reason truncation
+- *(surfaces-tui)* Notice on empty completed assistant responses
 
 ### CI
 

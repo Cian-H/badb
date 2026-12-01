@@ -60,6 +60,8 @@
                #:use-module
                (geasa surfaces-knowledge-browser plugin)
                #:use-module
+               (geasa surfaces-debug plugin)
+               #:use-module
                (geasa surfaces-tui editor)
                #:use-module
                (geasa surfaces-tui session)
@@ -584,24 +586,104 @@
                                       (length (assoc-ref res 'removed-files))))
             (tui-add-err-msg! st (format #f "Rollback failed: ~a" (assoc-ref res 'error))))))
 
-(define (handle-dump-cmd! st arg)
+(define (tui-state->debug-alist st)
+        `((ui-theme . ,(tui-ui-theme st))
+          (cur-endpoint . ,(tui-cur-endpoint st))
+          (cur-model . ,(tui-cur-model st))
+          (cur-api-key . ,(let ((k (tui-cur-api-key st)))
+                            (if (and (string? k) (not (string-null? k)))
+                              "***REDACTED***"
+                              #f)))
+          (cur-journal-path . ,(tui-cur-journal-path st))
+          (session-file . ,(tui-session-file st))
+          (session-prompt-tokens . ,(tui-session-prompt-tokens st))
+          (session-completion-tokens . ,(tui-session-completion-tokens st))
+          (session-estimated-tokens . ,(tui-session-estimated-tokens st))
+          (session-turns . ,(tui-session-turns st))
+          (prompt-mode . ,(tui-prompt-mode st))
+          (input-buffer . ,(tui-input-buffer st))
+          (cursor-pos . ,(tui-cursor-pos st))
+          (scroll-offset . ,(tui-scroll-offset st))
+          (max-scroll-seen . ,(tui-max-scroll-seen st))
+          (status-text . ,(tui-status-text st))
+          (msgsel-index . ,(tui-msgsel-index st))
+          (active-todo-list . ,(tui-active-todo-list st))
+          (agent-running? . ,(tui-agent-running? st))
+          (interrupt-requested? . ,(tui-interrupt-requested? st))
+          (force-stop-requested? . ,(tui-force-stop-requested? st))
+          (context-limit-discovered? . ,(tui-context-limit-discovered? st))))
+
+(define (tui-config->debug-alist cfg)
+        (if (badb-config? cfg)
+          `((model-name . ,(badb-config-model-name cfg))
+            (model-endpoint . ,(badb-config-model-endpoint cfg))
+            (model-api-key . ,(let ((k (badb-config-model-api-key cfg)))
+                                (if (and (string? k) (not (string-null? k)))
+                                  "***REDACTED***"
+                                  #f)))
+            (model-temperature . ,(badb-config-model-temperature cfg))
+            (model-max-tokens . ,(badb-config-model-max-tokens cfg))
+            (journal-path . ,(badb-config-journal-path cfg))
+            (ui-theme . ,(badb-config-ui-theme cfg))
+            (synthesis-model . ,(badb-config-synthesis-model cfg))
+            (source-path . ,(badb-config-source-path cfg))
+            (options . ,(badb-config-options cfg)))
+          #f))
+
+(define (report-dump-result! st label res)
+        (if (eq? (car res) 'ok)
+          (tui-add-sys-msg! st (format #f "~a dumped to ~a" label (cdr res)))
+          (tui-add-err-msg! st (cdr res))))
+
+(define (handle-debug-cmd! st arg)
         (let*
-            ((trimmed (string-trim-both arg))
-             (path
-               (if (string-null? trimmed)
-                 (string-append ".badb/conversation-"
-                                (date->string (current-date 0) "~Y~m~dT~H~M~SZ")
-                                ".txt")
-                 trimmed)))
-          (catch #t
-            (lambda ()
-              (ensure-directory! (dirname path))
-              (call-with-output-file path
-                                     (lambda (port)
-                                       (display (format-conversation-transcript (tui-messages st)) port)))
-              (tui-add-sys-msg! st (format #f "Conversation dumped to ~a" path)))
-            (lambda (key . args)
-              (tui-add-err-msg! st (format #f "Dump failed (~a): ~s" key args))))))
+            ((trimmed (string-trim-both (or arg "")))
+             (space-pos (string-index trimmed #\space))
+             (sub (if space-pos (substring trimmed 0 space-pos) trimmed))
+             (rest-arg (if space-pos (string-trim-both (substring trimmed (+ space-pos 1))) "")))
+          (string-case
+            sub
+            (""
+             (tui-set-active-menu! st
+                                   (make-menu "Debug"
+                                              (debug-menu-items)
+                                              #:back-action
+                                              'back-to-slash)))
+            ("help"
+             (tui-add-sys-msg! st (debug-help-text)))
+            ("dump-chat"
+             (report-dump-result! st "Conversation"
+                                  (dump-chat-transcript! (tui-messages st)
+                                                         format-conversation-transcript
+                                                         rest-arg)))
+            ("dump-trajectory"
+             (report-dump-result! st "Trajectory"
+                                  (dump-raw-trajectory! (tui-llm-history st)
+                                                        rest-arg
+                                                        #:metadata
+                                                        `((model . ,(tui-cur-model st))
+                                                          (endpoint . ,(tui-cur-endpoint st))
+                                                          (turns . ,(tui-session-turns st))))))
+            ("dump-state"
+             (let ((snap (build-full-state-snapshot
+                           #:state-alist (tui-state->debug-alist st)
+                           #:config-alist (tui-config->debug-alist (tui-cfg st))
+                           #:registry (tui-reg st)
+                           #:journal (tui-jrn st)
+                           #:llm-history (tui-llm-history st)
+                           #:messages (tui-messages st))))
+               (report-dump-result! st "Full state" (dump-full-state! snap rest-arg))))
+            ("runtime-info"
+             (tui-add-sys-msg! st (format-guile-runtime-info)))
+            ("gc"
+             (tui-add-sys-msg! st (run-guile-gc!)))
+            ("toggle-log"
+             (tui-add-sys-msg! st (cdr (toggle-debug-logging!))))
+            ("error-log"
+             (let ((n (or (and (not (string-null? rest-arg)) (string->number rest-arg)) 25)))
+               (tui-add-sys-msg! st (read-error-log-tail (default-error-log-path) n))))
+            (else
+              (tui-add-err-msg! st (format #f "Unknown /debug subcommand: ~a\n~a" sub (debug-help-text)))))))
 
 (define (handle-geis-cmd! st arg hooks)
         (let*
@@ -817,6 +899,8 @@
                                                           (tui-cur-model st)
                                                           (tui-cur-endpoint st)
                                                           (tui-policy st))))
+                ((open-debug-menu)
+                  (push-sub! "Debug" (debug-menu-items)))
                 ((open-model-menu)
                   (push-sub! "Model"
                              (build-live-or-recorded-model-menu-items (tui-client st) cfg (tui-cur-model st))))
@@ -880,6 +964,8 @@
                                       (cdr action))))
             ((and (pair? action) (eq? (car action) 'run-command))
               (tui-handle-command! st (cons (cdr action) "") hooks))
+            ((and (pair? action) (eq? (car action) 'debug-action))
+              (handle-debug-cmd! st (cdr action)))
             ((and (pair? action) (eq? (car action) 'prefill-command))
               (tui-prefill-input! st (cdr action)))
             ((and (pair? action) (eq? (car action) 'keymap-bind))
@@ -1816,9 +1902,9 @@
               (set-tui-llm-history! st (list (tui-make-system-turn st)))
               (set-tui-scroll-offset! st 0)
               (set-tui-msgsel-index! st #f)))
-          ("dump" .
+          ("debug" .
            ,(lambda (st arg _hooks)
-              (handle-dump-cmd! st arg)))
+              (handle-debug-cmd! st arg)))
           ("image" .
            ,(lambda (st arg hooks)
               (let ((nref (tui-nref st)))
