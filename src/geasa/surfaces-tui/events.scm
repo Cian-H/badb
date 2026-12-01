@@ -50,6 +50,38 @@
   (and (input-pending?)
        (let ((burst (drain-input-burst!))) (and (pair? burst) (cons ch burst)))))
 
+(define (dismiss-active-overlay! st)
+        "Dismiss the active overlay on ST, popping from the modal stack when on top."
+        (let*
+            ((ov (tui-active-overlay st))
+             (stk (tui-overlay-stack st))
+             (stk-top (overlay-stack-top-modal stk)))
+          (if (and ov (eq? ov stk-top))
+            (tui-pop-modal-overlay! st)
+            (tui-clear-overlay! st))))
+
+(define (dispatch-overlay-key! st ch ov hooks)
+        "Dispatch key CH to active overlay OV on ST, keeping the modal stack in sync."
+        (let*
+            ((stk (tui-overlay-stack st))
+             (stk-top (overlay-stack-top-modal stk))
+             (ctx (make-overlay-key-ctx st hooks)))
+          (if (eq? ov stk-top)
+            (let
+                ((res
+                   (catch #t
+                     (lambda ()
+                       (overlay-stack-handle-key stk ch ctx))
+                     (lambda (k . args)
+                       (tui-add-err-msg! st (format #f "Overlay key error (~a): ~s" k args))
+                       'handled))))
+              (when (eq? (tui-active-overlay st) ov)
+                (set-tui-active-overlay! st (overlay-stack-top-modal stk)))
+              res)
+            (let ((res ((overlay-on-key ov) ov ch ctx)))
+              (when (eq? res 'close) (tui-clear-overlay! st))
+              res))))
+
 (define (make-overlay-key-ctx st hooks)
         (let ((nref (tui-nref st)))
           `((key-up . ,(nref 'KEY_UP))
@@ -64,7 +96,7 @@
                            (tui-apply-menu-selection! st item hooks)))
             (on-close! .
                        ,(lambda ()
-                          (tui-clear-overlay! st))))))
+                          (dismiss-active-overlay! st))))))
 
 (define (mouse-wheel-scroll! st delta)
         "Apply mouse-wheel scroll DELTA to ST. Return #t when the offset changed."
@@ -317,12 +349,11 @@
               (if (or (not ch) (eqv? ch -1))
                 (begin (usleep 20000) 'continue)
                 (let
-                    ((res ((overlay-on-key ov) ov ch (make-overlay-key-ctx st hooks))))
-                  (when (eq? res 'close) (tui-clear-overlay! st))
+                    ((res (dispatch-overlay-key! st ch ov hooks)))
                   (if (eq? res 'pass)
                     'continue
                     'render))))
-            ((eqv? ch 3) (tui-clear-overlay! st) (tui-force-stop-run! st) 'continue)
+            ((eqv? ch 3) (dismiss-active-overlay! st) (tui-force-stop-run! st) 'continue)
             ((eqv? ch 21)
               (let
                   ((trimmed (string-trim-both (tui-steering-buffer st))))

@@ -2962,6 +2962,38 @@
                       "scheme_eval nested call-tool obeys guardrail deny policy"
                       (and (string? denied-res) (string-contains denied-res "guardrail-denied"))))))))
 
+(test-group "running-modal-overlay-dismissal"
+            (let
+                ((st
+                   (make-tui-state #:nref
+                                   (lambda _
+                                     (lambda _
+                                       -1)))))
+              (tui-open-agent-monitor-modal! st)
+              (test-assert
+                "agent monitor pushed onto modal stack"
+                (modal-overlay? (overlay-stack-top-modal (tui-overlay-stack st))))
+              (test-assert "agent monitor is active overlay"
+                           (eq? (tui-active-overlay st) (overlay-stack-top-modal (tui-overlay-stack st))))
+              ((@@ (geasa surfaces-tui events) handle-running-key!)
+               st
+               (char->integer #\q)
+               '())
+              (test-equal "q while running clears active overlay" #f (tui-active-overlay st))
+              (test-equal "q while running pops modal stack"
+                          #f
+                          (overlay-stack-top-modal (tui-overlay-stack st)))
+              (tui-open-agent-monitor-modal! st)
+              ((@@ (geasa surfaces-tui events) handle-running-key!) st 3 '())
+              (test-equal
+                "Ctrl+C while running clears active overlay"
+                #f
+                (tui-active-overlay st))
+              (test-equal
+                "Ctrl+C while running pops modal stack"
+                #f
+                (overlay-stack-top-modal (tui-overlay-stack st)))))
+
 (spec-end)
 
 (spec-exit)

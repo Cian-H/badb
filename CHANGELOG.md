@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.01.1] - 2026-12-01
+## [2026.12.01.2] - 2026-12-01
 
 ### Bug Fixes
 
@@ -39,6 +39,7 @@ All notable changes to `badb` will be documented in this file.
 - *(surfaces-tui)* Wire guardrail policy into scheme_eval and decompose UI hotspots
 - *(runtimes-workflows)* Enforce wall-clock #:timeout in execute-sema-workflow
 - *(providers-model)* Re-export anthropic extractors in plugin module
+- *(runtimes-react)* Prevent recursive offloading of ctx_search and read_file
 
 ### CI
 
