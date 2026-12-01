@@ -24,6 +24,8 @@
                #:use-module
                (geasa agents-coordination plugin)
                #:use-module
+               (geasa agents-subagent plugin)
+               #:use-module
                (geasa policies-guardrail plugin)
                #:use-module
                (geasa runtimes-context plugin)
@@ -1027,7 +1029,11 @@
 (define (tui-open-agent-monitor-modal! st)
         "Open the /agents live subagent mission control overlay."
         (tui-push-modal-overlay! st
-                                 (make-agent-monitor-overlay #:list-agents
+                                 (make-agent-monitor-overlay #:steer-agent!
+                                                             subagent-steer-by-id!
+                                                             #:stop-agent!
+                                                             subagent-cancel-by-id!
+                                                             #:list-agents
                                                              (lambda ()
                                                                (map
                                                                  (lambda (lnk)

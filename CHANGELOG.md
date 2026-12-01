@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.01.5] - 2026-12-01
+## [2026.12.01.6] - 2026-12-01
 
 ### Bug Fixes
 
@@ -90,6 +90,7 @@ All notable changes to `badb` will be documented in this file.
 - *(mcp)* Add MCP 2026-07-28 Streamable HTTP, OAuth 2.1 PKCE, and server primitives
 - *(providers-model)* Fix(providers-model): parse and validate curl stream response headers
 - *(surfaces-acp)* Add session/steer notification to inject steering messages
+- *(agents-subagent)* Add live subagent registry with id-based steer and cancel
 
 ### Miscellaneous Tasks
 

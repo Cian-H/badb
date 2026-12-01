@@ -3032,6 +3032,31 @@
               (tui-pop-modal-overlay! st)
               (unregister-subagent-link! cid)))
 
+(test-group
+  "agent-monitor-steer-and-stop-wiring"
+  (let* ((st
+           (make-tui-state #:nref
+                           (lambda _
+                             (lambda _
+                               -1))))
+         (ms-user (@@ (geasa surfaces-overlay plugin) modal-state-user))
+         (steer-fn
+           (@@ (geasa surfaces-agent-monitor plugin) agent-monitor-steer-agent-fn))
+         (stop-fn
+           (@@ (geasa surfaces-agent-monitor plugin) agent-monitor-stop-agent-fn)))
+    (tui-open-agent-monitor-modal! st)
+    (let* ((ov (tui-active-overlay st))
+           (st-mon (ms-user (overlay-data ov)))
+           (steer (steer-fn st-mon))
+           (stop (stop-fn st-mon)))
+      (test-assert "agent monitor has steer callback" (procedure? steer))
+      (test-assert "agent monitor has stop callback" (procedure? stop))
+      (test-equal "steer ignores ids that are not live"
+                  #f
+                  (steer "spec-monitor-missing-sub" "focus elsewhere"))
+      (test-equal "stop ignores ids that are not live" #f (stop "spec-monitor-missing-sub")))
+    (tui-pop-modal-overlay! st)))
+
 (spec-end)
 
 (spec-exit)
