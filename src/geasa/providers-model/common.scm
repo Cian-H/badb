@@ -31,7 +31,9 @@
                                         normalize-messages
                                         parse-sse-line
                                         sse-event-generator
-                                        read-sse-events))
+                                        read-sse-events
+                                        structured-payload?
+                                        decode-structured-payload))
 
 ;;;
 ;;; Client Record Type
@@ -475,4 +477,54 @@ endpoint that ignored stream:true)."
                       (if (and (pair? obj) (json-ref obj "choices"))
                         obj
                         (loop))))
-                  (else (loop))))))))
+                  (else (loop))))))))(define (structured-payload? val)
+                                             "Return #t when VAL is a structured JSON payload (decoded object or
+array) rather than a scalar — e.g. OpenAI-style content-block vectors or
+GLM-style thinking-trace arrays."
+                                             (or (vector? val) (pair? val)))
+
+(define
+  (decode-structured-payload val . mode-args)
+  "Decode a structured JSON payload VAL (vector of blocks or trace
+objects) into (values text reasoning): strings reached under text/content
+fields accumulate as text; strings under thinking/reasoning fields as
+reasoning. Covers OpenAI-style content blocks ({type: text/thinking}), GLM
+thinking traces ([{closed: ..., thinking: [{text: ...}]}]), and plain
+string arrays. MODE-ARGS seeds the context for bare strings: 'thinking
+routes them to reasoning (reasoning_content payloads), anything else to
+text."
+  (let ((texts '()) (thinks '()))
+    (let visit
+      ((v val)
+       (mode
+         (if
+             (and (pair? mode-args) (eq? (car mode-args) 'thinking))
+           'thinking
+           'content)))
+      (cond
+        ((string? v)
+          (if (eq? mode 'thinking)
+            (set! thinks (cons v thinks))
+            (set! texts (cons v texts))))
+        ((vector? v)
+          (let ((n (vector-length v)))
+            (let next
+              ((i 0))
+              (when (< i n)
+                (visit (vector-ref v i) mode)
+                (next (+ i 1))))))
+        ((pair? v)
+          (let
+              ((think
+                 (or (json-ref v "thinking")
+                     (json-ref v "reasoning")
+                     (json-ref v "reasoning_content"))))
+            (if think
+              (visit think 'thinking)
+              (let
+                  ((text (or (json-ref v "text") (json-ref v "content"))))
+                (if text
+                  (visit text mode)
+                  #f)))))))
+    (values (apply string-append (reverse texts))
+            (apply string-append (reverse thinks)))))

@@ -63,7 +63,9 @@
                                          model-entry-context-limit
                                          parse-models-context-limits
                                          fetch-model-context-limit
-                                         valid-endpoint-uri?))
+                                         valid-endpoint-uri?
+                                         clean-json-string
+                                         extract-finish-reason))
 
 ;;;
 ;;; Chat Request Formatting
@@ -266,7 +268,9 @@ Returns the string delta, or #f if no content is found."
           (and (pair? item) (cdr item))))
 
 (define (clean-json-string val)
-        "Convert JSON string value to string or #f (treating null/nil as #f)."
+        "Convert JSON string value to string or #f (treating null/nil as #f);
+structured (object/array) values decode to #f rather than being serialized
+as raw alists."
         (cond
           ((or (not val)
                (null? val)
@@ -275,25 +279,50 @@ Returns the string delta, or #f if no content is found."
                (and (keyword? val) (string=? (symbol->string (keyword->symbol val)) "null")))
             #f)
           ((string? val)
-            (if (or (string=? val "null") (string=? val ":null"))
+            (if
+                (or (string=? val "null") (string=? val ":null"))
               #f
               val))
-          (else (format #f "~a" val))))
+          (else
+            (if (structured-payload? val)
+              #f
+              (format #f "~a" val)))))
 
 (define (extract-openai-content obj)
-        "Extract content from OpenAI-format choices array."
+        "Extract content from OpenAI-format choices array. Structured
+(block-array) message content decodes to its text blocks."
         (let ((choices (json-ref obj "choices")))
           (and (vector? choices)
                (> (vector-length choices) 0)
-               (let* ((c0 (vector-ref choices 0))
-                      (msg (json-ref c0 "message")))
+               (let*
+                   ((c0 (vector-ref choices 0)) (msg (json-ref c0 "message")))
                  (or
                    (and (pair? msg)
                         (let ((c (json-ref msg "content")))
-                          (if (or (not c) (eq? c 'null) (null? c) (and (string? c) (string-null? c)))
-                            (or (json-ref msg "reasoning_content") (json-ref msg "reasoning") c)
-                            c)))
+                          (cond
+                            ((structured-payload? c)
+                              (call-with-values
+                                (lambda ()
+                                  (decode-structured-payload c))
+                                (lambda (text think)
+                                  (if
+                                      (and (string-null? text) (non-empty-string? think))
+                                    think
+                                    text))))
+                            ((or (not c) (eq? c 'null) (null? c) (and (string? c) (string-null? c)))
+                              (or (json-ref msg "reasoning_content") (json-ref msg "reasoning") c))
+                            (else c))))
                    (json-ref c0 "text"))))))
+
+(define (extract-finish-reason obj)
+        "Extract the finish_reason string from an OpenAI-format choice
+payload (\"stop\", \"length\", \"content_filter\", ...), or #f when absent."
+        (let*
+            ((choices (json-ref obj "choices"))
+             (c0
+               (and (vector? choices) (> (vector-length choices) 0) (vector-ref choices 0)))
+             (reason (and (pair? c0) (json-ref c0 "finish_reason"))))
+          (and (string? reason) (not (string-null? reason)) reason)))
 
 (define (extract-ollama-content obj)
         "Extract content from Ollama-format message payload."
@@ -915,8 +944,11 @@ Returns the response content text string, or parsed JSON alist if raw? is #t."
                 (retry-delay-sec #f))
   "Initiate a streaming chat request, calling (CHUNK-CALLBACK payload type)
 as SSE chunks arrive. PAYLOAD is a text delta string with TYPE 'content or
-'thought, or a raw streamed tool-call fragment alist with TYPE 'tool-call
-(assemble fragments with merge-tool-call-fragment / finalize-tool-call-fragments).
+'thought, a raw streamed tool-call fragment alist with TYPE 'tool-call
+(assemble fragments with merge-tool-call-fragment / finalize-tool-call-fragments),
+or a finish_reason string with TYPE 'finish when the response ends
+abnormally (length, content_filter, ...). Structured (block-array)
+content/reasoning deltas are decoded to text before delivery.
 Returns 'done or 'eof."
   (let*
       ((endpoint (model-client-endpoint client))
@@ -987,7 +1019,7 @@ Returns 'done or 'eof."
                                       (lambda (chunk)
                                         (let
                                             ((stop? #f) (fragments (extract-tool-call-deltas chunk)))
-                                          (if (pair? fragments)
+                                          (when (pair? fragments)
                                             (for-each
                                               (lambda (frag)
                                                 (unless stop?
@@ -999,10 +1031,11 @@ Returns 'done or 'eof."
                                                            (lambda _
                                                              #f))))
                                                     (when (eq? res 'stop) (set! stop? #t)))))
-                                              fragments)
-                                            (let ((item (extract-chat-delta-item chunk)))
-                                              (when
-                                                  (and (pair? item) (string? (cdr item)) (not (string-null? (cdr item))))
+                                              fragments))
+                                          (let
+                                              ((item (and (not (pair? fragments)) (extract-chat-delta-item chunk))))
+                                            (cond
+                                              ((and (pair? item) (string? (cdr item)) (not (string-null? (cdr item))))
                                                 (let
                                                     ((res
                                                        (catch #t
@@ -1010,7 +1043,43 @@ Returns 'done or 'eof."
                                                            (chunk-callback (cdr item) (car item)))
                                                          (lambda _
                                                            (chunk-callback (cdr item))))))
-                                                  (when (eq? res 'stop) (set! stop? #t))))))
+                                                  (when (eq? res 'stop) (set! stop? #t))))
+                                              ((and (pair? item) (structured-payload? (cdr item)))
+                                                (call-with-values
+                                                  (lambda ()
+                                                    (decode-structured-payload (cdr item)
+                                                                               (if (eq? (car item) 'thought)
+                                                                                 'thinking
+                                                                                 'content)))
+                                                  (lambda (text think)
+                                                    (when (non-empty-string? think)
+                                                      (let
+                                                          ((res
+                                                             (catch #t
+                                                               (lambda ()
+                                                                 (chunk-callback think 'thought))
+                                                               (lambda _
+                                                                 #f))))
+                                                        (when (eq? res 'stop) (set! stop? #t))))
+                                                    (when (non-empty-string? text)
+                                                      (let
+                                                          ((res
+                                                             (catch #t
+                                                               (lambda ()
+                                                                 (chunk-callback text 'content))
+                                                               (lambda _
+                                                                 #f))))
+                                                        (when (eq? res 'stop) (set! stop? #t)))))))))
+                                          (let ((finish (extract-finish-reason chunk)))
+                                            (when (and finish (not (string=? finish "stop")))
+                                              (let
+                                                  ((res
+                                                     (catch #t
+                                                       (lambda ()
+                                                         (chunk-callback finish 'finish))
+                                                       (lambda _
+                                                         #f))))
+                                                (when (eq? res 'stop) (set! stop? #t)))))
                                           (if stop?
                                             'stop
                                             #f)))))

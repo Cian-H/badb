@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.01.6] - 2026-12-01
+## [2026.12.01.7] - 2026-12-01
 
 ### Bug Fixes
 
@@ -91,6 +91,7 @@ All notable changes to `badb` will be documented in this file.
 - *(providers-model)* Fix(providers-model): parse and validate curl stream response headers
 - *(surfaces-acp)* Add session/steer notification to inject steering messages
 - *(agents-subagent)* Add live subagent registry with id-based steer and cancel
+- *(surfaces-tui)* Wire agent monitor steer and force-stop to live subagents
 
 ### Miscellaneous Tasks
 

@@ -1824,5 +1824,86 @@ data: [DONE]
                               #:max-retries
                               0))))
 
+(test-group "structured-payloads"
+            (let
+                ((blocks
+                   (json-string->scm
+                     "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"THINK\"},{\"type\":\"text\",\"text\":\"ANSWER\"}]}}]}"))
+                 (trace
+                   (json-string->scm "[{\"closed\":true,\"thinking\":[{\"text\":\"TRACE\"}]}]")))
+              (test-assert
+                "structured-payload? matches decoded arrays"
+                (structured-payload? trace))
+              (test-assert
+                "structured-payload? rejects plain strings"
+                (not (structured-payload? "plain")))
+              (call-with-values
+                (lambda ()
+                  (decode-structured-payload trace))
+                (lambda (text think)
+                  (test-equal "GLM-style trace decodes to reasoning" "TRACE" think)
+                  (test-equal "GLM-style trace yields no content" "" text)))
+              (test-equal
+                "extract-chat-content decodes block-array content"
+                "ANSWER"
+                (extract-chat-content blocks))
+              (test-equal
+                "clean-json-string refuses structured values"
+                #f
+                (clean-json-string trace))
+              (test-equal "extract-finish-reason reads length"
+                          "length"
+                          (extract-finish-reason
+                            (json-string->scm "{\"choices\":[{\"finish_reason\":\"length\"}]}")))
+              (test-equal
+                "extract-finish-reason returns #f when absent"
+                #f
+                (extract-finish-reason
+                  (json-string->scm "{\"choices\":[{\"delta\":{\"content\":\"x\"}}]}")))))
+
+(test-group "model-stream-structured"
+            (let*
+                ((client
+                   (make-model-client #:endpoint
+                                      "http://test-server/v1/chat/completions"
+                                      #:api-key
+                                      "test-stream-key"
+                                      #:model
+                                      "stream-model"))
+                 (stream-data
+                   (string-append
+                     "data: {\"choices\": [{\"delta\": {\"content\": \"Hello \"}}]}\n\n"
+                     "data: {\"choices\": [{\"delta\": {\"content\": [{\"type\": \"text\", \"text\": \"world\"}]}}]}\n\n"
+                     "data: {\"choices\": [{\"delta\": {\"reasoning_content\": [{\"closed\": true, \"thinking\": [{\"text\": \"THINK\"}]}]}}]}\n\n"
+                     "data: {\"choices\": [{\"delta\": {}, \"finish_reason\": \"length\"}]}\n\n"
+                     "data: [DONE]\n"))
+                 (mock-poster
+                   (lambda*
+                     (uri #:key (body #f) (headers '()) (streaming? #f))
+                     (values
+                       (build-response #:code 200 #:headers '((content-type text/event-stream)))
+                       (open-input-string stream-data))))
+                 (events '())
+                 (final-status
+                   (model-stream client
+                                 "test"
+                                 (lambda (payload . type-args)
+                                   (set! events
+                                         (cons
+                                           (cons payload
+                                                 (if (pair? type-args)
+                                                   (car type-args)
+                                                   'content))
+                                           events)))
+                                 #:http-poster
+                                 mock-poster)))
+              (test-equal "structured stream returns 'done" 'done final-status)
+              (test-equal
+                "structured deltas decode and finish_reason surfaces"
+                '(("Hello " . content) ("world" . content)
+                  ("THINK" . thought)
+                  ("length" . finish))
+                (reverse events))))
+
 (spec-end)
 (spec-exit)

@@ -75,4 +75,8 @@
                  make-mistral-client
                  make-anthropic-client
                  make-provider-client
+                 structured-payload?
+                 decode-structured-payload
+                 clean-json-string
+                 extract-finish-reason
                  known-provider-profiles))
