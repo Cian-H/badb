@@ -11,6 +11,8 @@
                #:use-module
                (web response)
                #:use-module
+               (web http)
+               #:use-module
                (ice-9 format)
                #:use-module
                (ice-9 popen)
@@ -105,6 +107,16 @@ and return (values response body-text)."
                (status-code (or (string->number (string-trim-both code-str)) 200)))
           (values (build-response #:code status-code) body-text)))
 
+(define (safe-parse-header name val)
+        "Parse HTTP header NAME with string VAL using (web http), returning
+(NAME . parsed-val) when valid or #f if parsing or validation fails."
+        (catch #t
+          (lambda ()
+            (let ((parsed (parse-header name val)))
+              (and (valid-header? name parsed) (cons name parsed))))
+          (lambda _
+            #f)))
+
 (define (read-curl-stream-response-headers port)
         "Read HTTP status line and response headers from a curl -i stream PORT,
 skipping any 100 Continue preamble. Returns (values status-code headers-alist)."
@@ -124,7 +136,11 @@ skipping any 100 Continue preamble. Returns (values status-code headers-alist)."
                         (or (eof-object? line) (string-null? (string-trim-right line #\return)))
                       (if (= code 100)
                         (read-block)
-                        (values code (reverse hdrs)))
+                        (values code
+                                (filter-map
+                                  (lambda (header)
+                                    (safe-parse-header (car header) (cdr header)))
+                                  (reverse hdrs))))
                       (let*
                           ((h (string-trim-right line #\return)) (colon (string-index h #\:)))
                         (if colon

@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.11.30.9] - 2026-11-30
+## [2026.12.01] - 2026-12-01
 
 ### Bug Fixes
 
@@ -123,6 +123,7 @@ All notable changes to `badb` will be documented in this file.
 - *(runtimes-editor)* Set EDITOR in spec so it passes in clean env
 - *(geasa)* Enforce spec-exit gates and update adversarial surface suite
 - *(e2e)* Add CLI edge-case assertions and TUI scenarios 14-16
+- *(e2e)* Convert TUI scenarios to grouped Guile SRFI-64 suite
 
 ## [0.144.9] - 2026-11-16
 
