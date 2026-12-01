@@ -397,6 +397,25 @@
                            (steering-has-interrupt? (acp-session-steering session)))
               (system* "rm" "-rf" tmp-dir)))
 
+(test-group "acp-session-steering"
+            (let*
+                ((tmp-dir (mkdtemp "/tmp/badb-acp-steer-XXXXXX"))
+                 (server (make-acp-server #:client (acp-mock-client) #:workspace tmp-dir))
+                 (session (acp-new-session server #:cwd tmp-dir))
+                 (drain! (@@ (geasa runtimes-react plugin) steering-drain!)))
+              (acp-handle-notification server
+                                       "session/steer"
+                                       `((sessionId . ,(acp-session-id session)) (message . "focus on tests")))
+              (test-equal
+                "session/steer queues the message as a string"
+                '("focus on tests")
+                (drain! (acp-session-steering session)))
+              (test-assert "empty steer message is rejected"
+                           (not (acp-steer-session! server session "")))
+              (test-assert "unknown session steer is rejected"
+                           (not (acp-steer-session! server #f "hi")))
+              (system* "rm" "-rf" tmp-dir)))
+
 ;;;
 ;;; 9. Serving over stdio
 

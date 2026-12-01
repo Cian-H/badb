@@ -26,7 +26,8 @@
                #:use-module
                (srfi srfi-9)
                #:export
-               (<acp-client> make-acp-client
+               (<acp-client> acp-client-steer!
+                             make-acp-client
                              acp-client?
                              acp-client-in-port
                              acp-client-out-port
@@ -558,6 +559,17 @@ status, stop-reason, content, thoughts, tool-calls, and session-id."
       ((sid (or session-id (acp-client-session-id client))))
     (when (string? sid)
       (acp-client-notify! client "session/cancel" `((sessionId . ,sid))))))
+
+(define*
+  (acp-client-steer! client message #:optional (session-id #f))
+  "Send a session/steer notification asking the server to inject MESSAGE as a
+user turn at the next iteration boundary of SESSION-ID (or the active session)."
+  (let
+      ((sid (or session-id (acp-client-session-id client))))
+    (when (and (string? sid) (string? message))
+      (acp-client-notify! client
+                          "session/steer"
+                          `((sessionId . ,sid) (message . ,message))))))
 
 (define*
   (acp-client-set-mode! client mode-id #:optional (session-id #f))

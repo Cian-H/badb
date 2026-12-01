@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.01.3] - 2026-12-01
+## [2026.12.01.4] - 2026-12-01
 
 ### Bug Fixes
 
@@ -42,6 +42,7 @@ All notable changes to `badb` will be documented in this file.
 - *(runtimes-react)* Prevent recursive offloading of ctx_search and read_file
 - *(surfaces-tui)* Pop modal overlay stack when dismissing overlays mid-run
 - *(agents-subagent)* Default subagent parent-id to current harness id
+- *(surfaces-tui)* Wire agent monitor event tailing to harness event bus
 
 ### CI
 

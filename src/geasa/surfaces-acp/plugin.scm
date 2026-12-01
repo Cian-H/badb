@@ -85,7 +85,8 @@
                              acp-client-cancel!
                              acp-client-close!)
                #:export
-               (<acp-server> <acp-session>
+               (<acp-server> acp-steer-session!
+                             <acp-session>
                              make-acp-server
                              acp-server?
                              acp-server-sessions
@@ -836,6 +837,16 @@ A missing or unanswered request denies the call: the gate fails closed."
                 (acp-error-frame id -32602 (format #f "unknown mode: ~a" mode))))
             (acp-error-frame id -32602 (format #f "unknown session: ~a" session-id)))))
 
+(define
+  (acp-steer-session! server session message)
+  "Queue MESSAGE as a user steering turn for SESSION; #t when queued."
+  (let
+      ((queue (and session (acp-session-steering session))))
+    (if
+        (and (steering-queue? queue) (string? message) (not (string-null? message)))
+      (begin (steering-push! queue message) #t)
+      #f)))
+
 (define (acp-cancel-frame server id params)
         "Build the session/cancel response frame for request ID."
         (let* ((session-id (prop-ref params "sessionId"))
@@ -866,14 +877,21 @@ A missing or unanswered request denies the call: the gate fails closed."
           (else
             (acp-error-frame id -32601 (format #f "unknown method: ~a" method)))))
 
-(define (acp-handle-notification server method params)
-        "Handle a client notification; returns #f because notifications carry no reply."
-        (cond
-          ((string=? method "session/cancel")
-            (let* ((session-id (prop-ref params "sessionId"))
-                   (session (acp-session-find server session-id)))
-              (acp-cancel-session! server session)))
-          (else #f)))
+(define
+  (acp-handle-notification server method params)
+  "Handle a client notification; returns #f because notifications carry no reply."
+  (cond
+    ((string=? method "session/cancel")
+      (let*
+          ((session-id (prop-ref params "sessionId"))
+           (session (acp-session-find server session-id)))
+        (acp-cancel-session! server session)))
+    ((string=? method "session/steer")
+      (let*
+          ((session-id (prop-ref params "sessionId"))
+           (session (acp-session-find server session-id)))
+        (acp-steer-session! server session (prop-ref params "message"))))
+    (else #f)))
 
 (define (acp-handle-message server message)
         "Handle one decoded JSON-RPC MESSAGE; return a response frame or #f."
