@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.01.2] - 2026-12-01
+## [2026.12.01.3] - 2026-12-01
 
 ### Bug Fixes
 
@@ -40,6 +40,7 @@ All notable changes to `badb` will be documented in this file.
 - *(runtimes-workflows)* Enforce wall-clock #:timeout in execute-sema-workflow
 - *(providers-model)* Re-export anthropic extractors in plugin module
 - *(runtimes-react)* Prevent recursive offloading of ctx_search and read_file
+- *(surfaces-tui)* Pop modal overlay stack when dismissing overlays mid-run
 
 ### CI
 

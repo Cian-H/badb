@@ -1961,7 +1961,7 @@ and merge results."
                 (on-update #f)
                 (remote #f)
                 (system-prompt #f)
-                (parent-id #f)
+                (parent-id (current-harness-id))
                 (event-bus #f)
                 (journal-dir ".badb/journal/subagents"))
   "Execute a full badb sub-agent over ACP. When WORKTREE-ISOLATED? is true,
