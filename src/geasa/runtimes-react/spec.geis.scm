@@ -892,10 +892,32 @@
                    (offload-tool-result! "/tmp/badb-react-offload-test" "test" large-content 3000)))
               (test-equal "large result unchanged when below threshold" large-content result))
             (let*
-                ((virt (string-append (make-string 2500 #\a)
-                                      "\n[Output virtualized by context-mode bash hook. Use ctx_search(...)]"))
+                ((virt
+                   (string-append (make-string 2500 #\a)
+                                  "\n[Output virtualized by context-mode bash hook. Use ctx_search(...)]"))
                  (result (offload-tool-result! "/tmp/badb-react-offload-test" "bash" virt 2000)))
-              (test-equal "ctx-virtualized bash output is not offloaded again" virt result)))
+              (test-equal "ctx-virtualized bash output is not offloaded again" virt result))
+            (let*
+                ((large-ctx (make-string 2500 #\c))
+                 (res-ctx
+                   (offload-tool-result!
+                     "/tmp/badb-react-offload-test"
+                     "ctx_search"
+                     large-ctx
+                     2000))
+                 (res-read
+                   (offload-tool-result! "/tmp/badb-react-offload-test" "read_file" large-ctx 2000))
+                 (ptr-virt
+                   (string-append (make-string 2500 #\d)
+                                  "\n[Output virtualized to .badb/ctx/foo.txt (2500 bytes). Query via ctx_search]"))
+                 (res-ptr
+                   (offload-tool-result! "/tmp/badb-react-offload-test" "bash" ptr-virt 2000)))
+              (test-equal "ctx_search output is not offloaded" large-ctx res-ctx)
+              (test-equal "read_file output is not offloaded" large-ctx res-read)
+              (test-equal
+                "already-virtualized offload pointer is not offloaded again"
+                ptr-virt
+                res-ptr)))
 
 (test-group "react-recitation"
             (let*

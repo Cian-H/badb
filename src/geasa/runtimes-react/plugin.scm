@@ -725,8 +725,14 @@ repeated COUNT times within WINDOW observed calls."
 ;; once it has already virtualized an oversized bash result into the ctx index.
 (define %ctx-virtualized-marker "[Output virtualized by context-mode bash hook.")
 
-(define* (offload-tool-result! dir tc-name content-str threshold #:key (offload-hook #f))
-         "When content-str length exceeds threshold and dir is non-#f:
+(define %offload-exempt-tools
+        '("ctx_search" "ctx_stats" "ctx_index" "read_file"))
+
+(define %ctx-offload-pointer-marker "[Output virtualized to ")
+
+(define*
+  (offload-tool-result! dir tc-name content-str threshold #:key (offload-hook #f))
+  "When content-str length exceeds threshold and dir is non-#f:
 ensure dir exists (mkdir unless present), write the FULL raw content
 to dir/<sanitized-tc-name>-<microsecond-stamp>.txt, return first 800 chars +
 pointer line: [<N> chars elided. Full output offloaded to '<file>' —
@@ -734,36 +740,52 @@ re-read via read_file with (path <file>, offset 0, limit <lines>) as needed] +
 last 400 chars. At/below threshold, dir #f, or any filesystem error:
 return content-str unchanged (fail-open). If OFFLOAD-HOOK is given, invoke
 (offload-hook filename tc-name content-str) and use returned string as pointer line."
-         (if (and dir
-                  (string? dir)
-                  (not (string-null? dir))
-                  content-str
-                  (string? content-str)
-                  (> (string-length content-str) threshold)
-                  ;; Already virtualized by the context-mode bash hook: do not
-                  ;; offload the summary again (it would duplicate/mask the index).
-                  (not (string-contains content-str %ctx-virtualized-marker)))
-           (catch #t
-             (lambda ()
-               (unless (file-exists? dir) (mkdir dir))
-               (let* ((sanitized-name (string-map (lambda (c) (if (or (char=? c #\/) (char=? c #\\)) #\_ c)) tc-name))
-                      (stamp (uuid->string (generate-uuid 'uuidv4)))
-                      (filename (string-append dir "/" sanitized-name "-" stamp ".txt"))
-                      (first-part (substring content-str 0 (min 800 (string-length content-str))))
-                      (last-part (substring content-str (max 0 (- (string-length content-str) 400))))
-                      (elided-chars (- (string-length content-str) 800 400))
-                      (hook-hint (and (procedure? offload-hook)
-                                      (catch #t
-                                        (lambda () (offload-hook filename tc-name content-str))
-                                        (lambda _ #f))))
-                      (pointer-line (or (and (string? hook-hint) hook-hint)
-                                        (format #f "[~a chars elided. Full output offloaded to '~a' — re-read via read_file with (path <file>, offset 0, limit <lines>) as needed]" elided-chars filename))))
-                 (call-with-output-file filename
-                                        (lambda (port) (display content-str port)))
-                 (string-append first-part pointer-line last-part)))
-             (lambda (key . args)
-               content-str))
-           content-str))
+  (if
+      (and dir
+           (string? dir)
+           (not (string-null? dir))
+           content-str
+           (string? content-str)
+           (> (string-length content-str) threshold)
+           (not (member tc-name %offload-exempt-tools))
+           (not (string-contains content-str %ctx-virtualized-marker))
+           (not (string-contains content-str %ctx-offload-pointer-marker)))
+    (catch #t
+      (lambda ()
+        (unless (file-exists? dir) (mkdir dir))
+        (let*
+            ((sanitized-name
+               (string-map
+                 (lambda (c)
+                   (if (or (char=? c #\/) (char=? c #\\))
+                     #\_
+                     c))
+                 tc-name))
+             (stamp (uuid->string (generate-uuid 'uuidv4)))
+             (filename (string-append dir "/" sanitized-name "-" stamp ".txt"))
+             (first-part (substring content-str 0 (min 800 (string-length content-str))))
+             (last-part (substring content-str (max 0 (- (string-length content-str) 400))))
+             (elided-chars (- (string-length content-str) 800 400))
+             (hook-hint
+               (and (procedure? offload-hook)
+                    (catch #t
+                      (lambda ()
+                        (offload-hook filename tc-name content-str))
+                      (lambda _
+                        #f))))
+             (pointer-line
+               (or (and (string? hook-hint) hook-hint)
+                   (format #f
+                           "[~a chars elided. Full output offloaded to '~a' — re-read via read_file with (path <file>, offset 0, limit <lines>) as needed]"
+                           elided-chars
+                           filename))))
+          (call-with-output-file filename
+                                 (lambda (port)
+                                   (display content-str port)))
+          (string-append first-part pointer-line last-part)))
+      (lambda (key . args)
+        content-str))
+    content-str))
 
 ;;;
 ;;; ReAct Session Record
