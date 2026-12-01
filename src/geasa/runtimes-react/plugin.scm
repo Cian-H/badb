@@ -364,12 +364,16 @@ chunk - guarded, so a throwing ON-DELTA never aborts the stream. Return
 (values content reasoning tool-calls) in the same shapes as the
 non-streaming path (finalize-tool-call-fragments matches
 parse-single-tool-call). When the endpoint ignored streaming and
-delivered nothing, fall back to a single model-complete call."
+delivered nothing, fall back to a single model-complete call. Structured
+(block-array/trace) content and reasoning decode to text, and a non-stop
+finish_reason annotates truncated content so the cut is visible instead
+of silent."
   (let
       ((content-chunks '()) (reasoning-chunks '())
        (frag-acc #f)
        (complete-result #f)
-       (interrupted? #f))
+       (interrupted? #f)
+       (finish-reason #f))
     (model-stream client
                   messages
                   (lambda (payload . type-opt)
@@ -389,9 +393,14 @@ delivered nothing, fall back to a single model-complete call."
                             ((content)
                               (when (string? payload) (set! content-chunks (cons payload content-chunks))))
                             ((tool-call) (set! frag-acc (merge-tool-call-fragment frag-acc payload)))
+                            ((finish)
+                              (when
+                                  (and (string? payload) (not (string-null? payload)))
+                                (set! finish-reason payload)))
                             ((complete-json)
                               (let ((usage (extract-usage payload)))
                                 (when (and usage (procedure? on-delta)) (ignore-errors (on-delta usage 'usage))))
+                              (let ((fr (extract-finish-reason payload))) (when fr (set! finish-reason fr)))
                               (receive (c r)
                                        (determine-step-content payload)
                                        (set! complete-result (list c r (parse-tool-calls payload c)))))
@@ -420,13 +429,26 @@ delivered nothing, fall back to a single model-complete call."
                   temperature
                   #:tool-choice
                   tool-choice)
-    (let
+    (let*
         ((content (string-concatenate (reverse content-chunks)))
-         (reasoning (string-concatenate (reverse reasoning-chunks))))
+         (reasoning (string-concatenate (reverse reasoning-chunks)))
+         (annotate-truncated
+           (lambda (c)
+             (if
+                 (and finish-reason
+                      (not (string=? finish-reason "stop"))
+                      (not (string=? finish-reason "tool_calls"))
+                      (non-empty-string? c))
+               (string-append c
+                              "\n\n[Response truncated by the endpoint (finish_reason: "
+                              finish-reason
+                              "). Type 'Continue' to resume.]")
+               c))))
       (if interrupted?
         (values content reasoning '())
         (if complete-result
-          (apply values complete-result)
+          (apply values
+                 (cons (annotate-truncated (car complete-result)) (cdr complete-result)))
           (if
               (and (string-null? (string-trim-both content))
                    (string-null? (string-trim-both reasoning))
@@ -447,9 +469,12 @@ delivered nothing, fall back to a single model-complete call."
                                    #t)))
               (let ((usage (extract-usage raw-resp)))
                 (when (and usage (procedure? on-delta)) (ignore-errors (on-delta usage 'usage))))
+              (let ((fr (extract-finish-reason raw-resp))) (when fr (set! finish-reason fr)))
               (receive (fb-content fb-reasoning)
                        (determine-step-content raw-resp)
-                       (values fb-content fb-reasoning (parse-tool-calls raw-resp fb-content))))
+                       (values (annotate-truncated fb-content)
+                               fb-reasoning
+                               (parse-tool-calls raw-resp fb-content))))
             (let
                 ((native-calls (finalize-tool-call-fragments frag-acc))
                  (final-content
@@ -457,7 +482,7 @@ delivered nothing, fall back to a single model-complete call."
                      ((not (string-null? (string-trim-both content))) content)
                      ((non-empty-string? reasoning) (reasoning-fallback-content reasoning))
                      (else ""))))
-              (values final-content
+              (values (annotate-truncated final-content)
                       reasoning
                       (if (pair? native-calls)
                         native-calls
@@ -1163,30 +1188,55 @@ and pure keyword style: (make-react-session #:client client #:messages ... #:reg
 ;;;
 (define (determine-step-content raw-resp)
         "Extract normalized content and reasoning trace from model RAW-RESP.
-Returns (values content reasoning)."
+Returns (values content reasoning). Structured content/reasoning payloads
+(OpenAI-style block arrays, GLM-style thinking traces) decode to text
+instead of being dropped or serialized as raw alists."
         (let*
             ((choices (json-ref raw-resp "choices"))
              (c0
                (and (vector? choices) (> (vector-length choices) 0) (vector-ref choices 0)))
              (orig-msg (and (pair? c0) (json-ref c0 "message")))
-             (reasoning
+             (raw-reasoning
                (and (pair? orig-msg)
                     (or (json-ref orig-msg "reasoning_content") (json-ref orig-msg "reasoning"))))
-             (raw-content (extract-chat-content raw-resp))
-             (orig-content (and (pair? orig-msg) (json-ref orig-msg "content")))
-             (content
+             (reasoning
                (cond
-                 ((and (string? orig-content)
-                       (not (member orig-content '("null" ":null")))
-                       (not (string-null? (string-trim-both orig-content))))
-                   orig-content)
-                 ((non-empty-string? reasoning)
-                   (reasoning-fallback-content reasoning))
-                 ((and (non-empty-string? raw-content)
-                       (not (member raw-content '("null" ":null"))))
-                   raw-content)
-                 (else ""))))
-          (values content reasoning)))
+                 ((non-empty-string? raw-reasoning) raw-reasoning)
+                 ((and raw-reasoning (structured-payload? raw-reasoning))
+                   (call-with-values
+                     (lambda ()
+                       (decode-structured-payload raw-reasoning 'thinking))
+                     (lambda (_text think)
+                       (and (non-empty-string? think) think))))
+                 (else #f)))
+             (raw-content (extract-chat-content raw-resp))
+             (orig-content (and (pair? orig-msg) (json-ref orig-msg "content"))))
+          (receive (block-text block-thinking)
+                   (if (structured-payload? orig-content)
+                     (decode-structured-payload orig-content)
+                     (values #f #f))
+                   (let*
+                       ((combined-thinking
+                          (cond
+                            ((and (non-empty-string? reasoning) (non-empty-string? block-thinking))
+                              (string-append reasoning "\n" block-thinking))
+                            ((non-empty-string? block-thinking) block-thinking)
+                            ((non-empty-string? reasoning) reasoning)
+                            (else #f)))
+                        (content
+                          (cond
+                            ((and (string? orig-content)
+                                  (not (member orig-content '("null" ":null")))
+                                  (not (string-null? (string-trim-both orig-content))))
+                              orig-content)
+                            ((non-empty-string? block-text) block-text)
+                            ((non-empty-string? combined-thinking)
+                              (reasoning-fallback-content combined-thinking))
+                            ((and (non-empty-string? raw-content)
+                                  (not (member raw-content '("null" ":null"))))
+                              raw-content)
+                            (else ""))))
+                     (values content combined-thinking)))))
 
 (define
   (build-assistant-tool-turn tool-calls content reasoning)

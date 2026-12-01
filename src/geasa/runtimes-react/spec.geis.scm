@@ -1497,5 +1497,32 @@ data: [DONE]
                     (test-equal "recovered content matches" "Recovered!" content)
                     (test-equal "took 2 HTTP attempts" 2 attempts))))))
 
+(test-group "react-structured-content"
+            (let
+                ((block-resp
+                   (json-string->scm
+                     "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"THINK\"},{\"type\":\"text\",\"text\":\"ANSWER\"}]}}]}"))
+                 (trace-resp
+                   (json-string->scm
+                     "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"\",\"reasoning_content\":[{\"closed\":true,\"thinking\":[{\"text\":\"TRACE\"}]}]}}]}")))
+              (call-with-values
+                (lambda ()
+                  (determine-step-content block-resp))
+                (lambda (content reasoning)
+                  (test-equal "block-array content decodes text blocks" "ANSWER" content)
+                  (test-equal "block-array thinking decodes to reasoning" "THINK" reasoning)))
+              (call-with-values
+                (lambda ()
+                  (determine-step-content trace-resp))
+                (lambda (content reasoning)
+                  (test-equal
+                    "structured reasoning_content decodes to reasoning"
+                    "TRACE"
+                    reasoning)
+                  (test-equal
+                    "thinking-only response keeps think-block content fallback"
+                    (reasoning-fallback-content "TRACE")
+                    content)))))
+
 (spec-end)
 (spec-exit)
