@@ -966,7 +966,12 @@ a positive integer, or #f (the default) for an unlimited loop."
               ((geasa) (apply-geasa-config-form! cfg body))
               ((geasa-update) (apply-geasa-update-config-form! cfg body))
               ((options)
-                (set-badb-config-options! cfg (append (badb-config-options cfg) body)))))))
+                ;; Dedup by key keeping the first occurrence: earlier
+                ;; (options ...) forms keep precedence, matching the
+                ;; first-match lookups used by every options consumer.
+                (set-badb-config-options!
+                  cfg
+                  (alist-dedup (append (badb-config-options cfg) body))))))))
       forms)
     cfg))
 
@@ -1088,8 +1093,10 @@ a positive integer, or #f (the default) for an unlimited loop."
 (define (merge-configs base overlay)
         "Merge OVERLAY into BASE. Overlay scalar values override base values.
 MCP servers from overlay override base servers with the same name, while
-unique base servers are retained. When OVERLAY changes the model endpoint,
-BASE's api-key is not inherited."
+unique base servers are retained. Options are merged by key with overlay
+precedence and deduplicated (first occurrence wins, matching the first-match
+lookups used by all options consumers). When OVERLAY changes the model
+endpoint, BASE's api-key is not inherited."
         (let*
             ((overlay-ep (badb-config-model-endpoint overlay))
              (base-ep (badb-config-model-endpoint base))
@@ -1112,7 +1119,14 @@ BASE's api-key is not inherited."
                                  #:ui-theme
                                  (or (badb-config-ui-theme overlay) (badb-config-ui-theme base))
                                  #:options
-                                 (append (badb-config-options overlay) (badb-config-options base))
+                                 ;; Dedup by key keeping the first occurrence. Overlay
+                                 ;; entries come first, so overlay still wins for the
+                                 ;; first-match lookups used by every options consumer;
+                                 ;; base entries with duplicate keys are dropped instead
+                                 ;; of accumulating on each load/merge/save round-trip.
+                                 (alist-dedup
+                                   (append (badb-config-options overlay)
+                                           (badb-config-options base)))
                                  #:source-path
                                  (or (badb-config-source-path overlay) (badb-config-source-path base))
                                  #:geasa

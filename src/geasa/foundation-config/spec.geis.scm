@@ -534,6 +534,57 @@
                 #f
                 (badb-config-model-api-key merged))))
 
+(test-group "options-dedup"
+            ;; Regression: options used to accumulate duplicate keys on every
+            ;; load/merge/save round-trip (providers 4x, harness-agent 2x in
+            ;; real-world configs), growing config files without bound.
+            (let*
+                ((base
+                   (make-badb-config #:options
+                                     '((providers (mistral (api-key "base-secret")))
+                                       (harness-agent "base-agent")
+                                       (agents (subagent (model "m1"))))))
+                 (overlay
+                   (make-badb-config #:options
+                                     '((providers (openai (api-key "ov-secret")))
+                                       (harness-agent "ov-agent")
+                                       (extra (only . overlay))))))
+              (let ((merged (merge-configs base overlay)))
+                (test-equal "merge dedups options by key"
+                            4
+                            (length (badb-config-options merged)))
+                (test-equal "overlay providers wins"
+                            '(providers (openai (api-key "ov-secret")))
+                            (assq 'providers (badb-config-options merged)))
+                (test-equal "overlay harness-agent wins"
+                            "ov-agent"
+                            (cadr (assq 'harness-agent (badb-config-options merged))))
+                (test-equal "overlay-only key retained"
+                            '((only . overlay))
+                            (cdr (assq 'extra (badb-config-options merged)))))
+              ;; Dedup also applies within a single list (already-corrupted files).
+              (let ((cfg (parse-config-sexp
+                           '(badb-config
+                             (options
+                              (providers (mistral (api-key "sk-1")))
+                              (harness-agent "a")
+                              (providers (mistral (api-key "sk-1")))
+                              (providers (mistral (api-key "sk-1"))))))))
+                (test-equal "parse dedups duplicate keys within one options block"
+                            2
+                            (length (badb-config-options cfg)))
+                (test-equal "first occurrence kept"
+                            "a"
+                            (cadr (assq 'harness-agent (badb-config-options cfg))))))
+            ;; Multiple (options ...) forms: first form keeps precedence.
+            (let ((cfg (parse-config-sexp
+                         '(badb-config
+                           (options (react (max-iterations 5)))
+                           (options (react (max-iterations 9)))))))
+              (test-equal "earlier options form wins on key conflict"
+                          5
+                          (badb-config-react-max-iterations cfg))))
+
 (test-group "geasa-config"
             (let* ((tmp-dir (mkdtemp "/tmp/badb-cfg-XXXXXX"))
                    (global-path (string-append tmp-dir "/global.scm"))
