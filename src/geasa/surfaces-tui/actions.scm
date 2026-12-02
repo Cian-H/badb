@@ -666,6 +666,30 @@ or a timestamped badb-conversation-*.md in the startup directory."
           (force-stop-requested? . ,(tui-force-stop-requested? st))
           (context-limit-discovered? . ,(tui-context-limit-discovered? st))))
 
+(define (redact-api-keys obj)
+        "Return a copy of OBJ with every (api-key VALUE) entry whose value is
+a non-empty string replaced by (api-key \"***REDACTED***\"). Walks alists
+recursively so provider catalogs nested under options are covered. Handles
+both dotted (api-key . \"v\") and list (api-key \"v\") value forms, mirroring
+get-prop's single-entry unwrapping."
+        (define (redactable? pair)
+                (and (pair? pair)
+                     (let ((k (car pair)))
+                       (and (or (eq? k 'api-key) (equal? k "api-key"))
+                            (let ((v (cdr pair)))
+                              (let ((val (if (and (pair? v) (null? (cdr v))) (car v) v)))
+                                (and (string? val) (not (string-null? val)))))))))
+        (cond
+          ((not (pair? obj)) obj)
+          ((redactable? (car obj))
+            (cons (list (caar obj) "***REDACTED***")
+                  (redact-api-keys (cdr obj))))
+          (else
+            (cons (if (pair? (car obj))
+                    (redact-api-keys (car obj))
+                    (car obj))
+                  (redact-api-keys (cdr obj))))))
+
 (define (tui-config->debug-alist cfg)
         (if (badb-config? cfg)
           `((model-name . ,(badb-config-model-name cfg))
@@ -680,7 +704,9 @@ or a timestamped badb-conversation-*.md in the startup directory."
             (ui-theme . ,(badb-config-ui-theme cfg))
             (synthesis-model . ,(badb-config-synthesis-model cfg))
             (source-path . ,(badb-config-source-path cfg))
-            (options . ,(badb-config-options cfg)))
+            ;; Options can embed provider api-keys (e.g. (providers
+            ;; (mistral (api-key ...)))); redact them before dumping.
+            (options . ,(redact-api-keys (badb-config-options cfg))))
           #f))
 
 (define (report-dump-result! st label res)

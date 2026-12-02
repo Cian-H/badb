@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.02.32] - 2026-12-02
+## [2026.12.02.33] - 2026-12-02
 
 ### Bug Fixes
 
@@ -63,6 +63,7 @@ All notable changes to `badb` will be documented in this file.
 - *(acp)* Flush daemon stderr on startup and add ACP E2E suite
 - *(surfaces-config-modal)* Pin badb active agent and ignore config harness-agent override
 - *(foundation-util)* Add alist-dedup keep-first alist deduplication helper
+- *(foundation-config)* Dedup options by key in parse and merge
 
 ### CI
 
