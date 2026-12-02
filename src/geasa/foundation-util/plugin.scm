@@ -49,6 +49,7 @@
                         prop-set
                         alist-remove
                         alist-merge
+                        alist-dedup
                         safe-json-string
                         safe-json-parse
                         parse-tool-args
@@ -305,6 +306,23 @@ precedence over entries in BASE with matching keys (compared via ensure-string).
         "Update or insert KEY with VAL in ALIST, preserving or using symbol representation."
         (let ((sym (ensure-symbol key)))
           (cons (cons sym val) (alist-remove sym alist))))
+
+(define (alist-dedup alist)
+        "Return ALIST keeping only the FIRST entry for each key (compared
+via ensure-string, so symbol/string/keyword key forms unify). Non-pair
+elements are preserved as-is. Matches first-match lookup semantics used
+by get-prop/prop-ref/assq, so the effective configuration is unchanged."
+        (let loop ((rest alist) (seen '()) (acc '()))
+                  (cond
+                    ((null? rest) (reverse acc))
+                    ((and (pair? (car rest))
+                          (member (ensure-string (caar rest)) seen))
+                      (loop (cdr rest) seen acc))
+                    ((pair? (car rest))
+                      (loop (cdr rest)
+                            (cons (ensure-string (caar rest)) seen)
+                            (cons (car rest) acc)))
+                    (else (loop (cdr rest) seen (cons (car rest) acc))))))
 
 ;;;
 ;;; Safe JSON Serialization
