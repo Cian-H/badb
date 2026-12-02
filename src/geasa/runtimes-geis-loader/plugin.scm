@@ -272,72 +272,84 @@
           ((pair? item) (extract-tool-name (car item)))
           (else (object->string item))))
 
-(define* (geis-catalog-index #:key
-                             (workspace (getcwd))
-                             (extra-search-paths '()))
-         "Collect lightweight metadata records across all discovered geasa.
+(define*
+  (geis-catalog-index #:key (workspace (getcwd)) (extra-search-paths '()))
+  "Collect lightweight metadata records across all discovered geasa.
 Returns a list of alists: ((fid . \"...\") (category . \"...\") (description . \"...\") (tools . (\"...\")))."
-         (let* ((candidate-roots
-                  (filter file-exists?
-                          (append (list (string-append workspace "/.badb/geasa")
-                                        (string-append workspace "/.badb/workflows")
-                                        (string-append workspace "/geis")
-                                        (user-geis-store-dir)
-                                        "src/geasa")
-                                  (map (lambda (lp) (string-append lp "/geasa"))
-                                       %load-path)
-                                  extra-search-paths)))
-                (seen (make-hash-table))
-                (results '()))
-           ;; 1. Core built-in spec gate entry
-           (let ((spec-gate-entry
-                   `((fid . "spec-gate")
-                     (category . "spec-gate")
-                     (description . "Kernel-owned locked spec gate & Sema plugin synthesis workflow (spec.lock, spec.synthesize, spec.verify, spec.status)")
-                     (tools . ("spec.lock" "spec.synthesize" "spec.verify" "spec.status")))))
-             (hash-set! seen "spec-gate" #t)
-             (set! results (cons spec-gate-entry results)))
-
-           ;; 2. Scan disk bundles
-           (for-each
-             (lambda (root)
-               (let ((subdirs (catch #t
-                                (lambda () (scandir-valid-entries root))
-                                (lambda _ '()))))
-                 (for-each
-                   (lambda (sub)
-                     (let* ((bundle-dir (string-append root "/" sub))
-                            (manifest-file (string-append bundle-dir "/manifest.scm")))
-                       (when (and (file-is-directory? bundle-dir)
-                                  (file-exists? manifest-file)
-                                  (not (hash-ref seen sub)))
-                         (catch #t
-                           (lambda ()
-                             (let* ((manifest (read-geis-manifest manifest-file))
-                                    (fid (or (manifest-field manifest 'feature-id) sub))
-                                    (desc (or (manifest-field manifest 'description)
-                                              (let ((meta (manifest-field manifest 'meta)))
-                                                (and (pair? meta) (assoc-ref meta 'description)))
-                                              (format #f "Capability bundle ~a" fid)))
-                                    (cat (or (manifest-field manifest 'category)
-                                             (cond
-                                               ((string-prefix? "project." fid) "project")
-                                               ((string-prefix? "capabilities-" fid) "capability")
-                                               ((string-prefix? "runtimes-" fid) "runtime")
-                                               (else "general"))))
-                                    (raw-tools (or (manifest-field manifest 'tools)
-                                                   (list fid)))
-                                    (clean-tools (map extract-tool-name (ensure-list raw-tools))))
-                               (hash-set! seen sub #t)
-                               (set! results (cons `((fid . ,fid)
-                                                     (category . ,cat)
-                                                     (description . ,desc)
-                                                     (tools . ,clean-tools))
-                                                   results))))
-                           (lambda _ #f)))))
-                   subdirs)))
-             candidate-roots)
-           (reverse results)))
+  (let*
+      ((candidate-roots
+         (filter file-exists?
+                 (append
+                   (list (string-append workspace "/.badb/geasa")
+                         (string-append workspace "/.badb/workflows")
+                         (string-append workspace "/geis")
+                         (string-append workspace "/src/geasa")
+                         "src/geasa"
+                         (user-geis-store-dir))
+                   (map
+                     (lambda (lp)
+                       (string-append lp "/geasa"))
+                     %load-path)
+                   extra-search-paths)))
+       (seen (make-hash-table))
+       (results '()))
+    ;; 1. Core built-in spec gate entry
+    (let
+        ((spec-gate-entry
+           `((fid . "spec-gate") (category . "spec-gate")
+             (description .
+                          "Kernel-owned locked spec gate & Sema plugin synthesis workflow (spec.lock, spec.synthesize, spec.verify, spec.status)")
+             (tools . ("spec.lock" "spec.synthesize" "spec.verify" "spec.status")))))
+      (hash-set! seen "spec-gate" #t)
+      (set! results (cons spec-gate-entry results)))
+    ;; 2. Scan disk bundles
+    (for-each
+      (lambda (root)
+        (let
+            ((subdirs
+               (catch #t
+                 (lambda ()
+                   (scandir-valid-entries root))
+                 (lambda _
+                   '()))))
+          (for-each
+            (lambda (sub)
+              (let*
+                  ((bundle-dir (string-append root "/" sub))
+                   (manifest-file (string-append bundle-dir "/manifest.scm")))
+                (when
+                    (and (file-is-directory? bundle-dir)
+                         (file-exists? manifest-file)
+                         (not (hash-ref seen sub)))
+                  (catch #t
+                    (lambda ()
+                      (let*
+                          ((manifest (read-geis-manifest manifest-file))
+                           (fid (or (manifest-field manifest 'feature-id) sub))
+                           (desc
+                             (or (manifest-field manifest 'description)
+                                 (let ((meta (manifest-field manifest 'meta)))
+                                   (and (pair? meta) (assoc-ref meta 'description)))
+                                 (format #f "Capability bundle ~a" fid)))
+                           (cat
+                             (or (manifest-field manifest 'category)
+                                 (cond
+                                   ((string-prefix? "project." fid) "project")
+                                   ((string-prefix? "capabilities-" fid) "capability")
+                                   ((string-prefix? "runtimes-" fid) "runtime")
+                                   (else "general"))))
+                           (raw-tools (or (manifest-field manifest 'tools) (list fid)))
+                           (clean-tools (map extract-tool-name (ensure-list raw-tools))))
+                        (hash-set! seen sub #t)
+                        (set! results
+                              (cons
+                                `((fid . ,fid) (category . ,cat) (description . ,desc) (tools . ,clean-tools))
+                                results))))
+                    (lambda _
+                      #f)))))
+            subdirs)))
+      candidate-roots)
+    (reverse results)))
 
 (define* (geis-index-query #:key
                            (workspace (getcwd))

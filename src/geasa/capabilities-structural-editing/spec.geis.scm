@@ -36,6 +36,37 @@
                                               (register-structural-editing-tools! reg)))))
                 (lambda () (setenv "PATH" orig-path)))))
 
+(test-group
+  "define-module binding report filtering"
+  (let
+      ((sample-report
+         (string-append
+           "Variable Scope & Binding Report (2 findings):\n\n"
+           "Unused Variables (2):\n"
+           "  1. 'srfi-1' in LAMBDA [0, 0, 0, 2, 1]\n"
+           "     Recommendation: If intentionally unused, prefix with '_' (e.g. '_srfi-1').\n"
+           "  2. 'unused-arg' in FUNCTION [0, 0, 1, 2]\n"
+           "     Recommendation: If intentionally unused, prefix with '_' (e.g. '_unused-arg').\n\n"))
+       (only-dm-report
+         (string-append
+           "Variable Scope & Binding Report (1 findings):\n\n"
+           "Unused Variables (1):\n"
+           "  1. 'srfi-1' in LAMBDA [0, 0, 0, 2, 1]\n"
+           "     Recommendation: If intentionally unused, prefix with '_' (e.g. '_srfi-1').\n\n")))
+    (let
+        ((filtered (semcp-filter-bindings-report sample-report '((0 . 0)))))
+      (test-assert "excludes define-module finding"
+                   (not (string-contains filtered "srfi-1")))
+      (test-assert "keeps non-module finding" (string-contains filtered "unused-arg"))
+      (test-assert "renumbers kept finding to 1."
+                   (string-contains filtered "  1. 'unused-arg'"))
+      (test-assert "updates total count to 1"
+                   (string-contains filtered "(1 findings)")))
+    (test-equal
+      "returns clean message when all findings are in define-module"
+      "No unused or shadowed variable bindings detected."
+      (semcp-filter-bindings-report only-dm-report '((0 . 0))))))
+
 (when (semcp-available?)
   (test-group
     "semcp tool discovery and session lifecycle"
@@ -150,6 +181,81 @@
                           (string-contains (assoc-ref fail-res 'error) "mutate-literal-constant")))))
                   (lambda ()
                     (%rm-rf ws))))))
+
+(when (semcp-available?)
+  (test-group
+    "deferred tool schemas, disk auto-sync, and define-module bindings"
+    (let*
+        ((tools (semcp-list-tools))
+         (replace-meta
+           (find
+             (lambda (m)
+               (equal? (assoc-ref m 'name) "ast_replace_pattern"))
+             tools))
+         (ws-meta
+           (find
+             (lambda (m)
+               (equal? (assoc-ref m 'name) "workspace_manage"))
+             tools)))
+      (test-assert
+        "ast_replace_pattern has _badb_defer #t and parameters"
+        (and replace-meta
+             (eq? #t (assoc-ref replace-meta '_badb_defer))
+             (pair? (assoc-ref replace-meta 'parameters))))
+      (test-assert
+        "workspace_manage has _badb_defer #t and parameters"
+        (and ws-meta
+             (eq? #t (assoc-ref ws-meta '_badb_defer))
+             (pair? (assoc-ref ws-meta 'parameters)))))
+    (let*
+        ((ws (mkdtemp "/tmp/badb-semcp-sync-XXXXXX"))
+         (sample (string-append ws "/sample.scm")))
+      (dynamic-wind
+        (lambda ()
+          #t)
+        (lambda ()
+          (string->file sample
+                        (string-append
+                          "(define-module (test sync-sample)\n"
+                          "  #:use-module (srfi srfi-1)\n"
+                          "  #:export (foo))\n\n"
+                          "(define (foo x) (old-fn x 1))\n"))
+          (semcp-init! #:workspace ws #:paths (list sample))
+          ;; Simulate external disk edit (e.g. format-scheme) with newer mtime
+          (string->file sample
+                        (string-append
+                          "(define-module (test sync-sample)\n"
+                          "  #:use-module (srfi srfi-1)\n"
+                          "  #:export (foo))\n\n"
+                          "(define (foo x)\n"
+                          "  (old-fn x 1))\n"))
+          (let ((future (+ (car (gettimeofday)) 2))) (utime sample future future))
+          (let
+              ((rep-out
+                 (semcp-call "ast_replace_pattern"
+                             '(("pattern" . "(old-fn ?x ?y)")
+                               ("replacement" . "(new-fn ?x ?y)")
+                               ("expected_revision" . 1))
+                             #:workspace
+                             ws)))
+            (test-assert
+              "ast_replace_pattern avoids revision conflict after disk edit"
+              (and (string? rep-out) (not (string-contains rep-out "Conflict"))))
+            (test-assert
+              "ast_replace_pattern notes staged state and dirty file"
+              (and (string-contains rep-out "Staged in .semcp")
+                   (string-contains rep-out "sample.scm"))))
+          (semcp-call "commit_workspace" '() #:workspace ws)
+          (test-assert
+            "commit_workspace persists replacement to disk"
+            (string-contains (file->string sample) "(new-fn x 1)"))
+          (let
+              ((bind-out (semcp-call "ast_analyze_bindings" '() #:workspace ws)))
+            (test-assert
+              "ast_analyze_bindings does not flag define-module imports"
+              (and (string? bind-out) (not (string-contains bind-out "srfi-1"))))))
+        (lambda ()
+          (%rm-rf ws))))))
 
 (spec-end)
 (spec-exit)
