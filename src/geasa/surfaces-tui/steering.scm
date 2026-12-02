@@ -288,7 +288,7 @@ event-bus overview, falling back to registered subagent tools in REG."
                (events (harness-event-poll #:limit 5))
                (overview (format-subagent-overview #:max-width 76)))
           (if (and (null? links) (null? events) reg)
-            (let* ((sub-tools '("investigate" "investigate_parallel" "subagent_transaction" "remote_subagent" "verify_tests"))
+            (let* ((sub-tools '("investigate" "investigate_parallel" "subagent_transaction" "remote_subagent" "verify_tests" "code_review"))
                    (registered (filter (lambda (name) (registry-lookup reg name)) sub-tools)))
               (if (null? registered)
                 overview

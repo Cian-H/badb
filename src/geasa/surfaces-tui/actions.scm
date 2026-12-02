@@ -1687,6 +1687,7 @@ harness agent, defaulting to 'badb', pinned at the top with a ★ active indicat
                '(("investigate" (agent "investigate") (persona "persona-investigator"))
                  ("investigate_parallel" (agent "investigate") (persona "persona-investigator"))
                  ("verify_tests" (agent "verify_tests") (persona "persona-test-runner"))
+                 ("code_review" (agent "code_review") (persona "persona-reviewer"))
                  ("spec.synthesize" (agent "synthesis") (persona "persona-synthesizer"))))
              (names
                (delete-duplicates
