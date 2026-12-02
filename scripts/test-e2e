@@ -55,8 +55,10 @@
   (display "-----------------------------------------------------------------\n")
   (display ">>> Stage 1: Integration & Subsystem E2E Suites\n")
   (display "-----------------------------------------------------------------\n")
-  (run-sub-suite "CLI Entrypoints"
-                 '("./test/e2e/test-cli-entrypoints.sh")))
+  (+ (run-sub-suite "CLI Entrypoints"
+                    '("./test/e2e/test-cli-entrypoints.sh"))
+     (run-sub-suite "ACP & Subagents E2E"
+                    '("python3" "-u" "./test/e2e/test-acp.py"))))
 
 (define (cleanup-tui-sessions)
   (catch #t
