@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.02.2] - 2026-12-02
+## [2026.12.02.3] - 2026-12-02
 
 ### Bug Fixes
 
@@ -47,6 +47,7 @@ All notable changes to `badb` will be documented in this file.
 - *(runtimes-react)* Decode structured reasoning and surface finish_reason truncation
 - *(surfaces-tui)* Notice on empty completed assistant responses
 - *(e2e)* Wait for unique /guardrail output in slash-commands scenario
+- *(providers-model)* Escape raw ASCII control chars in JSON request payloads
 
 ### CI
 

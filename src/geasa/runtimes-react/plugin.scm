@@ -1861,39 +1861,87 @@ the symbol 'interrupt halts the loop. Returns 'interrupted or #f."
                 (else (loop (cdr entries)))))
             #f)))
 
-(define* (react-run! session #:key (on-finish #f))
-         "Execute the ReAct session loop until completion, error, interruption, or max iterations.
+(define (classify-incomplete-completion payload)
+        "Classify a tool-free completion PAYLOAD that indicates an incomplete turn:
+returns 'empty, 'truncated, 'reasoning-only, 'trailing-colon, or #f."
+        (let
+            ((trimmed
+               (if (string? payload)
+                 (string-trim-both payload)
+                 "")))
+          (cond
+            ((string-null? trimmed) 'empty)
+            ((string-contains trimmed "[Response truncated by the endpoint (finish_reason:")
+              'truncated)
+            ((string-contains trimmed "(Response provided in model reasoning trace)")
+              'reasoning-only)
+            ((and (> (string-length trimmed) 0)
+                  (char=? (string-ref trimmed (- (string-length trimmed) 1)) #\:))
+              'trailing-colon)
+            (else #f))))
+
+(define (incomplete-completion-nudge kind)
+        "Return the user continuation prompt for an incomplete completion KIND."
+        (case kind
+          ((truncated)
+            "Your previous response was truncated by the endpoint token limit. Continue directly from where you left off.")
+          ((reasoning-only)
+            "You produced only internal reasoning without a user-facing response or tool call. Either invoke the next tool or provide your final answer.")
+          ((trailing-colon)
+            "Your response ended before invoking a tool or completing your answer. Continue by calling the next tool or providing your complete final response.")
+          (else "Continue.")))
+
+(define*
+  (react-run! session #:key (on-finish #f))
+  "Execute the ReAct session loop until completion, error, interruption, or max iterations.
 The session's steering queue is drained before each LLM call: queued strings are
 injected as user messages, and a queued 'interrupt halts the loop with verdict
-'interrupted."
-         (let loop ()
-                   (if (eq? (apply-steering! session) 'interrupted)
-                     (let ((content (latest-assistant-content session)))
-                       (set-react-session-status! session 'interrupted)
-                       (when (procedure? on-finish)
-                         (on-finish 'interrupted content))
-                       (values 'interrupted content session))
-                     (receive (status payload) (react-step! session)
-                              (case status
-                                ((completed)
-                                  (set-react-session-active-tools! session '())
-                                  (when (procedure? on-finish)
-                                    (on-finish 'completed payload))
-                                  (values 'completed payload session))
-                                ((continue)
-                                  (loop))
-                                ((loop-detected)
-                                  (when (procedure? on-finish)
-                                    (on-finish 'loop-detected payload))
-                                  (values 'loop-detected payload session))
-                                ((max-iterations-reached)
-                                  (when (procedure? on-finish)
-                                    (on-finish 'max-iterations-reached #f))
-                                  (values 'max-iterations-reached #f session))
-                                ((error)
-                                  (when (procedure? on-finish)
-                                    (on-finish 'error payload))
-                                  (values 'error payload session)))))))
+'interrupted. Automatically retries transient empty responses (up to 2 times) and
+continues truncated, reasoning-only, or stalled trailing-colon completions (up to 2 times)."
+  (let loop
+    ((empty-retries 0) (continue-retries 0))
+    (if (eq? (apply-steering! session) 'interrupted)
+      (let
+          ((content (latest-assistant-content session)))
+        (set-react-session-status! session 'interrupted)
+        (when (procedure? on-finish) (on-finish 'interrupted content))
+        (values 'interrupted content session))
+      (let
+          ((prev-msgs (react-session-messages session)))
+        (receive (status payload)
+                 (react-step! session)
+                 (case status
+                   ((completed)
+                     (let
+                         ((kind (classify-incomplete-completion payload)))
+                       (cond
+                         ((and (eq? kind 'empty) (< empty-retries 2))
+                           (set-react-session-messages! session prev-msgs)
+                           (loop (+ empty-retries 1) continue-retries))
+                         ((eq? kind 'empty)
+                           (set-react-session-messages! session prev-msgs)
+                           (set-react-session-active-tools! session '())
+                           (when (procedure? on-finish) (on-finish 'completed payload))
+                           (values 'completed payload session))
+                         ((and kind (< continue-retries 2))
+                           (set-react-session-messages! session
+                                                        (append (react-session-messages session)
+                                                                (list `((role . "user") (content . ,(incomplete-completion-nudge kind))))))
+                           (loop empty-retries (+ continue-retries 1)))
+                         (else
+                           (set-react-session-active-tools! session '())
+                           (when (procedure? on-finish) (on-finish 'completed payload))
+                           (values 'completed payload session)))))
+                   ((continue) (loop 0 0))
+                   ((loop-detected)
+                     (when (procedure? on-finish) (on-finish 'loop-detected payload))
+                     (values 'loop-detected payload session))
+                   ((max-iterations-reached)
+                     (when (procedure? on-finish) (on-finish 'max-iterations-reached #f))
+                     (values 'max-iterations-reached #f session))
+                   ((error)
+                     (when (procedure? on-finish) (on-finish 'error payload))
+                     (values 'error payload session))))))))
 
 ;;;
 ;;; Compatibility Aliases

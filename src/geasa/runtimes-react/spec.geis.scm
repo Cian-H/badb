@@ -1524,5 +1524,161 @@ data: [DONE]
                     (reasoning-fallback-content "TRACE")
                     content)))))
 
+(test-group
+  "react-incomplete-completion-recovery"
+  (let*
+      ((client (make-model-client #:endpoint "http://127.0.0.1:10101" #:model "m"))
+       (attempts 0)
+       (poster
+         (lambda* (uri #:key body headers streaming?)
+                  (set! attempts (+ attempts 1))
+                  (let
+                      ((body-str
+                         (if streaming?
+                           (string-append "data: "
+                                          (scm->json-string
+                                            `((choices .
+                                                       #(((delta .
+                                                                 ((content .
+                                                                           ,(if (= attempts 1)
+                                                                              ""
+                                                                              "Recovered empty")))))))))
+                                          "\n\ndata: [DONE]\n")
+                           (scm->json-string
+                             `((choices .
+                                        #(((message .
+                                                    ((role . "assistant")
+                                                     (content .
+                                                              ,(if (<= attempts 2)
+                                                                 ""
+                                                                 "Recovered empty"))))))))))))
+                    (values (build-response #:code 200)
+                            (if streaming?
+                              (open-input-string body-str)
+                              body-str)))))
+       (session
+         (make-react-session client
+                             #:initial-messages
+                             '(((role . "user") (content . "go"))))))
+    (parameterize ((current-http-post poster))
+                  (call-with-values
+                    (lambda ()
+                      (react-run! session))
+                    (lambda (verdict content sess)
+                      (test-equal "empty response retries to completion" 'completed verdict)
+                      (test-equal "empty response recovered content" "Recovered empty" content)
+                      (test-assert
+                        "no blank assistant turn left in session history"
+                        (not
+                          (any
+                            (lambda (m)
+                              (and (equal? (assoc-ref m 'role) "assistant")
+                                   (string-null? (string-trim-both (or (assoc-ref m 'content) "")))))
+                            (react-session-messages sess))))))))
+  ;; 2. finish_reason: length auto-continues
+  (let*
+      ((client (make-model-client #:endpoint "http://127.0.0.1:10102" #:model "m"))
+       (attempts 0)
+       (poster
+         (lambda* (uri #:key body headers streaming?)
+                  (set! attempts (+ attempts 1))
+                  (let
+                      ((sse
+                         (if (= attempts 1)
+                           (string-append "data: "
+                                          (scm->json-string '((choices . #(((delta . ((content . "Part 1"))))))))
+                                          "\n\n"
+                                          "data: "
+                                          (scm->json-string '((choices . #(((delta . ()) (finish_reason . "length"))))))
+                                          "\n\n"
+                                          "data: [DONE]\n")
+                           (string-append "data: "
+                                          (scm->json-string '((choices . #(((delta . ((content . "Part 2"))))))))
+                                          "\n\n"
+                                          "data: "
+                                          (scm->json-string '((choices . #(((delta . ()) (finish_reason . "stop"))))))
+                                          "\n\n"
+                                          "data: [DONE]\n"))))
+                    (values (build-response #:code 200) (open-input-string sse)))))
+       (session
+         (make-react-session client
+                             #:initial-messages
+                             '(((role . "user") (content . "go"))))))
+    (parameterize ((current-http-post poster))
+                  (call-with-values
+                    (lambda ()
+                      (react-run! session))
+                    (lambda (verdict content _sess)
+                      (test-equal "finish_reason length auto-continues" 'completed verdict)
+                      (test-equal "finish_reason length reaches Part 2" "Part 2" content)
+                      (test-equal "finish_reason length took 2 attempts" 2 attempts)))))
+  ;; 3. Reasoning-only turn auto-continues
+  (let*
+      ((client (make-model-client #:endpoint "http://127.0.0.1:10103" #:model "m"))
+       (attempts 0)
+       (poster
+         (lambda* (uri #:key body headers streaming?)
+                  (set! attempts (+ attempts 1))
+                  (let
+                      ((sse
+                         (if (= attempts 1)
+                           (string-append "data: "
+                                          (scm->json-string
+                                            '((choices . #(((delta . ((reasoning_content . "Thinking..."))))))))
+                                          "\n\n"
+                                          "data: "
+                                          (scm->json-string '((choices . #(((delta . ()) (finish_reason . "stop"))))))
+                                          "\n\n"
+                                          "data: [DONE]\n")
+                           (string-append "data: "
+                                          (scm->json-string '((choices . #(((delta . ((content . "Final answer"))))))))
+                                          "\n\n"
+                                          "data: [DONE]\n"))))
+                    (values (build-response #:code 200) (open-input-string sse)))))
+       (session
+         (make-react-session client
+                             #:initial-messages
+                             '(((role . "user") (content . "go"))))))
+    (parameterize ((current-http-post poster))
+                  (call-with-values
+                    (lambda ()
+                      (react-run! session))
+                    (lambda (verdict content _sess)
+                      (test-equal "reasoning-only turn auto-continues" 'completed verdict)
+                      (test-equal "reasoning-only reaches final answer" "Final answer" content)
+                      (test-equal "reasoning-only took 2 attempts" 2 attempts)))))
+  ;; 4. Trailing-colon stalled turn auto-continues
+  (let*
+      ((client (make-model-client #:endpoint "http://127.0.0.1:10104" #:model "m"))
+       (attempts 0)
+       (poster
+         (lambda* (uri #:key body headers streaming?)
+                  (set! attempts (+ attempts 1))
+                  (let
+                      ((sse
+                         (if (= attempts 1)
+                           (string-append "data: "
+                                          (scm->json-string
+                                            '((choices . #(((delta . ((content . "Now let me check the tests:"))))))))
+                                          "\n\n"
+                                          "data: [DONE]\n")
+                           (string-append "data: "
+                                          (scm->json-string '((choices . #(((delta . ((content . "All tests pass."))))))))
+                                          "\n\n"
+                                          "data: [DONE]\n"))))
+                    (values (build-response #:code 200) (open-input-string sse)))))
+       (session
+         (make-react-session client
+                             #:initial-messages
+                             '(((role . "user") (content . "go"))))))
+    (parameterize ((current-http-post poster))
+                  (call-with-values
+                    (lambda ()
+                      (react-run! session))
+                    (lambda (verdict content _sess)
+                      (test-equal "trailing-colon turn auto-continues" 'completed verdict)
+                      (test-equal "trailing-colon reaches completion" "All tests pass." content)
+                      (test-equal "trailing-colon took 2 attempts" 2 attempts))))))
+
 (spec-end)
 (spec-exit)
