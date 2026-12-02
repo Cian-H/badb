@@ -776,6 +776,9 @@ menu-pop restores CURRENT-THEME-NAME and invokes ON-CANCEL if provided."
             ("fork"
              "Create a conversation branch at checkpoint"
              (prefill-command . "/fork "))
+            ("export"
+             "Export conversation as pretty Markdown"
+             (run-command . "export"))
             ("clear" "Clear chat viewport history" (run-command . "clear"))))
           ("Model & Config"
            "Model, configuration, guardrails"

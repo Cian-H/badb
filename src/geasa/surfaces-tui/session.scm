@@ -79,7 +79,10 @@
                                    session-turns->transcript-messages
                                    session-file-metadata
                                    recent-session-summaries
-                                   format-conversation-transcript)
+                                   format-conversation-transcript
+                                   format-conversation-markdown
+                                   default-export-markdown-path
+                                   export-conversation-markdown!)
                #:re-export
                (derive-session-title))
 
@@ -1165,3 +1168,88 @@ header, an optional thinking section, and the content. Pure - no I/O."
                                      "\n")))
                   messages)))
           (string-append ";; badb conversation transcript\n" (string-join blocks ""))))
+
+(define (%markdown-role-heading role)
+        "Map a transcript ROLE string (e.g. \"tool-call\") to a Markdown
+section heading (e.g. \"Tool Call\")."
+        (string-join
+          (map (lambda (word)
+                 (if (string-null? word)
+                   word
+                   (string-append (string-upcase (substring word 0 1))
+                                  (substring word 1 (string-length word)))))
+               (string-split role #\-))
+          " "))
+
+(define (%markdown-blockquote text)
+        "Render TEXT as a Markdown blockquote, prefixing every line with \"> \"."
+        (string-join
+          (map (lambda (line) (string-append "> " line))
+               (string-split (string-trim-right text) #\newline))
+          "\n"))
+
+(define (%markdown-message-block msg)
+        "Render one conversation message MSG (role/content/thoughts alist) as
+a Markdown section: role heading, optional blockquoted thinking, content."
+        (let* ((role
+                 (let ((r (assoc-ref msg 'role)))
+                   (cond
+                     ((string? r) r)
+                     ((symbol? r) (symbol->string r))
+                     (else "system"))))
+               (content
+                 (let ((c (assoc-ref msg 'content)))
+                   (cond
+                     ((string? c) c)
+                     ((not c) "")
+                     (else (format #f "~a" c)))))
+               (thoughts
+                 (let ((t (assoc-ref msg 'thoughts)))
+                   (and (string? t) (not (string-null? t)) t))))
+          (string-append
+            "## "
+            (%markdown-role-heading role)
+            "\n\n"
+            (if thoughts
+              (string-append (%markdown-blockquote thoughts) "\n\n")
+              "")
+            (if (string-null? content)
+              ""
+              (string-append content "\n\n")))))
+
+(define (format-conversation-markdown messages)
+        "Render MESSAGES (the TUI conversation alist with role/content/thoughts
+entries) as a pretty Markdown document: a title header with export timestamp
+and message count, then one section per message with a role heading, an
+optional blockquoted thinking section, and the content. Pure - no I/O."
+        (string-append
+          "# badb conversation\n\n"
+          (format #f "- **Exported:** ~a~%" (date->string (current-date 0) "~Y-~m-~dT~H:~M:~SZ"))
+          (format #f "- **Messages:** ~a~%~%" (length messages))
+          (string-join (map %markdown-message-block messages) "")))
+
+(define (default-export-markdown-path)
+        "Return a timestamped default Markdown export path in the current
+working directory (the directory the harness was started in)."
+        (string-append (getcwd)
+                       "/badb-conversation-"
+                       (date->string (current-date 0) "~Y~m~dT~H~M~SZ")
+                       ".md"))
+
+(define* (export-conversation-markdown! messages #:optional path)
+         "Write conversation MESSAGES as pretty Markdown to PATH, defaulting
+to a timestamped badb-conversation-*.md in the current working directory.
+Returns (ok . PATH) on success or (err . MESSAGE) on failure."
+         (catch #t
+           (lambda ()
+             (let ((target
+                     (if (and (string? path) (not (string-null? (string-trim-both path))))
+                       (string-trim-both path)
+                       (default-export-markdown-path))))
+               (ensure-parent-directory! target)
+               (call-with-output-file target
+                                      (lambda (port)
+                                        (display (format-conversation-markdown messages) port)))
+               (cons 'ok target)))
+           (lambda (key . args)
+             (cons 'err (format #f "Export failed (~a): ~s" key args)))))

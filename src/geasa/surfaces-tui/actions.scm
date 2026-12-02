@@ -551,6 +551,12 @@ persist it as the default."
             (tui-add-err-msg! st
                               "Replay needs a saved checkpoint ID. Use /checkpoint first; /journal lists checkpoint IDs."))))
 
+(define (handle-export-cmd! st arg)
+        "Export the conversation transcript as pretty Markdown to PATH (ARG),
+or a timestamped badb-conversation-*.md in the startup directory."
+        (report-dump-result! st "Conversation"
+                             (export-conversation-markdown! (tui-messages st) arg)))
+
 (define (handle-fork-cmd! st arg)
         (let
             ((requested (string-trim-both arg)) (rb (tui-rollback-mgr st)))
@@ -1978,6 +1984,9 @@ rest).  Pure helper shared by /model, /endpoint and /geis model."
           ("replay" .
            ,(lambda (st arg _hooks)
               (handle-replay-cmd! st arg)))
+          ("export" .
+           ,(lambda (st arg _hooks)
+              (handle-export-cmd! st arg)))
           ("rules" .
            ,(lambda (st _arg _hooks)
               (tui-add-sys-msg! st (format-rules-and-tree (getcwd)))))

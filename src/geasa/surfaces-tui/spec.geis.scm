@@ -43,6 +43,9 @@
                #:use-module
                (geasa surfaces-tui editor)
                #:use-module
+               ((geasa surfaces-tui session) #:select
+                (format-conversation-markdown export-conversation-markdown! default-export-markdown-path))
+               #:use-module
                (geasa surfaces-tui transcript)
                #:use-module
                ((geasa surfaces-tui renderer) #:select
@@ -2039,6 +2042,76 @@
             (test-assert "slash commands list omits top-level dump" (not (assoc "dump" %slash-commands)))
             (test-assert "slash commands list contains debug" (assoc "debug" %slash-commands))
             (test-assert "slash commands list contains exit" (assoc "exit" %slash-commands)))
+
+(test-group "tui-conversation-markdown-export"
+            (let*
+                ((msgs
+                   '(((role . "user") (content . "hello"))
+                     ((role . "assistant") (thoughts . "hmm") (content . "hi there"))))
+                 (md (format-conversation-markdown msgs)))
+              (test-assert "markdown has title header"
+                           (string-prefix? "# badb conversation" md))
+              (test-assert "markdown has exported stamp" (string-contains md "**Exported:**"))
+              (test-assert "markdown has message count" (string-contains md "**Messages:** 2"))
+              (test-assert "user heading present" (string-contains md "## User"))
+              (test-assert "assistant heading present" (string-contains md "## Assistant"))
+              (test-assert "thinking blockquoted" (string-contains md "> hmm"))
+              (test-assert "content recorded" (string-contains md "hi there"))
+              (test-assert "tool-call heading titlecased"
+                           (string-contains
+                             (format-conversation-markdown
+                               '(((role . "tool-call") (content . "read_file"))))
+                             "## Tool Call"))
+              (test-assert "symbol role becomes heading"
+                           (string-contains
+                             (format-conversation-markdown '(((role . user) (content . "x"))))
+                             "## User"))
+              (test-assert "empty markdown is just the header"
+                           (and (string-prefix? "# badb conversation\n\n- **Exported:** "
+                                                (format-conversation-markdown '()))
+                                (string-contains (format-conversation-markdown '())
+                                                 "- **Messages:** 0\n\n"))))
+            (let* ((tmp (string-append "/tmp/badb-export-test-" (number->string (getpid))))
+                   (path (string-append tmp "/conversation.md"))
+                   (here (getcwd)))
+              (dynamic-wind
+                (lambda ()
+                  (system* "rm" "-rf" tmp)
+                  (mkdir tmp))
+                (lambda ()
+                  (let ((res (export-conversation-markdown!
+                               '(((role . "user") (content . "hello")))
+                               path)))
+                    (test-assert "export to explicit path returns ok" (eq? (car res) 'ok))
+                    (test-assert "export echoes target path" (string=? (cdr res) path))
+                    (test-assert "export file exists" (file-exists? path))
+                    (test-assert "export file is pretty markdown"
+                                 (string-prefix? "# badb conversation"
+                                                 (call-with-input-file path get-string-all))))
+                  (test-assert "export to a directory fails gracefully"
+                               (eq? (car (export-conversation-markdown!
+                                           '(((role . "user") (content . "x")))
+                                           tmp))
+                                    'err))
+                  (chdir tmp)
+                  (let ((res (export-conversation-markdown!
+                               '(((role . "user") (content . "hello"))))))
+                    (test-assert "default export lands in the startup directory"
+                                 (and (eq? (car res) 'ok)
+                                      (string-prefix? (string-append tmp "/") (cdr res))
+                                      (file-exists? (cdr res)))))
+                  (let* ((st (make-tui-state))
+                         (out (string-append tmp "/dispatched.md")))
+                    (tui-add-msg! st "user" "hello")
+                    (tui-handle-command! st (cons "export" out) '())
+                    (test-assert "/export reports the dump path"
+                                 (string-contains
+                                   (assoc-ref (last (tui-messages st)) 'content)
+                                   "dumped to"))
+                    (test-assert "/export wrote the file" (file-exists? out))))
+                (lambda ()
+                  (chdir here)
+                  (system* "rm" "-rf" tmp)))))
 
 ;;;
 ;;; Wrapped input layout (input-wrapped-rows)
