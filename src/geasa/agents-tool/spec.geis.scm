@@ -139,5 +139,51 @@
                                 (test-assert "investigate returns mock content"
                                              (string-contains res "Observed in foo.scm:42")))))))
 
+(test-group
+  "agentic-tool-config-binding-and-geasa-inheritance"
+  (let*
+      ((cfg
+         (make-badb-config #:options
+                           '((providers (prov-a (endpoint "http://a/v1") (api-key "k-a")))
+                             (agents (fast-agent (provider "prov-a") (model "m-fast")))
+                             (personas (custom-rev (identity "Custom reviewer identity.")))
+                             (agentic-tools
+                              (my_review (agent "fast-agent")
+                               (persona "custom-rev")
+                               (geasa ("capabilities-git" "agents-subagent")))
+                              (my_inherit (agent "fast-agent"))))))
+       (tool-explicit
+         (make-agentic-tool #:name
+                            "my_review"
+                            #:default-persona-id
+                            "persona-investigator"
+                            #:runner
+                            (lambda (p c a)
+                              p)))
+       (tool-inherit
+         (make-agentic-tool #:name
+                            "my_inherit"
+                            #:default-persona-id
+                            "persona-investigator"
+                            #:runner
+                            (lambda (p c a)
+                              p)))
+       (res-exp (agentic-tool-resolve-binding tool-explicit cfg))
+       (res-inh (agentic-tool-resolve-binding tool-inherit cfg)))
+    (test-equal "explicit agent bound" "fast-agent" (assoc-ref res-exp 'agent))
+    (test-equal "explicit custom persona bound"
+                "custom-rev"
+                (assoc-ref res-exp 'persona-id))
+    (test-equal "custom persona text resolved"
+                "Custom reviewer identity."
+                (assoc-ref res-exp 'persona-text))
+    (test-equal "explicit geasa list preserved"
+                '("capabilities-git" "agents-subagent")
+                (agentic-tool-geasa res-exp))
+    (test-equal
+      "omitted geasa defaults to #f (inherit parent)"
+      #f
+      (agentic-tool-geasa res-inh))))
+
 (spec-end)
 (spec-exit)

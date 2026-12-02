@@ -149,14 +149,38 @@ resolvable."
             (identity-fn))))
 
 (define*
-  (resolve-persona config name #:key (default-persona #f))
-  "Resolve the named persona/agent entry NAME from CONFIG into an alist:
+  (resolve-persona config name #:key (default-persona #f) (agent-name #f))
+  "Resolve persona/agent NAME from CONFIG into an alist:
 ((name . str) (persona-id . id-or-#f) (persona-text . text-or-#f)
  (provider . name) (endpoint . url) (api-key . key) (model . name)).
-Falls back to DEFAULT-PERSONA when CONFIG specifies no persona."
+Checks (personas ...) in CONFIG for custom personas before resolving a
+persona-* bundle.  Falls back to DEFAULT-PERSONA when CONFIG specifies no
+persona."
   (let*
-      ((entry (or (badb-config-get-agent config name) '()))
+      ((agent-key (or agent-name name))
+       (entry (or (badb-config-get-agent config agent-key) '()))
        (persona-id (or (get-prop entry 'persona #f) default-persona))
+       (custom-persona (and persona-id (badb-config-get-persona config persona-id)))
+       (persona-text
+         (cond
+           (custom-persona
+             (let*
+                 ((ident (or (get-prop custom-persona 'identity #f) ""))
+                  (dirs (or (get-prop custom-persona 'directives #f) '()))
+                  (dir-texts
+                    (filter-map
+                      (lambda (d)
+                        (let
+                            ((p
+                               (search-path %load-path
+                                            (format #f "geasa/persona-base/prompts/directives/~a.md" d))))
+                          (and p (read-utf8-trimmed p))))
+                      (if (list? dirs)
+                        dirs
+                        '()))))
+               (string-join (cons ident dir-texts) "\n\n")))
+           (persona-id (persona-prompt-text persona-id))
+           (else #f)))
        (provider-name (get-prop entry 'provider #f))
        (preset (and provider-name (badb-config-get-provider config provider-name))))
     `((name .
@@ -164,7 +188,7 @@ Falls back to DEFAULT-PERSONA when CONFIG specifies no persona."
                (symbol->string name)
                name))
       (persona-id . ,persona-id)
-      (persona-text . ,(and persona-id (persona-prompt-text persona-id)))
+      (persona-text . ,persona-text)
       (provider . ,provider-name)
       (endpoint . ,(and preset (get-prop preset 'endpoint #f)))
       (api-key . ,(and preset (get-prop preset 'api-key #f)))

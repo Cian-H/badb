@@ -67,6 +67,20 @@
                  badb-config-allow-missing-thinking?
                  badb-config-agents
                  badb-config-get-agent
+                 badb-config-set-agent!
+                 badb-config-delete-agent!
+                 badb-config-harness-agent
+                 badb-config-set-harness-agent!
+                 badb-config-personas
+                 badb-config-get-persona
+                 badb-config-set-persona!
+                 badb-config-delete-persona!
+                 badb-config-agentic-tools
+                 badb-config-get-agentic-tool
+                 badb-config-set-agentic-tool!
+                 badb-config-delete-agentic-tool!
+                 badb-config-set-provider!
+                 badb-config-delete-provider!
                  badb-config-synthesis-model
                  badb-config-set-synthesis-model!
                  badb-config-resolve-provider
@@ -605,6 +619,144 @@ form itself, which would corrupt single-role configurations."
                                  opts))))
     (set-badb-config-options! config new-opts)
     config))
+
+(define (%catalog-entries config catalog-key)
+        "Return the alist stored under CATALOG-KEY in CONFIG options, or '()."
+        (let
+            ((opts (badb-config-options config)) (cat-lens (key-ref catalog-key)))
+          (or (focus cat-lens opts) '())))
+
+(define (%catalog-get config catalog-key name)
+        "Look up NAME (symbol or string) in CATALOG-KEY of CONFIG options."
+        (let*
+            ((sym (ensure-symbol name))
+             (str (symbol->string sym))
+             (entries (%catalog-entries config catalog-key)))
+          (or (assq-ref entries sym) (assoc-ref entries str))))
+
+(define
+  (%catalog-set! config catalog-key name props)
+  "Set or replace NAME with PROPS in CATALOG-KEY of CONFIG options."
+  (let*
+      ((sym (ensure-symbol name))
+       (str (symbol->string sym))
+       (opts (badb-config-options config))
+       (cat-entry (or (assq catalog-key opts) (list catalog-key)))
+       (entries (cdr cat-entry))
+       (new-entries
+         (cons (cons sym props)
+               (filter
+                 (lambda (e)
+                   (not (and (pair? e) (or (eq? (car e) sym) (equal? (car e) str)))))
+                 entries)))
+       (new-opts
+         (cons (cons catalog-key new-entries)
+               (filter
+                 (lambda (opt)
+                   (not (and (pair? opt) (eq? (car opt) catalog-key))))
+                 opts))))
+    (set-badb-config-options! config new-opts)
+    config))
+
+(define
+  (%catalog-delete! config catalog-key name)
+  "Delete NAME from CATALOG-KEY of CONFIG options."
+  (let*
+      ((sym (ensure-symbol name))
+       (str (symbol->string sym))
+       (opts (badb-config-options config))
+       (cat-entry (assq catalog-key opts)))
+    (when cat-entry
+      (let*
+          ((entries (cdr cat-entry))
+           (new-entries
+             (filter
+               (lambda (e)
+                 (not (and (pair? e) (or (eq? (car e) sym) (equal? (car e) str)))))
+               entries))
+           (new-opts
+             (cons (cons catalog-key new-entries)
+                   (filter
+                     (lambda (opt)
+                       (not (and (pair? opt) (eq? (car opt) catalog-key))))
+                     opts))))
+        (set-badb-config-options! config new-opts)))
+    config))
+
+(define
+  (badb-config-set-agent! config name props)
+  "Create or update agent NAME with property list PROPS in CONFIG."
+  (%catalog-set! config 'agents name props))
+
+(define (badb-config-delete-agent! config name)
+        "Delete agent NAME from CONFIG."
+        (%catalog-delete! config 'agents name))
+
+(define*
+  (badb-config-harness-agent config #:optional (default "badb"))
+  "Return the active parent harness agent name from CONFIG, defaulting to \"badb\"."
+  (or (get-prop (badb-config-options config) 'harness-agent #f) default))
+
+(define
+  (badb-config-set-harness-agent! config agent-name)
+  "Set the active parent harness agent name in CONFIG options."
+  (let*
+      ((opts (badb-config-options config))
+       (new-opts
+         (cons
+           (list 'harness-agent (ensure-string agent-name))
+           (filter
+             (lambda (opt)
+               (not (and (pair? opt) (eq? (car opt) 'harness-agent))))
+             opts))))
+    (set-badb-config-options! config new-opts)
+    config))
+
+(define (badb-config-personas config)
+        "Return the custom personas catalog from CONFIG options."
+        (%catalog-entries config 'personas))
+
+(define (badb-config-get-persona config name)
+        "Retrieve custom persona NAME from CONFIG options, or #f."
+        (%catalog-get config 'personas name))
+
+(define
+  (badb-config-set-persona! config name props)
+  "Create or update custom persona NAME with PROPS in CONFIG."
+  (%catalog-set! config 'personas name props))
+
+(define (badb-config-delete-persona! config name)
+        "Delete custom persona NAME from CONFIG."
+        (%catalog-delete! config 'personas name))
+
+(define (badb-config-agentic-tools config)
+        "Return the agentic-tools catalog from CONFIG options."
+        (%catalog-entries config 'agentic-tools))
+
+(define
+  (badb-config-get-agentic-tool config name)
+  "Retrieve agentic-tool NAME from CONFIG options, or #f."
+  (%catalog-get config 'agentic-tools name))
+
+(define
+  (badb-config-set-agentic-tool! config name props)
+  "Create or update agentic-tool NAME with PROPS in CONFIG."
+  (%catalog-set! config 'agentic-tools name props))
+
+(define
+  (badb-config-delete-agentic-tool! config name)
+  "Delete agentic-tool NAME from CONFIG."
+  (%catalog-delete! config 'agentic-tools name))
+
+(define
+  (badb-config-set-provider! config name props)
+  "Create or update provider preset NAME with PROPS in CONFIG."
+  (%catalog-set! config 'providers name props))
+
+(define
+  (badb-config-delete-provider! config name)
+  "Delete provider preset NAME from CONFIG."
+  (%catalog-delete! config 'providers name))
 
 ;;;
 ;;; Tolerant property lens (guile-lens over get-prop matching)

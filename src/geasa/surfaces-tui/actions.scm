@@ -14,6 +14,8 @@
                #:use-module
                (badb geis bundle)
                #:use-module
+               (geasa providers-model common)
+               #:use-module
                (geasa providers-model openai)
                #:use-module
                (geasa capabilities-mcp plugin)
@@ -57,6 +59,12 @@
                (geasa surfaces-config-modal plugin)
                #:use-module
                (geasa surfaces-diff-review plugin)
+               #:use-module
+               ((geasa surfaces-crud plugin) #:prefix crud:)
+               #:use-module
+               (geasa surfaces-overlay plugin)
+               #:use-module
+               (geasa surfaces-widgets plugin)
                #:use-module
                (geasa surfaces-knowledge-browser plugin)
                #:use-module
@@ -1361,62 +1369,62 @@ or a timestamped badb-conversation-*.md in the startup directory."
                                                                   (ctx (string->symbol (or ctx-str "global"))))
                                                                (keymap-bind! km (parse-key-spec new-key) act #:context ctx)))))))
 
-(define
-  (config-modal-provider-entries cfg cur-ep cur-model)
-  "Build provider tab entries for the /config modal."
-  (let*
-      ((raw-provs
-         (if cfg
-           (badb-config-providers cfg)
-           '()))
-       (preset-entries
-         (map
-           (lambda (p)
-             (let*
-                 ((pname (ensure-string (car p)))
-                  (plist
-                    (if (list? (cdr p))
-                      (cdr p)
-                      '()))
-                  (ep (ensure-string (or (get-prop plist 'endpoint "") "")))
-                  (raw-mdl
-                    (or (get-prop plist 'model #f)
-                        (let ((ms (get-prop plist 'models #f))) (and (pair? ms) (car ms)))
-                        ""))
-                  (mdl (ensure-string raw-mdl))
-                  (summary
-                    (if (string-null? mdl)
-                      ep
-                      (format #f "~a @ ~a" mdl ep)))
-                  (active? (and (string? cur-ep) (string? ep) (string=? ep cur-ep))))
-               `((key . ,pname) (label . ,pname)
-                 (summary . ,summary)
-                 (active? . ,active?)
-                 (value .
-                        ,(if active?
-                           (string-append "★ " summary)
-                           summary))
+(define (config-modal-provider-entries cfg)
+        "Build Providers & Models tab entries for the /config modal (infrastructure
+management only: providers, endpoints, and associated models)."
+        (let*
+            ((raw-provs
+               (if cfg
+                 (badb-config-providers cfg)
+                 '()))
+             (create-entry
+               `((key . "create-provider")
+                 (label . "+ Create Provider")
+                 (action . config-create-provider)
+                 (value . "")
                  (description .
-                              ,(format #f "Endpoint: ~a | Model: ~a (Space/Enter to activate)" ep mdl)))))
-           raw-provs))
-       (base-entries
-         (list
-           `((key . "change-model") (label . "Model")
-             (action . open-model-menu)
-             (value .
-                    ,(if (string-null? cur-model)
-                       "(none)"
-                       cur-model))
-             (description .
-                          "Space/Enter to pick from live/recorded models or set a custom model"))
-           `((key . "change-endpoint") (label . "Endpoint")
-             (action . open-endpoint-menu)
-             (value .
-                    ,(if (string-null? (ensure-string (or cur-ep "")))
-                       "(none)"
-                       cur-ep))
-             (description . "Space/Enter to pick an endpoint preset or set a custom URL")))))
-    (append base-entries preset-entries)))
+                              "Add a new provider preset (endpoint, API key, associated models)")))
+             (preset-entries
+               (map
+                 (lambda (p)
+                   (let*
+                       ((pname (ensure-string (car p)))
+                        (plist
+                          (if (list? (cdr p))
+                            (cdr p)
+                            '()))
+                        (ep (ensure-string (or (get-prop plist 'endpoint "") "")))
+                        (models
+                          (or (get-prop plist 'models #f)
+                              (let ((m (get-prop plist 'model #f)))
+                                (if m
+                                  (list m)
+                                  '()))))
+                        (mcount
+                          (if (list? models)
+                            (length models)
+                            0)))
+                     `((key . ,pname) (label . ,pname)
+                       (provider-name . ,pname)
+                       (action . config-provider-actions)
+                       (value .
+                              ,(format #f
+                                       "~a (~a model~a)"
+                                       ep
+                                       mcount
+                                       (if (= mcount 1)
+                                         ""
+                                         "s")))
+                       (description .
+                                    ,(format #f
+                                             "Provider '~a' | Endpoint: ~a | Models: ~a (Space/Enter to manage)"
+                                             pname
+                                             ep
+                                             (if (pair? models)
+                                               (string-join (map ensure-string models) ", ")
+                                               "none"))))))
+                 raw-provs)))
+          (cons create-entry preset-entries)))
 
 (define
   (config-modal-guardrail-entries pol allow-missing?)
@@ -1449,51 +1457,758 @@ or a timestamped badb-conversation-*.md in the startup directory."
                              ,(format #f "Highlight to preview ~a; Space/Enter to apply" tstr)))))
           (all-theme-names)))
 
+(define (config-available-geasa)
+        "Return sorted list of geis feature-ids available in the environment."
+        (let ((seen '()))
+          (for-each
+            (lambda (root)
+              (when (file-exists? root)
+                (let
+                    ((d
+                       (catch #t
+                         (lambda ()
+                           (opendir root))
+                         (lambda _
+                           #f))))
+                  (when d
+                    (let loop
+                      ()
+                      (let
+                          ((entry
+                             (catch #t
+                               (lambda ()
+                                 (readdir d))
+                               (lambda _
+                                 #f))))
+                        (when (and entry (not (eof-object? entry)))
+                          (unless (member entry '("." ".."))
+                            (let
+                                ((manifest (string-append root "/" entry "/manifest.scm")))
+                              (when
+                                  (and (file-exists? manifest) (not (member entry seen)))
+                                (set! seen (cons entry seen)))))
+                          (loop))))
+                    (closedir d)))))
+            (append (geis-bundle-search-path) '(".badb/geasa")))
+          (sort seen string<?)))
+
+(define (config-parent-enabled-geasa workspace)
+        "Return list of geis feature-ids currently enabled in the parent harness."
+        (filter
+          (lambda (fid)
+            (geis-tui-enabled? fid workspace))
+          (config-available-geasa)))
+
+(define (config-available-personas cfg)
+        "Return sorted list of available persona IDs (custom + built-in persona-* bundles)."
+        (let
+            ((custom
+               (if cfg
+                 (map
+                   (lambda (p)
+                     (ensure-string (car p)))
+                   (badb-config-personas cfg))
+                 '()))
+             (builtins
+               (filter
+                 (lambda (fid)
+                   (and (string-prefix? "persona-" fid) (not (string=? fid "persona-base"))))
+                 (config-available-geasa))))
+          (delete-duplicates (append custom builtins) string=?)))
+
 (define
-  (config-modal-synthesizer-entries cfg synth-model)
-  "Build synthesizer tab entries for the /config modal."
+  (config-modal-agent-entries cfg cur-ep cur-model)
+  "Build Agents tab entries for the /config modal (including the parent
+harness agent, defaulting to 'badb')."
   (let*
-      ((recorded-models
+      ((harness-name
          (if cfg
-           (config-recorded-models cfg)
+           (badb-config-harness-agent cfg)
+           "badb"))
+       (raw-agents
+         (if cfg
+           (badb-config-agents cfg)
            '()))
-       (synth-choices
+       (names
          (delete-duplicates
-           (cons synth-model (append '("auto" "local") recorded-models))
-           equal?)))
-    (list
-      `((key . "synthesis-model")
-        (label . "Synthesis model")
-        (value . ,synth-model)
-        (choices . ,synth-choices)
-        (description . "Space/Enter to cycle synthesis model"))
-      `((key . "choose-synth-model")
-        (label . "Choose/Set synthesis model")
-        (action . open-synth-model-menu)
-        (value . ,synth-model)
-        (description .
-                     "Space/Enter to pick from recorded models or enter a custom model"))
-      `((key . "choose-synth-provider")
-        (label . "Synthesis provider")
-        (action . open-synth-provider-menu)
-        (value . "configure")
-        (description .
-                     "Space/Enter to pick synthesis provider or inherit chat provider")))))
+           (cons harness-name
+                 (append '("investigate" "synthesis")
+                         (map
+                           (lambda (a)
+                             (ensure-string (car a)))
+                           raw-agents)))
+           string=?))
+       (tools
+         (if cfg
+           (badb-config-agentic-tools cfg)
+           '()))
+       (create-entry
+         `((key . "create-agent")
+           (label . "+ Create Agent")
+           (action . config-create-agent)
+           (value . "")
+           (description . "Create a new named agent bound to a provider and model"))))
+    (cons create-entry
+          (map
+            (lambda (aname)
+              (let*
+                  ((entry (and cfg (badb-config-get-agent cfg aname)))
+                   (parent? (string=? aname harness-name))
+                   (prov (or (and entry (get-prop entry 'provider #f)) "inherit"))
+                   (mdl
+                     (or (and entry (get-prop entry 'model #f))
+                         (if parent?
+                           (if (string-null? cur-model)
+                             "auto"
+                             cur-model)
+                           "auto")))
+                   (used-by
+                     (filter-map
+                       (lambda (t)
+                         (and
+                           (equal? (ensure-string (get-prop (cdr t) 'agent "")) aname)
+                           (ensure-string (car t))))
+                       tools)))
+                `((key . ,aname)
+                  (label .
+                         ,(if parent?
+                            (format #f "~a (parent)" aname)
+                            aname))
+                  (agent-name . ,aname)
+                  (action . config-agent-actions)
+                  (value . ,(format #f "~a / ~a" prov mdl))
+                  (description .
+                               ,(format #f
+                                        "Agent '~a' | Provider: ~a | Model: ~a~a (Space/Enter to manage)"
+                                        aname
+                                        prov
+                                        mdl
+                                        (if (pair? used-by)
+                                          (format #f " | Used by: ~a" (string-join used-by ", "))
+                                          ""))))))
+            names))))
+
+(define (config-modal-persona-entries cfg)
+        "Build Personas tab entries for the /config modal."
+        (let*
+            ((custom
+               (if cfg
+                 (badb-config-personas cfg)
+                 '()))
+             (custom-names
+               (map
+                 (lambda (p)
+                   (ensure-string (car p)))
+                 custom))
+             (builtins
+               (filter
+                 (lambda (fid)
+                   (and (string-prefix? "persona-" fid)
+                        (not (string=? fid "persona-base"))
+                        (not (member fid custom-names))))
+                 (config-available-geasa)))
+             (create-entry
+               `((key . "create-persona")
+                 (label . "+ Create Persona")
+                 (action . config-create-persona)
+                 (value . "")
+                 (description . "Create a new custom persona with identity and directives"))))
+          (append (list create-entry)
+                  (map
+                    (lambda (pname)
+                      (let*
+                          ((entry (badb-config-get-persona cfg pname))
+                           (dirs (or (and entry (get-prop entry 'directives #f)) '()))
+                           (ident (or (and entry (get-prop entry 'identity #f)) "")))
+                        `((key . ,pname) (label . ,pname)
+                          (persona-name . ,pname)
+                          (persona-kind . custom)
+                          (action . config-persona-actions)
+                          (value .
+                                 ,(format #f
+                                          "custom (~a directives)"
+                                          (if (list? dirs)
+                                            (length dirs)
+                                            0)))
+                          (description .
+                                       ,(format #f
+                                                "Custom persona '~a': ~a (Space/Enter to manage)"
+                                                pname
+                                                (if (> (string-length ident) 80)
+                                                  (string-append (substring ident 0 77) "...")
+                                                  ident))))))
+                    custom-names)
+                  (map
+                    (lambda (pname)
+                      `((key . ,pname) (label . ,pname)
+                        (persona-name . ,pname)
+                        (persona-kind . builtin)
+                        (action . config-persona-actions)
+                        (value . "built-in")
+                        (description .
+                                     ,(format #f "Built-in geis bundle '~a' (Space/Enter to fork to custom)" pname))))
+                    builtins))))
+
+(define (config-modal-agentic-tool-entries cfg)
+        "Build Agentic Tools tab entries for the /config modal."
+        (let*
+            ((raw-tools
+               (if cfg
+                 (badb-config-agentic-tools cfg)
+                 '()))
+             (defaults
+               '(("investigate" (agent "investigate") (persona "persona-investigator"))
+                 ("investigate_parallel" (agent "investigate") (persona "persona-investigator"))
+                 ("spec.synthesize" (agent "synthesis") (persona "persona-synthesizer"))))
+             (names
+               (delete-duplicates
+                 (append
+                   (map
+                     (lambda (t)
+                       (ensure-string (car t)))
+                     raw-tools)
+                   (map car defaults))
+                 string=?))
+             (create-entry
+               `((key . "create-agentic-tool")
+                 (label . "+ Create Agentic Tool")
+                 (action . config-create-agentic-tool)
+                 (value . "")
+                 (description .
+                              "Create a new agentic tool linking an agent, persona, and optional geasa"))))
+          (cons create-entry
+                (map
+                  (lambda (tname)
+                    (let*
+                        ((cfg-entry (and cfg (badb-config-get-agentic-tool cfg tname)))
+                         (def-entry (assoc-ref defaults tname))
+                         (entry (or cfg-entry def-entry '()))
+                         (ag (or (get-prop entry 'agent #f) "badb"))
+                         (pers (or (get-prop entry 'persona #f) "none"))
+                         (geasa (get-prop entry 'geasa #f))
+                         (enabled? (not (eq? (get-prop entry 'enabled #t) #f)))
+                         (geasa-str
+                           (if (list? geasa)
+                             (format #f "~a geasa" (length geasa))
+                             "inherit parent")))
+                      `((key . ,tname)
+                        (label .
+                               ,(if enabled?
+                                  tname
+                                  (format #f "~a (disabled)" tname)))
+                        (tool-name . ,tname)
+                        (action . config-agentic-tool-actions)
+                        (value . ,(format #f "~a + ~a [~a]" ag pers geasa-str))
+                        (description .
+                                     ,(format #f
+                                              "Tool '~a' -> Agent: ~a | Persona: ~a | Geasa: ~a (Space/Enter to manage)"
+                                              tname
+                                              ag
+                                              pers
+                                              geasa-str)))))
+                  names))))
+
+(define*
+  (tui-open-picker-modal! st title items on-select #:optional (back-tab #f))
+  "Open a single-select modal picker delegating to surfaces-crud."
+  (crud:tui-open-picker-modal!
+    (lambda (ov)
+      (tui-push-modal-overlay! st ov))
+    (lambda ()
+      (tui-pop-modal-overlay! st))
+    title
+    items
+    on-select
+    (and back-tab
+         (lambda ()
+           (tui-open-config-modal! st back-tab)))))
+
+(define
+  (tui-open-geasa-toggle-modal! st tool-name cfg)
+  "Open a multi-toggle modal of all available geasa for TOOL-NAME,
+defaulting to the parent harness's enabled geasa."
+  (let*
+      ((all-geasa (config-available-geasa))
+       (parent-geasa (config-parent-enabled-geasa (getcwd)))
+       (entry (and cfg (badb-config-get-agentic-tool cfg tool-name)))
+       (explicit (and entry (get-prop entry 'geasa #f)))
+       (active-set
+         (if (list? explicit)
+           explicit
+           parent-geasa))
+       (items
+         (map
+           (lambda (fid)
+             `((key . ,fid) (label . ,fid) (value . ,(and (member fid active-set) #t))))
+           all-geasa))
+       (subtitle
+         (if (list? explicit)
+           "Custom geasa override active (press 'r' to reset to inherit parent)"
+           "Inheriting parent geasa by default (toggle any geis to customize)"))
+       (save-geasa!
+         (lambda (chosen-or-#f)
+           (let*
+               ((cur (or (badb-config-get-agentic-tool cfg tool-name) '()))
+                (cleaned
+                  (filter
+                    (lambda (p)
+                      (not (and (pair? p) (eq? (car p) 'geasa))))
+                    cur))
+                (next
+                  (if chosen-or-#f
+                    (cons (list 'geasa chosen-or-#f) cleaned)
+                    cleaned)))
+             (badb-config-set-agentic-tool! cfg tool-name next)
+             (tui-try-save-config! st)
+             (tui-open-config-modal! st 'agentic-tools)))))
+    (crud:tui-open-toggle-list-modal!
+      (lambda (ov)
+        (tui-push-modal-overlay! st ov))
+      (lambda ()
+        (tui-pop-modal-overlay! st))
+      (format #f "Geasa for '~a'" tool-name)
+      subtitle
+      items
+      save-geasa!
+      #:on-reset
+      (lambda ()
+        (save-geasa! #f))
+      #:on-cancel
+      (lambda ()
+        (tui-open-config-modal! st 'agentic-tools)))))
+
+(define (%set-prop-in-alist props key val)
+        (cons (list key val)
+              (filter
+                (lambda (p)
+                  (not (and (pair? p) (eq? (car p) key))))
+                (or props '()))))
+
+(define
+  (config-provider-models cfg prov-name fallback-client)
+  "Collect available model names for PROV-NAME (live /models when reachable,
+plus models recorded on the provider preset in CFG)."
+  (let*
+      ((preset (and prov-name cfg (badb-config-get-provider cfg prov-name)))
+       (recorded
+         (if preset
+           (let
+               ((raw
+                  (or (get-prop preset 'models #f)
+                      (let ((m (get-prop preset 'model #f))) (and m (list m))))))
+             (if (list? raw)
+               (filter-map
+                 (lambda (m)
+                   (and (string? m) (not (string-null? m)) m))
+                 raw)
+               '()))
+           (if cfg
+             (config-recorded-models cfg)
+             '())))
+       (client
+         (cond
+           (preset
+             (let
+                 ((ep (get-prop preset 'endpoint #f)) (ak (get-prop preset 'api-key #f)))
+               (and (string? ep)
+                    (not (string-null? ep))
+                    (make-model-client #:endpoint ep #:api-key ak))))
+           (else fallback-client)))
+       (live
+         (if client
+           (call-with-values
+             (lambda ()
+               (fetch-live-models client))
+             (lambda (ids _err)
+               (or ids '())))
+           '())))
+    (delete-duplicates (append live recorded) string=?)))
+
+(define
+  (config-pick-agent-model! st cfg aname prov-name)
+  "Open a model selector for agent ANAME using PROV-NAME's available models
+with an optional manual write-in entry."
+  (let*
+      ((harness-name (badb-config-harness-agent cfg))
+       (cur-entry (or (badb-config-get-agent cfg aname) '()))
+       (cur-mdl (or (get-prop cur-entry 'model #f) ""))
+       (models (config-provider-models cfg prov-name (tui-client st)))
+       (apply-model!
+         (lambda (mdl)
+           (let
+               ((fresh (or (badb-config-get-agent cfg aname) '())))
+             (badb-config-set-agent! cfg aname (%set-prop-in-alist fresh 'model mdl))
+             (when (string=? aname harness-name)
+               (set-tui-cur-model! st mdl)
+               (tui-refresh-client! st))
+             (tui-try-save-config! st)
+             (tui-open-config-modal! st 'agents))))
+       (items
+         (append
+           (map
+             (lambda (m)
+               `((key . ,m) (label . ,m)
+                 (value .
+                        ,(cond
+                           ((string=? m cur-mdl) "current")
+                           (prov-name (ensure-string prov-name))
+                           (else "recorded")))))
+             models)
+           '(((key . __custom__)
+              (label . "Type a model name manually...")
+              (value . "write-in"))))))
+    (tui-open-picker-modal! st
+                            (format #f "Model for '~a' (~a)" aname (or prov-name "inherit"))
+                            items
+                            (lambda (sel)
+                              (if (eq? (assq-ref sel 'key) '__custom__)
+                                (tui-open-text-prompt-modal! st
+                                                             (format #f "Model for '~a'" aname)
+                                                             cur-mdl
+                                                             apply-model!)
+                                (apply-model! (assq-ref sel 'key))))
+                            'agents)))
+
+(define (config-agent-action! st cfg item)
+        "Handle CRUD actions for an agent in the /config Agents tab."
+        (let*
+            ((aname (or (assq-ref item 'agent-name) (assq-ref item 'key)))
+             (harness-name (badb-config-harness-agent cfg))
+             (prov-items
+               (cons
+                 '((key . #f) (label . "inherit") (value . "Use active provider"))
+                 (map
+                   (lambda (p)
+                     (let ((pn (ensure-string (car p))))
+                       `((key . ,pn) (label . ,pn) (value . ,(or (get-prop (cdr p) 'endpoint #f) "")))))
+                   (badb-config-providers cfg))))
+             (save-provider!
+               (lambda (p)
+                 (let*
+                     ((fresh (or (badb-config-get-agent cfg aname) '()))
+                      (upd
+                        (if p
+                          (%set-prop-in-alist fresh 'provider p)
+                          (filter
+                            (lambda (x)
+                              (not (and (pair? x) (eq? (car x) 'provider))))
+                            fresh))))
+                   (badb-config-set-agent! cfg aname upd)
+                   (when (string=? aname harness-name)
+                     (let*
+                         ((preset (and p (badb-config-get-provider cfg p)))
+                          (ep (and preset (get-prop preset 'endpoint #f))))
+                       (when (and (string? ep) (not (string-null? ep)))
+                         (set-tui-cur-endpoint! st ep)
+                         (tui-refresh-client! st))))
+                   (tui-try-save-config! st))))
+             (actions
+               (append
+                 '(((key . set-provider-and-model) (label . "Set Provider & Model") (value . ""))
+                   ((key . set-model) (label . "Set Model") (value . ""))
+                   ((key . set-provider) (label . "Set Provider") (value . "")))
+                 (if (string=? aname harness-name)
+                   '()
+                   '(((key . set-harness) (label . "Set as Parent Harness Agent") (value . ""))
+                     ((key . delete) (label . "Delete Agent") (value . "")))))))
+          (tui-open-picker-modal! st
+                                  (format #f "Agent: ~a" aname)
+                                  actions
+                                  (lambda (act)
+                                    (let
+                                        ((fresh (or (badb-config-get-agent cfg aname) '())))
+                                      (case (assq-ref act 'key)
+                                        ((set-provider-and-model)
+                                          (tui-open-picker-modal! st
+                                                                  (format #f "Provider for '~a'" aname)
+                                                                  prov-items
+                                                                  (lambda (sel)
+                                                                    (let ((p (assq-ref sel 'key)))
+                                                                      (save-provider! p)
+                                                                      (config-pick-agent-model! st cfg aname p)))
+                                                                  'agents))
+                                        ((set-provider)
+                                          (tui-open-picker-modal! st
+                                                                  (format #f "Provider for '~a'" aname)
+                                                                  prov-items
+                                                                  (lambda (sel)
+                                                                    (save-provider! (assq-ref sel 'key))
+                                                                    (tui-open-config-modal! st 'agents))
+                                                                  'agents))
+                                        ((set-model)
+                                          (config-pick-agent-model! st cfg aname (get-prop fresh 'provider #f)))
+                                        ((set-harness)
+                                          (badb-config-set-harness-agent! cfg aname)
+                                          (tui-try-save-config! st)
+                                          (tui-open-config-modal! st 'agents))
+                                        ((delete) (badb-config-delete-agent! cfg aname)
+                                                  (tui-try-save-config! st)
+                                                  (tui-open-config-modal! st 'agents)))))
+                                  'agents)))
+
+(define (config-persona-action! st cfg item)
+        "Handle CRUD actions for a persona in the /config Personas tab."
+        (let*
+            ((pname (or (assq-ref item 'persona-name) (assq-ref item 'key)))
+             (kind (assq-ref item 'persona-kind))
+             (actions
+               (if (eq? kind 'custom)
+                 '(((key . edit-identity) (label . "Edit Identity") (value . ""))
+                   ((key . toggle-directive)
+                    (label . "Toggle structural-editing directive")
+                    (value . ""))
+                   ((key . delete) (label . "Delete Persona") (value . "")))
+                 '(((key . fork) (label . "Fork to Custom Persona") (value . ""))))))
+          (tui-open-picker-modal! st
+                                  (format #f "Persona: ~a" pname)
+                                  actions
+                                  (lambda (act)
+                                    (case (assq-ref act 'key)
+                                      ((edit-identity)
+                                        (let
+                                            ((cur (or (badb-config-get-persona cfg pname) '())))
+                                          (tui-open-text-prompt-modal! st
+                                                                       (format #f "Identity for '~a'" pname)
+                                                                       (or (get-prop cur 'identity #f) "")
+                                                                       (lambda (txt)
+                                                                         (badb-config-set-persona! cfg pname (%set-prop-in-alist cur 'identity txt))
+                                                                         (tui-try-save-config! st)
+                                                                         (tui-open-config-modal! st 'personas)))))
+                                      ((toggle-directive)
+                                        (let*
+                                            ((cur (or (badb-config-get-persona cfg pname) '()))
+                                             (dirs (or (get-prop cur 'directives #f) '()))
+                                             (d "scheme-structural-editing")
+                                             (next
+                                               (if (member d dirs)
+                                                 (delete d dirs)
+                                                 (cons d dirs))))
+                                          (badb-config-set-persona! cfg pname (%set-prop-in-alist cur 'directives next))
+                                          (tui-try-save-config! st)
+                                          (tui-open-config-modal! st 'personas)))
+                                      ((fork)
+                                        (tui-open-text-prompt-modal! st
+                                                                     (format #f "Custom persona name (fork of ~a)" pname)
+                                                                     (string-append pname "-custom")
+                                                                     (lambda (new-name)
+                                                                       (badb-config-set-persona! cfg
+                                                                                                 new-name
+                                                                                                 `((identity ,(format #f "Custom persona forked from ~a." pname)) (directives ())))
+                                                                       (tui-try-save-config! st)
+                                                                       (tui-open-config-modal! st 'personas))))
+                                      ((delete) (badb-config-delete-persona! cfg pname)
+                                                (tui-try-save-config! st)
+                                                (tui-open-config-modal! st 'personas))))
+                                  'personas)))
+
+(define (config-agentic-tool-action! st cfg item)
+        "Handle CRUD actions for an agentic tool in the /config Agentic Tools tab."
+        (let*
+            ((tname (or (assq-ref item 'tool-name) (assq-ref item 'key)))
+             (actions
+               '(((key . link-agent) (label . "Link Agent") (value . ""))
+                 ((key . link-persona) (label . "Link Persona") (value . ""))
+                 ((key . configure-geasa) (label . "Configure Geasa") (value . ""))
+                 ((key . toggle-enabled) (label . "Toggle Enabled") (value . ""))
+                 ((key . delete) (label . "Delete Agentic Tool") (value . "")))))
+          (tui-open-picker-modal! st
+                                  (format #f "Agentic Tool: ~a" tname)
+                                  actions
+                                  (lambda (act)
+                                    (let
+                                        ((cur (or (badb-config-get-agentic-tool cfg tname) '())))
+                                      (case (assq-ref act 'key)
+                                        ((link-agent)
+                                          (let*
+                                              ((harness-name (badb-config-harness-agent cfg))
+                                               (names
+                                                 (delete-duplicates
+                                                   (cons harness-name
+                                                         (append '("investigate" "synthesis")
+                                                                 (map
+                                                                   (lambda (a)
+                                                                     (ensure-string (car a)))
+                                                                   (badb-config-agents cfg))))
+                                                   string=?))
+                                               (items
+                                                 (map
+                                                   (lambda (n)
+                                                     `((key . ,n) (label . ,n) (value . "")))
+                                                   names)))
+                                            (tui-open-picker-modal! st
+                                                                    (format #f "Agent for '~a'" tname)
+                                                                    items
+                                                                    (lambda (sel)
+                                                                      (badb-config-set-agentic-tool! cfg
+                                                                                                     tname
+                                                                                                     (%set-prop-in-alist cur 'agent (assq-ref sel 'key)))
+                                                                      (tui-try-save-config! st)
+                                                                      (tui-open-config-modal! st 'agentic-tools))
+                                                                    'agentic-tools)))
+                                        ((link-persona)
+                                          (let
+                                              ((items
+                                                 (map
+                                                   (lambda (p)
+                                                     `((key . ,p) (label . ,p) (value . "")))
+                                                   (config-available-personas cfg))))
+                                            (tui-open-picker-modal! st
+                                                                    (format #f "Persona for '~a'" tname)
+                                                                    items
+                                                                    (lambda (sel)
+                                                                      (badb-config-set-agentic-tool! cfg
+                                                                                                     tname
+                                                                                                     (%set-prop-in-alist cur 'persona (assq-ref sel 'key)))
+                                                                      (tui-try-save-config! st)
+                                                                      (tui-open-config-modal! st 'agentic-tools))
+                                                                    'agentic-tools)))
+                                        ((configure-geasa) (tui-open-geasa-toggle-modal! st tname cfg))
+                                        ((toggle-enabled)
+                                          (let
+                                              ((en? (not (eq? (get-prop cur 'enabled #t) #f))))
+                                            (badb-config-set-agentic-tool! cfg
+                                                                           tname
+                                                                           (%set-prop-in-alist cur 'enabled (not en?)))
+                                            (tui-try-save-config! st)
+                                            (tui-open-config-modal! st 'agentic-tools)))
+                                        ((delete)
+                                          (badb-config-delete-agentic-tool! cfg tname)
+                                          (tui-try-save-config! st)
+                                          (tui-open-config-modal! st 'agentic-tools)))))
+                                  'agentic-tools)))
+
+(define (config-provider-action! st cfg item)
+        "Handle CRUD actions for a provider in the /config Providers & Models tab."
+        (let*
+            ((pname (or (assq-ref item 'provider-name) (assq-ref item 'key)))
+             (actions
+               '(((key . set-endpoint) (label . "Set Endpoint URL") (value . ""))
+                 ((key . add-model) (label . "Add Associated Model") (value . ""))
+                 ((key . remove-model) (label . "Remove Associated Model") (value . ""))
+                 ((key . delete) (label . "Delete Provider") (value . "")))))
+          (tui-open-picker-modal! st
+                                  (format #f "Provider: ~a" pname)
+                                  actions
+                                  (lambda (act)
+                                    (let
+                                        ((cur (or (badb-config-get-provider cfg pname) '())))
+                                      (case (assq-ref act 'key)
+                                        ((set-endpoint)
+                                          (tui-open-text-prompt-modal! st
+                                                                       (format #f "Endpoint URL for '~a'" pname)
+                                                                       (or (get-prop cur 'endpoint #f) "http://127.0.0.1:1234/v1")
+                                                                       (lambda (ep)
+                                                                         (badb-config-set-provider! cfg pname (%set-prop-in-alist cur 'endpoint ep))
+                                                                         (tui-try-save-config! st)
+                                                                         (tui-open-config-modal! st 'providers))))
+                                        ((add-model)
+                                          (tui-open-text-prompt-modal! st
+                                                                       (format #f "Add model to '~a'" pname)
+                                                                       ""
+                                                                       (lambda (mdl)
+                                                                         (let*
+                                                                             ((ms (or (get-prop cur 'models #f) '()))
+                                                                              (next
+                                                                                (delete-duplicates
+                                                                                  (cons mdl
+                                                                                        (if (list? ms)
+                                                                                          ms
+                                                                                          '()))
+                                                                                  string=?)))
+                                                                           (badb-config-set-provider! cfg pname (%set-prop-in-alist cur 'models next))
+                                                                           (tui-try-save-config! st)
+                                                                           (tui-open-config-modal! st 'providers)))))
+                                        ((remove-model)
+                                          (let*
+                                              ((ms (or (get-prop cur 'models #f) '()))
+                                               (items
+                                                 (map
+                                                   (lambda (m)
+                                                     `((key . ,m) (label . ,m) (value . "")))
+                                                   (if (list? ms)
+                                                     ms
+                                                     '()))))
+                                            (tui-open-picker-modal! st
+                                                                    (format #f "Remove model from '~a'" pname)
+                                                                    items
+                                                                    (lambda (sel)
+                                                                      (let
+                                                                          ((next
+                                                                             (delete (assq-ref sel 'key)
+                                                                                     (if (list? ms)
+                                                                                       ms
+                                                                                       '()))))
+                                                                        (badb-config-set-provider! cfg pname (%set-prop-in-alist cur 'models next))
+                                                                        (tui-try-save-config! st)
+                                                                        (tui-open-config-modal! st 'providers)))
+                                                                    'providers)))
+                                        ((delete)
+                                          (badb-config-delete-provider! cfg pname)
+                                          (tui-try-save-config! st)
+                                          (tui-open-config-modal! st 'providers)))))
+                                  'providers)))
+
+(define
+  (config-modal-dispatch-action! st cfg item)
+  "Dispatch an action item activated inside the /config modal."
+  (let ((act (assq-ref item 'action)))
+    (case act
+      ((config-create-agent)
+        (tui-open-text-prompt-modal! st
+                                     "New Agent Name"
+                                     ""
+                                     (lambda (aname)
+                                       (badb-config-set-agent! cfg aname '())
+                                       (tui-try-save-config! st)
+                                       (tui-open-config-modal! st 'agents))))
+      ((config-agent-actions) (config-agent-action! st cfg item))
+      ((config-create-persona)
+        (tui-open-text-prompt-modal! st
+                                     "New Persona Name"
+                                     ""
+                                     (lambda (pname)
+                                       (tui-open-text-prompt-modal! st
+                                                                    (format #f "Identity for '~a'" pname)
+                                                                    ""
+                                                                    (lambda (ident)
+                                                                      (badb-config-set-persona! cfg pname `((identity ,ident) (directives ())))
+                                                                      (tui-try-save-config! st)
+                                                                      (tui-open-config-modal! st 'personas))))))
+      ((config-persona-actions) (config-persona-action! st cfg item))
+      ((config-create-agentic-tool)
+        (tui-open-text-prompt-modal! st
+                                     "New Agentic Tool Name"
+                                     ""
+                                     (lambda (tname)
+                                       (badb-config-set-agentic-tool! cfg
+                                                                      tname
+                                                                      `((agent ,(badb-config-harness-agent cfg))))
+                                       (tui-try-save-config! st)
+                                       (tui-open-config-modal! st 'agentic-tools))))
+      ((config-agentic-tool-actions) (config-agentic-tool-action! st cfg item))
+      ((config-create-provider)
+        (tui-open-text-prompt-modal! st
+                                     "New Provider Name"
+                                     ""
+                                     (lambda (pname)
+                                       (tui-open-text-prompt-modal! st
+                                                                    (format #f "Endpoint URL for '~a'" pname)
+                                                                    "http://127.0.0.1:1234/v1"
+                                                                    (lambda (ep)
+                                                                      (badb-config-set-provider! cfg pname `((endpoint ,ep) (models ())))
+                                                                      (tui-try-save-config! st)
+                                                                      (tui-open-config-modal! st 'providers))))))
+      ((config-provider-actions) (config-provider-action! st cfg item))
+      (else
+        (when (symbol? act) (tui-apply-menu-selection! st (cons (cons "" "") act) #f))))))
 
 (define (config-modal-on-highlight st item)
         "Handle highlight/activation callbacks from the /config modal."
         (when (pair? item)
           (cond
             ((eq? (assq-ref item 'tab) 'action)
-              (let ((act (assq-ref item 'action)))
-                (when (symbol? act)
-                  (tui-pop-modal-overlay! st)
-                  (tui-apply-menu-selection! st (cons (cons "" "") act) #f))))
-            ((eq? (assq-ref item 'tab) 'providers)
-              (let ((pname (assq-ref item 'key)))
-                (when
-                    (and (string? pname) (not (string=? pname "active")))
-                  (handle-provider-cmd! st pname))))
+              (tui-pop-modal-overlay! st)
+              (config-modal-dispatch-action! st (tui-cfg st) item))
             (else
               (let ((tname (assq-ref item 'key)))
                 (when (string? tname)
@@ -1517,24 +2232,31 @@ or a timestamped badb-conversation-*.md in the startup directory."
              (equal? (assq-ref it 'key) "level"))
            guard-list))
        (lvl-str (and lvl-entry (assq-ref lvl-entry 'value)))
-       (synth-list (or (assq-ref snapshot 'synthesizer) '()))
-       (synth-entry
-         (find
-           (lambda (it)
-             (equal? (assq-ref it 'key) "synthesis-model"))
-           synth-list))
-       (synth-val (and synth-entry (assq-ref synth-entry 'value))))
+       (harness-name (and cfg (badb-config-harness-agent cfg)))
+       (harness-entry (and cfg harness-name (badb-config-get-agent cfg harness-name)))
+       (harness-model (and harness-entry (get-prop harness-entry 'model #f)))
+       (harness-prov (and harness-entry (get-prop harness-entry 'provider #f)))
+       (harness-ep
+         (and harness-prov
+              cfg
+              (let
+                  ((p (badb-config-get-provider cfg harness-prov)))
+                (and p (get-prop p 'endpoint #f))))))
     (when active-th
       (let ((tname (assq-ref active-th 'key)))
         (tui-apply-live-theme! st tname)
         (when cfg (badb-config-set-ui-theme! cfg tname))))
     (when (and pol (string? lvl-str))
       (set-guardrail-policy-level! pol (string->symbol lvl-str)))
-    (when (and cfg (string? synth-val))
-      (badb-config-set-synthesis-model! cfg synth-val)
-      ;; The modal edits the default; drop any session override so the new
-      ;; default takes effect immediately.
-      (set-tui-cur-synthesis-model! st #f))
+    (when
+        (and (not (tui-cur-model-override? st))
+             (string? harness-model)
+             (not (string-null? harness-model)))
+      (set-tui-cur-model! st harness-model))
+    (when
+        (and (string? harness-ep) (not (string-null? harness-ep)))
+      (set-tui-cur-endpoint! st harness-ep))
+    (tui-refresh-client! st)
     (unless (equal? (getenv "BADB_CLEAN") "1")
       (if (eq? scope 'user)
         (catch #t
@@ -1544,36 +2266,40 @@ or a timestamped badb-conversation-*.md in the startup directory."
             #f))
         (tui-try-save-config! st)))))
 
-(define (tui-open-config-modal! st)
-        "Open the /config tabbed workbench overlay."
-        (let*
-            ((cfg (tui-cfg st)) (pol (tui-policy st))
-             (cur-theme
-               (or
-                 (and (tui-ui-theme st) (theme-name (tui-ui-theme st)))
-                 (and cfg (badb-config-ui-theme cfg))
-                 "badb-dark"))
-             (cur-ep (tui-cur-endpoint st))
-             (cur-model (ensure-string (or (tui-cur-model st) "")))
-             (allow-missing? (and cfg (badb-config-allow-missing-thinking? cfg cur-ep)))
-             (synth-model (or (tui-cur-synthesis-model st)
-                              (and cfg (badb-config-synthesis-model cfg))
-                              "auto")))
-          (tui-push-modal-overlay! st
-                                   (make-config-modal-overlay #:providers
-                                                              (config-modal-provider-entries cfg cur-ep cur-model)
-                                                              #:guardrails
-                                                              (config-modal-guardrail-entries pol allow-missing?)
-                                                              #:themes
-                                                              (config-modal-theme-entries cur-theme)
-                                                              #:synthesizer
-                                                              (config-modal-synthesizer-entries cfg synth-model)
-                                                              #:on-highlight
-                                                              (lambda (item)
-                                                                (config-modal-on-highlight st item))
-                                                              #:on-save
-                                                              (lambda (scope snapshot)
-                                                                (config-modal-on-save st cfg pol scope snapshot))))))
+(define*
+  (tui-open-config-modal! st #:optional (active-tab 'agents))
+  "Open the /config tabbed workbench overlay."
+  (let*
+      ((cfg (tui-cfg st)) (pol (tui-policy st))
+       (cur-theme
+         (or
+           (and (tui-ui-theme st) (theme-name (tui-ui-theme st)))
+           (and cfg (badb-config-ui-theme cfg))
+           "badb-dark"))
+       (cur-ep (tui-cur-endpoint st))
+       (cur-model (ensure-string (or (tui-cur-model st) "")))
+       (allow-missing? (and cfg (badb-config-allow-missing-thinking? cfg cur-ep))))
+    (tui-push-modal-overlay! st
+                             (make-config-modal-overlay #:active-tab
+                                                        active-tab
+                                                        #:agents
+                                                        (config-modal-agent-entries cfg cur-ep cur-model)
+                                                        #:personas
+                                                        (config-modal-persona-entries cfg)
+                                                        #:agentic-tools
+                                                        (config-modal-agentic-tool-entries cfg)
+                                                        #:guardrails
+                                                        (config-modal-guardrail-entries pol allow-missing?)
+                                                        #:themes
+                                                        (config-modal-theme-entries cur-theme)
+                                                        #:providers
+                                                        (config-modal-provider-entries cfg)
+                                                        #:on-highlight
+                                                        (lambda (item)
+                                                          (config-modal-on-highlight st item))
+                                                        #:on-save
+                                                        (lambda (scope snapshot)
+                                                          (config-modal-on-save st cfg pol scope snapshot))))))
 
 (define (%run-git-capture args)
         (catch #t
@@ -1587,6 +2313,18 @@ or a timestamped badb-conversation-*.md in the startup directory."
               (close-pipe p)
               out))
           (lambda _ "")))
+
+(define
+  (tui-open-text-prompt-modal! st title initial on-submit)
+  "Open a modal text-input prompt delegating to surfaces-crud."
+  (crud:tui-open-text-prompt-modal!
+    (lambda (ov)
+      (tui-push-modal-overlay! st ov))
+    (lambda ()
+      (tui-pop-modal-overlay! st))
+    title
+    initial
+    on-submit))
 
 (define (tui-open-diff-review-modal! st)
         "Open the /diff workspace hunk browser overlay."

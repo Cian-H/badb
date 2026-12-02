@@ -587,5 +587,48 @@
                             "https://mcp.example.com/rpc"
                             (assoc-ref re-srv 'url)))))
 
+(test-group
+  "config-agents-personas-agentic-tools-crud"
+  (let ((cfg (make-badb-config)))
+    (test-equal "default harness agent is badb"
+                "badb"
+                (badb-config-harness-agent cfg))
+    (badb-config-set-harness-agent! cfg "custom-main")
+    (test-equal "harness agent updated"
+                "custom-main"
+                (badb-config-harness-agent cfg))
+    (badb-config-set-provider! cfg
+                               "my-prov"
+                               '((endpoint "http://localhost:1234/v1") (models ("m1" "m2"))))
+    (test-equal "provider created"
+                "http://localhost:1234/v1"
+                (get-prop (badb-config-get-provider cfg "my-prov") 'endpoint #f))
+    (badb-config-delete-provider! cfg "my-prov")
+    (test-equal "provider deleted" #f (badb-config-get-provider cfg "my-prov"))
+    (badb-config-set-agent! cfg "badb" '((provider "my-prov") (model "m1")))
+    (test-equal "agent created"
+                "m1"
+                (get-prop (badb-config-get-agent cfg "badb") 'model #f))
+    (badb-config-delete-agent! cfg "badb")
+    (test-equal "agent deleted" #f (badb-config-get-agent cfg "badb"))
+    (badb-config-set-persona! cfg
+                              "reviewer"
+                              '((identity "Review carefully.") (directives ("scheme-structural-editing"))))
+    (test-equal "persona created"
+                "Review carefully."
+                (get-prop (badb-config-get-persona cfg "reviewer") 'identity #f))
+    (badb-config-delete-persona! cfg "reviewer")
+    (test-equal "persona deleted" #f (badb-config-get-persona cfg "reviewer"))
+    (badb-config-set-agentic-tool! cfg
+                                   "my_tool"
+                                   '((agent "badb") (persona "reviewer") (geasa ("agents-subagent"))))
+    (test-equal "agentic-tool created"
+                "badb"
+                (get-prop (badb-config-get-agentic-tool cfg "my_tool") 'agent #f))
+    (badb-config-delete-agentic-tool! cfg "my_tool")
+    (test-equal "agentic-tool deleted"
+                #f
+                (badb-config-get-agentic-tool cfg "my_tool"))))
+
 (spec-end)
 (spec-exit)

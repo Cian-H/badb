@@ -5,29 +5,41 @@
 ;;; into a tool registered in the kernel registry.
 
 (define-module (geasa agents-tool plugin)
-               #:use-module (ice-9 optargs)
-               #:use-module (srfi srfi-9)
-               #:use-module (badb kernel registry)
-               #:use-module (geasa foundation-config plugin)
-               #:use-module (geasa foundation-util plugin)
-               #:use-module (geasa persona-base plugin)
-               #:use-module (geasa providers-model common)
-               #:use-module (geasa agents-subagent plugin)
-               #:export (<agentic-tool>
-                          make-agentic-tool
-                          agentic-tool?
-                          agentic-tool-name
-                          agentic-tool-persona-name
-                          agentic-tool-default-persona-id
-                          agentic-tool-schema
-                          agentic-tool-runner
-                          agentic-tool-resolve-persona
-                          agentic-tool-client
-                          register-agentic-tool!
-                          make-subagent-tool
-                          make-investigate-tool
-                          make-investigate-parallel-tool
-                          register-investigate-tools!))
+               #:use-module
+               (ice-9 optargs)
+               #:use-module
+               (srfi srfi-1)
+               #:use-module
+               (srfi srfi-9)
+               #:use-module
+               (badb kernel registry)
+               #:use-module
+               (geasa foundation-config plugin)
+               #:use-module
+               (geasa foundation-util plugin)
+               #:use-module
+               (geasa persona-base plugin)
+               #:use-module
+               (geasa providers-model common)
+               #:use-module
+               (geasa agents-subagent plugin)
+               #:export
+               (<agentic-tool> make-agentic-tool
+                               agentic-tool?
+                               agentic-tool-name
+                               agentic-tool-persona-name
+                               agentic-tool-default-persona-id
+                               agentic-tool-schema
+                               agentic-tool-runner
+                               agentic-tool-resolve-binding
+                               agentic-tool-resolve-persona
+                               agentic-tool-geasa
+                               agentic-tool-client
+                               register-agentic-tool!
+                               make-subagent-tool
+                               make-investigate-tool
+                               make-investigate-parallel-tool
+                               register-investigate-tools!))
 
 (define-record-type <agentic-tool>
                     (%make-agentic-tool name persona-name default-persona-id schema runner)
@@ -53,11 +65,60 @@ bundle, tool metadata SCHEMA, and RUNNER (lambda (persona client args) ...)."
            (error "make-agentic-tool: runner must be a procedure" runner))
          (%make-agentic-tool name persona-name default-persona-id schema runner))
 
-(define (agentic-tool-resolve-persona tool config)
-        "Resolve TOOL's persona entry from CONFIG using persona-base."
-        (resolve-persona config
-                         (agentic-tool-persona-name tool)
-                         #:default-persona (agentic-tool-default-persona-id tool)))
+(define
+  (agentic-tool-resolve-binding tool config)
+  "Resolve TOOL's agent, persona, and optional geasa list from CONFIG.
+Reads (agentic-tools <tool-name> ...) first, falling back to TOOL's
+persona-name and default-persona-id.  Returns an alist with persona-base
+fields plus (agent . name) and (geasa . list-or-#f), where #f means
+inherit the parent harness's enabled geasa."
+  (let*
+      ((tool-entry
+         (and config (badb-config-get-agentic-tool config (agentic-tool-name tool))))
+       (agent-name
+         (or
+           (and tool-entry (get-prop tool-entry 'agent #f))
+           (agentic-tool-persona-name tool)))
+       (persona-override (and tool-entry (get-prop tool-entry 'persona #f)))
+       (geasa-raw (and tool-entry (get-prop tool-entry 'geasa #f)))
+       (geasa
+         (if (list? geasa-raw)
+           geasa-raw
+           #f))
+       (base
+         (resolve-persona config
+                          agent-name
+                          #:agent-name
+                          agent-name
+                          #:default-persona
+                          (or persona-override (agentic-tool-default-persona-id tool))))
+       (resolved
+         (if persona-override
+           (let
+               ((custom
+                  (resolve-persona
+                    (make-badb-config #:options (badb-config-options config))
+                    persona-override
+                    #:agent-name
+                    "__none__"
+                    #:default-persona
+                    persona-override)))
+             (acons 'persona-id
+                    persona-override
+                    (acons 'persona-text
+                           (assoc-ref custom 'persona-text)
+                           (alist-delete 'persona-id (alist-delete 'persona-text base)))))
+           base)))
+    (acons 'agent agent-name (acons 'geasa geasa resolved))))
+
+(define
+  (agentic-tool-resolve-persona tool config)
+  "Resolve TOOL's persona entry from CONFIG using persona-base."
+  (agentic-tool-resolve-binding tool config))
+
+(define (agentic-tool-geasa resolved)
+        "Return the explicit geasa list from RESOLVED, or #f when inheriting parent geasa."
+        (and resolved (assoc-ref resolved 'geasa)))
 
 (define* (agentic-tool-client resolved-persona #:key (fallback-client #f))
          "Return a <model-client> for RESOLVED-PERSONA.  When RESOLVED-PERSONA
