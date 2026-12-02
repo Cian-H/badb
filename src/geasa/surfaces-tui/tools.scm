@@ -34,6 +34,8 @@
                #:use-module
                (geasa agents-subagent plugin)
                #:use-module
+               (geasa agents-tool plugin)
+               #:use-module
                (geasa capabilities-scheme-eval plugin)
                #:use-module
                (geasa runtimes-geis-loader plugin)
@@ -259,103 +261,120 @@ FEATURE-ID into the kernel-owned locked spec store."
                                  ((type . "string")
                                   (description . "Optional feature identifier to check for a locked spec")))))
                               (required . #())))))
-        (registry-attach! reg
-                          "spec.synthesize"
-                          (lambda*
-                            (feature-id #:optional target-path spec-path)
-                            (catch #t
-                              (lambda ()
-                                (let*
-                                    ((synth-mod
-                                       (false-if-exception (resolve-module '(geasa runtimes-synthesis plugin))))
-                                     (resolve-role (module-ref synth-mod 'resolve-synthesis-role))
-                                     (synth-fn (module-ref synth-mod 'run-synthesis-workflow))
-                                     (role
-                                       (catch #t
-                                         (lambda ()
-                                           (resolve-role (load-config)))
-                                         (lambda _
-                                           #f)))
-                                     (res
-                                       (synth-fn feature-id
-                                                 #:target-path
-                                                 target-path
-                                                 #:spec-path
-                                                 spec-path
-                                                 #:model
-                                                 (and role (assoc-ref role 'model))
-                                                 #:persona
-                                                 (and role (assoc-ref role 'persona-text))
-                                                 #:env
-                                                 (if role
-                                                   ((module-ref synth-mod 'synthesis-env-alist) role)
-                                                   '())
-                                                 #:llm-endpoint
-                                                 (if role
-                                                   (assoc-ref ((module-ref synth-mod 'synthesis-llm-args) role) 'llm-endpoint)
-                                                   #f)
-                                                 #:llm-api-key
-                                                 (if role
-                                                   (assoc-ref ((module-ref synth-mod 'synthesis-llm-args) role) 'llm-api-key)
-                                                   #f)))
-                                     (status (assoc-ref res 'status))
-                                     (wf-result (assoc-ref res 'result)))
-                                  (let*
-                                      ((target
-                                         (or target-path ((module-ref synth-mod 'default-synthesis-target) feature-id)))
-                                       (install-report
-                                         (if (string=? (or status "") "success")
-                                           (let
-                                               ((rep ((module-ref synth-mod 'install-synthesized-bundle!) feature-id target)))
-                                             (catch #t
-                                               (lambda ()
-                                                 (discover-and-mount-project-geasa! reg #:workspace (getcwd))
-                                                 (mount-bundle-workflows! reg #:workspace (getcwd)))
-                                               (lambda (key . args)
-                                                 (format (current-error-port)
-                                                         "warning: project geasa mount failed: ~s ~s~%"
-                                                         key
-                                                         args)
-                                                 #f))
-                                             rep)
-                                           #f)))
-                                    (format #f
-                                            "Sema plugin synthesis ~a for feature '~a'.\n~a~a~a"
-                                            status
-                                            feature-id
-                                            (if wf-result
-                                              (scm->json-string wf-result)
-                                              (or (assoc-ref res 'stdout) ""))
-                                            (if install-report
-                                              (format #f
-                                                      "\nInstalled geis for project: ~a verdict: ~a"
-                                                      (or (assoc-ref install-report 'feature-id) feature-id)
-                                                      (or (assoc-ref install-report 'verify-verdict)
-                                                          (assoc-ref install-report 'install-status)
-                                                          "?"))
-                                              "")
-                                            (if (string=? (or status "") "success")
-                                              ""
-                                              (format #f
-                                                      "\n[guidance] synthesis did not converge. Do NOT keep re-running synthesize: after at most ONE more attempt, write the plugin directly with write_file (the contract stays locked), then verify with the spec gates. Re-running synthesize repeatedly burns budget without progress."))))))
-                              (lambda (k . a)
-                                (format #f "Error during synthesis (~a): ~s" k a))))
-                          '((description .
-                             "Run the Sema plugin synthesis workflow for feature-id against its locked contract specification; iteratively synthesizes the Guile module from counterexamples and triggers kernel commit + hot-attach.")
-                            (_badb_defer . #t)
-                            (category . "spec-gate")
-                            (parameters .
-                             ((type . "object")
-                              (properties .
-                               ((feature-id .
-                                 ((type . "string") (description . "Feature identifier to synthesize")))
-                                (target-path .
-                                 ((type . "string")
-                                  (description . "Optional path to target Guile module implementation file")))
-                                (spec-path .
-                                 ((type . "string")
-                                  (description . "Optional path to contract specification file")))))
-                              (required . #("feature-id"))))))
+        (register-agentic-tool! reg
+                                (make-agentic-tool #:name
+                                                   "spec.synthesize"
+                                                   #:persona-name
+                                                   "synthesis"
+                                                   #:default-persona-id
+                                                   "persona-synthesizer"
+                                                   #:schema
+                                                   '((description .
+                                                      "Run the Sema plugin synthesis workflow for feature-id against its locked contract specification; iteratively synthesizes the Guile module from counterexamples and triggers kernel commit + hot-attach.")
+                                                     (_badb_defer . #t)
+                                                     (category . "spec-gate")
+                                                     (parameters .
+                                                      ((type . "object")
+                                                       (properties .
+                                                        ((feature-id .
+                                                          ((type . "string") (description . "Feature identifier to synthesize")))
+                                                         (target-path .
+                                                          ((type . "string")
+                                                           (description . "Optional path to target Guile module implementation file")))
+                                                         (spec-path .
+                                                          ((type . "string")
+                                                           (description . "Optional path to contract specification file")))))
+                                                       (required . #("feature-id")))))
+                                                   #:runner
+                                                   (lambda (persona _client args)
+                                                     (let*
+                                                         ((alist? (and (pair? args) (pair? (car args))))
+                                                          (feature-id
+                                                            (cond
+                                                              (alist? (assoc-ref args 'feature-id))
+                                                              ((string? args) args)
+                                                              ((pair? args) (car args))
+                                                              (else #f)))
+                                                          (target-path
+                                                            (cond
+                                                              (alist? (assoc-ref args 'target-path))
+                                                              ((and (pair? args) (pair? (cdr args))) (cadr args))
+                                                              (else #f)))
+                                                          (spec-path
+                                                            (cond
+                                                              (alist? (assoc-ref args 'spec-path))
+                                                              ((and (pair? args) (pair? (cdr args)) (pair? (cddr args))) (caddr args))
+                                                              (else #f))))
+                                                       (catch #t
+                                                         (lambda ()
+                                                           (let*
+                                                               ((synth-mod
+                                                                  (false-if-exception (resolve-module '(geasa runtimes-synthesis plugin))))
+                                                                (synth-fn (module-ref synth-mod 'run-synthesis-workflow))
+                                                                (res
+                                                                  (synth-fn feature-id
+                                                                            #:target-path
+                                                                            target-path
+                                                                            #:spec-path
+                                                                            spec-path
+                                                                            #:model
+                                                                            (and persona (assoc-ref persona 'model))
+                                                                            #:persona
+                                                                            (and persona (assoc-ref persona 'persona-text))
+                                                                            #:env
+                                                                            (if persona
+                                                                              ((module-ref synth-mod 'synthesis-env-alist) persona)
+                                                                              '())
+                                                                            #:llm-endpoint
+                                                                            (if persona
+                                                                              (assoc-ref ((module-ref synth-mod 'synthesis-llm-args) persona) 'llm-endpoint)
+                                                                              #f)
+                                                                            #:llm-api-key
+                                                                            (if persona
+                                                                              (assoc-ref ((module-ref synth-mod 'synthesis-llm-args) persona) 'llm-api-key)
+                                                                              #f)))
+                                                                (status (assoc-ref res 'status))
+                                                                (wf-result (assoc-ref res 'result)))
+                                                             (let*
+                                                                 ((target
+                                                                    (or target-path ((module-ref synth-mod 'default-synthesis-target) feature-id)))
+                                                                  (install-report
+                                                                    (if (string=? (or status "") "success")
+                                                                      (let
+                                                                          ((rep ((module-ref synth-mod 'install-synthesized-bundle!) feature-id target)))
+                                                                        (catch #t
+                                                                          (lambda ()
+                                                                            (discover-and-mount-project-geasa! reg #:workspace (getcwd))
+                                                                            (mount-bundle-workflows! reg #:workspace (getcwd)))
+                                                                          (lambda (key . err-args)
+                                                                            (format (current-error-port)
+                                                                                    "warning: project geasa mount failed: ~s ~s~%"
+                                                                                    key
+                                                                                    err-args)
+                                                                            #f))
+                                                                        rep)
+                                                                      #f)))
+                                                               (format #f
+                                                                       "Sema plugin synthesis ~a for feature '~a'.\n~a~a~a"
+                                                                       status
+                                                                       feature-id
+                                                                       (if wf-result
+                                                                         (scm->json-string wf-result)
+                                                                         (or (assoc-ref res 'stdout) ""))
+                                                                       (if install-report
+                                                                         (format #f
+                                                                                 "\nInstalled geis for project: ~a verdict: ~a"
+                                                                                 (or (assoc-ref install-report 'feature-id) feature-id)
+                                                                                 (or (assoc-ref install-report 'verify-verdict)
+                                                                                     (assoc-ref install-report 'install-status)
+                                                                                     "?"))
+                                                                         "")
+                                                                       (if (string=? (or status "") "success")
+                                                                         ""
+                                                                         (format #f
+                                                                                 "\n[guidance] synthesis did not converge. Do NOT keep re-running synthesize: after at most ONE more attempt, write the plugin directly with write_file (the contract stays locked), then verify with the spec gates. Re-running synthesize repeatedly burns budget without progress."))))))
+                                                         (lambda (k . a)
+                                                           (format #f "Error during synthesis (~a): ~s" k a)))))))
         reg)
 
 (define (build-geis-add-prompt desc)
@@ -539,6 +558,8 @@ unbounded raw search on the next turn."
   (when
       (geis-tui-enabled? "agents-subagent" workspace)
     (register-subagent-tools! reg #:client client))
+  (when (geis-tui-enabled? "agents-tool" workspace)
+    (register-investigate-tools! reg #:client client))
   ;; 6. Sandboxed Scheme evaluation
   (when
       (geis-tui-enabled? "capabilities-scheme-eval" workspace)

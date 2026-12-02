@@ -1,18 +1,29 @@
 (define-module (geasa persona-base plugin)
-               #:use-module (ice-9 format)
-               #:use-module (ice-9 optargs)
-               #:use-module (ice-9 textual-ports)
-               #:use-module (srfi srfi-1)
-               #:use-module (srfi srfi-9)
-               #:export (<persona-service>
-                          make-persona-service
-                          persona-service?
-                          persona-service-id
-                          persona-service-directives
-                          persona-service-identity
-                          persona-service-identity-file
-                          persona-service-directive-text
-                          persona-service-prompt))
+               #:use-module
+               (ice-9 format)
+               #:use-module
+               (ice-9 optargs)
+               #:use-module
+               (ice-9 textual-ports)
+               #:use-module
+               (srfi srfi-1)
+               #:use-module
+               (srfi srfi-9)
+               #:use-module
+               (geasa foundation-config plugin)
+               #:use-module
+               (geasa foundation-util plugin)
+               #:export
+               (<persona-service> make-persona-service
+                                  persona-service?
+                                  persona-service-id
+                                  persona-service-directives
+                                  persona-service-identity
+                                  persona-service-identity-file
+                                  persona-service-directive-text
+                                  persona-service-prompt
+                                  persona-prompt-text
+                                  resolve-persona))
 
 (define-record-type <persona-service>
                     (%make-persona-service id rel-path directives file-cache identity-cache
@@ -119,3 +130,42 @@ the persona includes, in declaration order."
                               (persona-service-directive-text service name))
                             (persona-service-directives service)))
           "\n\n"))
+(define (persona-prompt-text persona-id)
+        "Serve the composed persona prompt of the PERSONA-ID geasa bundle
+(identity plus its declared directives), falling back to the bare
+identity when the bundle exports no persona-prompt.  Accepts either
+\"persona-<name>\" or \"<name>\".  Throws when the bundle is not
+resolvable."
+        (let*
+            ((mod-name
+               (if (string-prefix? "persona-" persona-id)
+                 persona-id
+                 (string-append "persona-" persona-id)))
+             (mod (resolve-interface `(geasa ,(string->symbol mod-name) plugin)))
+             (prompt-fn (module-ref mod 'persona-prompt #f))
+             (identity-fn (module-ref mod 'persona-identity)))
+          (if prompt-fn
+            (prompt-fn)
+            (identity-fn))))
+
+(define*
+  (resolve-persona config name #:key (default-persona #f))
+  "Resolve the named persona/agent entry NAME from CONFIG into an alist:
+((name . str) (persona-id . id-or-#f) (persona-text . text-or-#f)
+ (provider . name) (endpoint . url) (api-key . key) (model . name)).
+Falls back to DEFAULT-PERSONA when CONFIG specifies no persona."
+  (let*
+      ((entry (or (badb-config-get-agent config name) '()))
+       (persona-id (or (get-prop entry 'persona #f) default-persona))
+       (provider-name (get-prop entry 'provider #f))
+       (preset (and provider-name (badb-config-get-provider config provider-name))))
+    `((name .
+            ,(if (symbol? name)
+               (symbol->string name)
+               name))
+      (persona-id . ,persona-id)
+      (persona-text . ,(and persona-id (persona-prompt-text persona-id)))
+      (provider . ,provider-name)
+      (endpoint . ,(and preset (get-prop preset 'endpoint #f)))
+      (api-key . ,(and preset (get-prop preset 'api-key #f)))
+      (model . ,(get-prop entry 'model #f)))))

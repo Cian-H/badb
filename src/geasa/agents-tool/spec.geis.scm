@@ -1,0 +1,143 @@
+;;; test-agents-tool.scm — Contract tests for (geasa agents-tool plugin)
+
+(define-module (test test-agents-tool)
+               #:use-module
+               (srfi srfi-64)
+               #:use-module
+               (web response)
+               #:use-module
+               (json)
+               #:use-module
+               (badb spec)
+               #:use-module
+               (badb kernel registry)
+               #:use-module
+               (geasa foundation-config plugin)
+               #:use-module
+               (geasa persona-base plugin)
+               #:use-module
+               (geasa providers-model common)
+               #:use-module
+               (geasa providers-model mock)
+               #:use-module
+               (geasa agents-tool plugin))
+
+(spec-begin "agents-tool")
+
+(test-group "agentic-tool-construction"
+            (let ((tool (make-agentic-tool
+                          #:name "demo_tool"
+                          #:persona-name "demo"
+                          #:default-persona-id "persona-investigator"
+                          #:schema '((name . "demo_tool"))
+                          #:runner (lambda (persona client args) "ok"))))
+              (test-assert "agentic-tool? recognizes record" (agentic-tool? tool))
+              (test-equal "name preserved" "demo_tool" (agentic-tool-name tool))
+              (test-equal "persona-name preserved" "demo" (agentic-tool-persona-name tool))
+              (test-equal "default-persona-id preserved"
+                          "persona-investigator" (agentic-tool-default-persona-id tool))))
+
+(test-group
+  "agentic-tool-persona-and-client-resolution"
+  (let*
+      ((fallback
+         (make-model-client #:endpoint
+                            "http://parent/v1"
+                            #:api-key
+                            "parent-key"
+                            #:model
+                            "parent-model"))
+       (cfg
+         (make-badb-config #:options
+                           '((providers (fast-prov (endpoint "http://fast/v1") (api-key "fast-key")))
+                             (agents (investigate (provider "fast-prov") (model "fast-model"))))))
+       (captured-persona #f)
+       (captured-client #f)
+       (reg (make-registry))
+       (tool
+         (make-agentic-tool #:name
+                            "investigate"
+                            #:default-persona-id
+                            "persona-investigator"
+                            #:runner
+                            (lambda (persona client args)
+                              (set! captured-persona persona)
+                              (set! captured-client client)
+                              "done"))))
+    (register-agentic-tool! reg tool #:client fallback #:config cfg)
+    (let ((fn (registry-lookup reg "investigate")))
+      (test-assert "tool attached in registry" (procedure? fn))
+      (test-equal "runner returns expected result" "done" (fn '((prompt . "hi"))))
+      (test-equal
+        "default-persona-id used when config omits persona"
+        "persona-investigator"
+        (assoc-ref captured-persona 'persona-id))
+      (test-assert
+        "persona-text resolved from persona-investigator"
+        (string-contains
+          (assoc-ref captured-persona 'persona-text)
+          "research sub-agent"))
+      (test-equal
+        "client endpoint overridden by persona config"
+        "http://fast/v1"
+        (model-client-endpoint captured-client))
+      (test-equal
+        "client api-key overridden by persona config"
+        "fast-key"
+        (model-client-api-key captured-client))
+      (test-equal
+        "client model overridden by persona config"
+        "fast-model"
+        (model-client-model captured-client))))
+  (let*
+      ((fallback
+         (make-model-client #:endpoint
+                            "http://parent/v1"
+                            #:api-key
+                            "parent-key"
+                            #:model
+                            "parent-model"))
+       (persona-empty (resolve-persona (make-badb-config) "investigate"))
+       (effective (agentic-tool-client persona-empty #:fallback-client fallback)))
+    (test-equal "unconfigured persona reuses fallback client" fallback effective)))
+
+(test-group "investigate-agentic-tool-execution"
+            (let*
+                ((journal-dir (mkdtemp "/tmp/badb-agents-tool-XXXXXX"))
+                 (client
+                   (make-model-client #:endpoint
+                                      "http://mock/v1"
+                                      #:api-key
+                                      "mock-key"
+                                      #:model
+                                      "mock-model"))
+                 (mock-poster
+                   (lambda* (uri #:key body headers streaming?)
+                            (let
+                                ((resp-body
+                                   (scm->json-string
+                                     '((choices .
+                                        #(((message . ((role . "assistant") (content . "Observed in foo.scm:42"))))))))))
+                              (values (build-response #:code 200) resp-body))))
+                 (reg (make-registry)))
+              (parameterize ((current-http-post mock-poster))
+                            (register-investigate-tools! reg
+                                                         #:client
+                                                         client
+                                                         #:config
+                                                         (make-badb-config)
+                                                         #:journal-dir
+                                                         journal-dir)
+                            (let
+                                ((inv-fn (registry-lookup reg "investigate"))
+                                 (par-fn (registry-lookup reg "investigate_parallel")))
+                              (test-assert "investigate registered" (procedure? inv-fn))
+                              (test-assert "investigate_parallel registered" (procedure? par-fn))
+                              (let
+                                  ((res (inv-fn '((prompt . "Check foo.scm")))))
+                                (test-assert "investigate returns string result" (string? res))
+                                (test-assert "investigate returns mock content"
+                                             (string-contains res "Observed in foo.scm:42")))))))
+
+(spec-end)
+(spec-exit)

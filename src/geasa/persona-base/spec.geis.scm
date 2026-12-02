@@ -6,10 +6,16 @@
 ;;; byte for byte, and services are independent (no shared cache).
 
 (define-module (test test-persona-base)
-               #:use-module (srfi srfi-64)
-               #:use-module (badb spec)
-               #:use-module (ice-9 textual-ports)
-               #:use-module (geasa persona-base plugin))
+               #:use-module
+               (srfi srfi-64)
+               #:use-module
+               (badb spec)
+               #:use-module
+               (ice-9 textual-ports)
+               #:use-module
+               (geasa foundation-config plugin)
+               #:use-module
+               (geasa persona-base plugin))
 
 (spec-begin "persona-base")
 
@@ -24,7 +30,6 @@
 ;;;
 ;;; 1. Service construction
 ;;;
-
 (test-group "persona-service-construction"
             (let ((svc (make-persona-service "fixture"
                                              #:identity-rel-path
@@ -45,7 +50,6 @@
 ;;;
 ;;; 2. The pinned-file contract
 ;;;
-
 (test-group "persona-service-pinned-file-contract"
             (let ((svc (make-persona-service "fixture"
                                              #:identity-rel-path
@@ -65,7 +69,6 @@
 ;;;
 ;;; 3. Service independence
 ;;;
-
 (test-group "persona-service-independence"
             (let* ((rel "geasa/persona-base/fixtures/identity.md")
                    (a (make-persona-service "fixture-a" #:identity-rel-path rel))
@@ -83,7 +86,6 @@
 ;;;
 ;;; 4. Shared directive features
 ;;;
-
 (test-group "persona-service-directives"
             (let ((plain (make-persona-service "fixture"
                                                #:identity-rel-path
@@ -135,6 +137,41 @@
                          (catch #t
                            (lambda () (make-persona-service "x" #:directives "not-a-list") #f)
                            (lambda args #t))))
+
+(test-group "persona-resolution"
+            (let*
+                ((cfg
+                   (make-badb-config #:options
+                                     '((providers (local-lm (endpoint "http://127.0.0.1:1234/v1") (api-key "lm-key")))
+                                       (agents (reviewer (provider "local-lm") (model "qwen3-32b"))))))
+                 (resolved (resolve-persona cfg "reviewer")))
+              (test-equal "name normalized to string" "reviewer" (assoc-ref resolved 'name))
+              (test-equal
+                "persona-id is #f when unconfigured and no default"
+                #f
+                (assoc-ref resolved 'persona-id))
+              (test-equal
+                "persona-text is #f when no persona-id"
+                #f
+                (assoc-ref resolved 'persona-text))
+              (test-equal "provider resolved" "local-lm" (assoc-ref resolved 'provider))
+              (test-equal
+                "endpoint resolved from provider preset"
+                "http://127.0.0.1:1234/v1"
+                (assoc-ref resolved 'endpoint))
+              (test-equal
+                "api-key resolved from provider preset"
+                "lm-key"
+                (assoc-ref resolved 'api-key))
+              (test-equal "model resolved" "qwen3-32b" (assoc-ref resolved 'model)))
+            (let
+                ((empty-resolved (resolve-persona (make-badb-config) 'missing)))
+              (test-equal "missing entry returns #f model"
+                          #f
+                          (assoc-ref empty-resolved 'model))
+              (test-equal "missing entry returns #f endpoint"
+                          #f
+                          (assoc-ref empty-resolved 'endpoint))))
 
 (spec-end)
 (spec-exit)

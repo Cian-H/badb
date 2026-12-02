@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.02.21] - 2026-12-02
+## [2026.12.02.22] - 2026-12-02
 
 ### Bug Fixes
 
@@ -60,6 +60,7 @@ All notable changes to `badb` will be documented in this file.
 - *(guardrails)* Scope exploration checkpoint and fix bash guardrail false positives
 - *(capabilities-structural-editing)* Hydrate deferred semcp tools, auto-sync disk edits, and filter define-module bindings
 - *(runtimes-react)* Mitigate token-limit truncations from unbounded reasoning
+- *(acp)* Flush daemon stderr on startup and add ACP E2E suite
 
 ### CI
 

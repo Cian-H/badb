@@ -38,6 +38,8 @@
                #:use-module
                (geasa foundation-config plugin)
                #:use-module
+               (geasa persona-base plugin)
+               #:use-module
                (ice-9 format)
                #:use-module
                (ice-9 ftw)
@@ -49,12 +51,14 @@
                (json)
                #:use-module
                (srfi srfi-1)
+               #:re-export
+               (persona-prompt-text)
                #:export
                (find-sema-executable lock-feature-spec
                                      commit-synthesized-module!
                                      commit-synthesized-module-cli
                                      default-workflow-path
-                                     persona-prompt-text
+                                     resolve-synthesis-persona
                                      resolve-synthesis-role
                                      synthesis-env-alist
                                      synthesis-llm-args
@@ -222,32 +226,14 @@ interpolation or --args in argv, and clean up the temp file in dynamic-wind."
 ;;;
 ;;; Synthesis agent role resolution
 ;;;
-(define (persona-prompt-text persona-id)
-        "Serve the composed persona prompt of the PERSONA-ID geasa bundle
-(identity plus its declared directives), falling back to the bare
-identity when the bundle exports no persona-prompt.  Throws when the
-bundle is not resolvable."
-        (let* ((mod (resolve-interface `(geasa ,(string->symbol persona-id) plugin)))
-               (prompt-fn (module-ref mod 'persona-prompt #f))
-               (identity-fn (module-ref mod 'persona-identity)))
-          (if prompt-fn (prompt-fn) (identity-fn))))
+(define (resolve-synthesis-persona config)
+        "Resolve the 'synthesis' agent persona from CONFIG into an alist via
+persona-base.  Defaults to persona-synthesizer."
+        (resolve-persona config "synthesis" #:default-persona "persona-synthesizer"))
 
-(define (resolve-synthesis-role config)
-        "Resolve the 'synthesis' agent role from CONFIG into an alist:
-((persona-id . id) (persona-text . composed-prompt) (provider . name)
- (endpoint . url) (api-key . key) (model . name)).  Defaults: persona
-persona-synthesizer; provider/model from the role entry; endpoint and
-api-key from the named provider preset when it exists."
-        (let* ((role (or (badb-config-get-agent config "synthesis") '()))
-               (persona-id (or (get-prop role 'persona #f) "persona-synthesizer"))
-               (provider-name (get-prop role 'provider #f))
-               (preset (and provider-name (badb-config-get-provider config provider-name))))
-          `((persona-id . ,persona-id)
-            (persona-text . ,(persona-prompt-text persona-id))
-            (provider . ,provider-name)
-            (endpoint . ,(and preset (get-prop preset 'endpoint #f)))
-            (api-key . ,(and preset (get-prop preset 'api-key #f)))
-            (model . ,(get-prop role 'model #f)))))
+(define resolve-synthesis-role resolve-synthesis-persona)
+
+(define %synthesis-persona-compat-note #t)
 
 (define (synthesis-env-alist role)
         "Environment variables to export for the sema subprocess, derived from
