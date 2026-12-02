@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.02] - 2026-12-02
+## [2026.12.02.1] - 2026-12-02
 
 ### Bug Fixes
 
@@ -96,6 +96,7 @@ All notable changes to `badb` will be documented in this file.
 - *(agents-subagent)* Add live subagent registry with id-based steer and cancel
 - *(surfaces-tui)* Wire agent monitor steer and force-stop to live subagents
 - *(surfaces-debug)* Add /debug menu, state dumps, and Guile runtime hooks
+- *(surfaces-tui)* Separate session model selection from persisted default
 
 ### Miscellaneous Tasks
 
