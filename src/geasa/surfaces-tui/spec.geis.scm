@@ -3150,6 +3150,45 @@
       (test-equal "stop ignores ids that are not live" #f (stop "spec-monitor-missing-sub")))
     (tui-pop-modal-overlay! st)))
 
+(test-group "free-scroll-with-selected-message"
+            (let*
+                ((noop
+                   (lambda _
+                     0))
+                 (st
+                   (make-tui-state #:nref
+                                   (lambda _
+                                     noop)))
+                 (render-t! (@@ (geasa surfaces-tui renderer) render-transcript!))
+                 (prev! (@@ (geasa surfaces-tui events) handle-idle-msgsel-prev!))
+                 (next! (@@ (geasa surfaces-tui events) handle-idle-msgsel-next!)))
+              (let loop
+                ((i 0))
+                (when (< i 10)
+                  (tui-add-msg! st "user" (format #f "message ~a\nline 2\nline 3" i))
+                  (loop (+ i 1))))
+              (set-tui-msgsel-index! st 0)
+              (set-tui-scroll-offset! st 0)
+              (render-t! st 1 11 10 60)
+              (test-equal
+                "free scroll keeps offset 0 even with msg 0 selected"
+                0
+                (tui-scroll-offset st))
+              (prev! st)
+              (test-assert
+                "msgsel-prev sets scroll-pending flag"
+                (tui-msgsel-scroll-pending? st))
+              (next! st)
+              (set-tui-msgsel-index! st 0)
+              (set-tui-msgsel-scroll-pending! st #t)
+              (render-t! st 1 11 10 60)
+              (test-assert
+                "scroll-pending flag clears after render"
+                (not (tui-msgsel-scroll-pending? st)))
+              (test-assert
+                "selection navigation scrolls msg 0 into view"
+                (> (tui-scroll-offset st) 0))))
+
 (spec-end)
 
 (spec-exit)

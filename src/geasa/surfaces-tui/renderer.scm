@@ -831,7 +831,9 @@ cannot restore the screen; initscr must run again."
       (set-tui-scroll-offset! st (max 0 (min (tui-scroll-offset st) max-scroll)))
       (set-tui-max-scroll-seen! st max-scroll)
       (tui-update-scroll-tail! st total-lines)
-      (ensure-message-visible! st sel-idx total-lines view-height max-scroll)
+      (when (tui-msgsel-scroll-pending? st)
+        (set-tui-msgsel-scroll-pending! st #f)
+        (ensure-message-visible! st sel-idx total-lines view-height max-scroll))
       (let*
           ((safe-scroll (max 0 (min (tui-scroll-offset st) max-scroll)))
            (start-line (max 0 (- total-lines view-height safe-scroll)))

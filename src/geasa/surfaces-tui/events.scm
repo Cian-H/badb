@@ -875,21 +875,21 @@
           'render))
 
 (define (handle-idle-msgsel-prev! st)
-        (begin
-          (unless (null? (tui-messages st))
-            (set-tui-msgsel-index! st
-                                   (if (integer? (tui-msgsel-index st))
-                                     (max 0 (- (tui-msgsel-index st) 1))
-                                     (- (length (tui-messages st)) 1))))
-          'render))
+        (unless (null? (tui-messages st))
+          (set-tui-msgsel-index! st
+                                 (if (integer? (tui-msgsel-index st))
+                                   (max 0 (- (tui-msgsel-index st) 1))
+                                   (- (length (tui-messages st)) 1)))
+          (set-tui-msgsel-scroll-pending! st #t))
+        'render)
 
 (define (handle-idle-msgsel-next! st)
-        (begin
-          (when
-              (and (integer? (tui-msgsel-index st)) (pair? (tui-messages st)))
-            (set-tui-msgsel-index! st
-                                   (min (- (length (tui-messages st)) 1) (+ (tui-msgsel-index st) 1))))
-          'render))
+        (when
+            (and (integer? (tui-msgsel-index st)) (pair? (tui-messages st)))
+          (set-tui-msgsel-index! st
+                                 (min (- (length (tui-messages st)) 1) (+ (tui-msgsel-index st) 1)))
+          (set-tui-msgsel-scroll-pending! st #t))
+        'render)
 
 (define (handle-idle-end-key! st)
         (begin

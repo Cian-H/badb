@@ -216,6 +216,8 @@
                             set-tui-cur-synthesis-provider!
                             tui-jrn-count-mutex
                             ;; Core state helpers
+                            tui-msgsel-scroll-pending?
+                            set-tui-msgsel-scroll-pending!
                             tui-agent-running?
                             tui-active-menu
                             tui-set-active-menu!
@@ -571,6 +573,16 @@
                    #f
                    #f
                    #f))
+
+(define %tui-msgsel-scroll-pending (make-weak-key-hash-table))
+
+(define (tui-msgsel-scroll-pending? st)
+        "Return #t when selection navigation requested scrolling the selected message into view."
+        (and (hashq-ref %tui-msgsel-scroll-pending st) #t))
+
+(define (set-tui-msgsel-scroll-pending! st val)
+        "Set whether selection navigation should scroll the selected message into view on the next render."
+        (hashq-set! %tui-msgsel-scroll-pending st (and val #t)))
 
 (define (tui-agent-running? st)
         "Return #t when the background agent thread in ST is active."

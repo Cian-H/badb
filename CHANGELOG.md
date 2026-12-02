@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.02.3] - 2026-12-02
+## [2026.12.02.4] - 2026-12-02
 
 ### Bug Fixes
 
@@ -48,6 +48,7 @@ All notable changes to `badb` will be documented in this file.
 - *(surfaces-tui)* Notice on empty completed assistant responses
 - *(e2e)* Wait for unique /guardrail output in slash-commands scenario
 - *(providers-model)* Escape raw ASCII control chars in JSON request payloads
+- *(runtimes-react)* Auto-recover empty, truncated, reasoning-only, and stalled turns
 
 ### CI
 
