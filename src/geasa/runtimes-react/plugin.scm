@@ -693,9 +693,47 @@ provenance to JRN, and returns (values result is-error?)."
           "spec.lock"
           "spec_lock"))
 
+(define %progress-bash-markers
+        '("git add" "git commit"
+          "git reset"
+          "git tag"
+          "git checkout"
+          "git switch"
+          "git rebase"
+          "git cherry-pick"
+          "git merge"
+          "git stash"
+          "scripts/commit-feature"
+          "scripts/test"
+          "scripts/verify-geasa"
+          "scripts/format-scheme"
+          "badb geis"))
+
+(define (bash-progress-call? tc)
+        "Return #t when TC is a bash/execute_command call performing git state,
+formatting, or test/verification work rather than passive exploration."
+        (let
+            ((name (or (assoc-ref tc 'name) (assoc-ref tc "name") "")))
+          (and (member name '("bash" "execute_command"))
+               (let*
+                   ((args (or (assoc-ref tc 'arguments) (assoc-ref tc "arguments")))
+                    (cmd
+                      (cond
+                        ((string? args) args)
+                        ((pair? args) (or (assoc-ref args 'command) (assoc-ref args "command") ""))
+                        (else ""))))
+                 (and (string? cmd)
+                      (any
+                        (lambda (m)
+                          (string-contains cmd m))
+                        %progress-bash-markers)
+                      #t)))))
+
 (define (mutation-tool-call? tc)
-        (let ((name (or (assoc-ref tc 'name) (assoc-ref tc "name") "")))
-          (and (member name %mutation-tool-names) #t)))
+        "Return #t when TC mutates workspace state or runs git/test/format progress commands."
+        (let
+            ((name (or (assoc-ref tc 'name) (assoc-ref tc "name") "")))
+          (or (and (member name %mutation-tool-names) #t) (bash-progress-call? tc))))
 
 (define-record-type <loop-detector>
                     (%make-loop-detector window

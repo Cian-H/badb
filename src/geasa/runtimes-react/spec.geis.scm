@@ -921,6 +921,50 @@
                   "ast_replace_pattern"
                   "commit_workspace"))))
 
+(test-group "react-bash-progress-checkpoint"
+            (let*
+                ((client
+                   (make-model-client #:endpoint "http://127.0.0.1:10100" #:model "mock-model"))
+                 (make-sess
+                   (lambda ()
+                     (make-react-session client
+                                         #:messages
+                                         '(((role . "user") (content . "commit changes")))
+                                         #:loop-detector
+                                         (make-loop-detector)))))
+              ;; Git write/reset/test bash commands suppress the exploration checkpoint
+              (for-each
+                (lambda (cmd)
+                  (let ((sess (make-sess)))
+                    (detect-step-loops! sess
+                                        (list `((name . "read_file") (arguments . ((path . "scripts/commit-feature"))))))
+                    (detect-step-loops! sess
+                                        (list `((name . "bash") (arguments . ((command . "git log --oneline -5"))))))
+                    (detect-step-loops! sess
+                                        (list `((name . "bash") (arguments . ((command . ,cmd))))))
+                    (test-assert
+                      (format #f "bash ~s suppresses exploration checkpoint" cmd)
+                      (not
+                        (any
+                          (lambda (m)
+                            (string-contains (or (assoc-ref m 'content) "") "[Exploration checkpoint]"))
+                          (react-session-messages sess))))))
+                '("git reset" "git add src/" "git commit -m 'fix'" "./scripts/test"))
+              ;; Passive bash exploration still triggers the checkpoint after 3 turns
+              (let ((sess (make-sess)))
+                (detect-step-loops! sess
+                                    (list `((name . "read_file") (arguments . ((path . "a.scm"))))))
+                (detect-step-loops! sess
+                                    (list `((name . "bash") (arguments . ((command . "git log --oneline -5"))))))
+                (detect-step-loops! sess
+                                    (list `((name . "bash") (arguments . ((command . "ls -la"))))))
+                (test-assert
+                  "passive bash still triggers exploration checkpoint"
+                  (any
+                    (lambda (m)
+                      (string-contains (or (assoc-ref m 'content) "") "[Exploration checkpoint]"))
+                    (react-session-messages sess))))))
+
 (test-group "react-result-offloading"
             (let*
                 ((large-content (make-string 2500 #\a))
