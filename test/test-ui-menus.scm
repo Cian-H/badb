@@ -15,6 +15,8 @@
                #:use-module
                (geasa surfaces-tui session)
                #:use-module
+               (geasa surfaces-tui markdown)
+               #:use-module
                (geasa foundation-config plugin)
                #:use-module
                (geasa foundation-util plugin)
@@ -267,44 +269,45 @@
                 (test-assert
                   "features view omits raw parameters alist"
                   (not (string-contains txt "(parameters")))))
-            (let*
-                ((cfg
-                   (make-badb-config #:model-name
-                                     "qwen3.5"
-                                     #:model-endpoint
-                                     "http://127.0.0.1:1234/v1"
-                                     #:options
-                                     '((providers
-                                        (local (endpoint "http://127.0.0.1:1234/v1") (models ("qwen3.5" "qwen3-8b")))))))
-                 (policy
-                   (make-guardrail-policy #:level
-                                          'strict
-                                          #:rules
-                                          (list (make-pattern-rule "bash" "rm" 'deny))))
-                 (cfg-txt
-                   (format-config-summary cfg
-                                          "qwen3.5"
-                                          "http://127.0.0.1:1234/v1"
-                                          ".badb/journal.jsonl"
-                                          #:policy
-                                          policy))
-                 (prov-txt
-                   (format-provider-presets (badb-config-providers cfg) "http://127.0.0.1:1234/v1"))
-                 (guard-txt (format-guardrail-status policy)))
-              (test-assert
-                "config view has sections and Guardrail badge"
-                (and
-                  (string-contains cfg-txt "Model & Inference")
-                  (string-contains cfg-txt "Synthesiser")
-                  (string-contains cfg-txt "[STRICT]")))
-              (test-assert "provider view marks active preset"
-                           (and (string-contains prov-txt "[ACTIVE]")
-                                (string-contains prov-txt "qwen3.5 (+1)")))
-              (test-assert
-                "guardrail view marks active level and rule count"
-                (and (string-contains guard-txt "[STRICT]")
-                     (string-contains guard-txt "1 custom rule(s)")
-                     (string-contains guard-txt "▸ strict")))))
+            (parameterize ((%nerd-fonts-mode #f))
+                          (let*
+                              ((cfg
+                                 (make-badb-config #:model-name
+                                                   "qwen3.5"
+                                                   #:model-endpoint
+                                                   "http://127.0.0.1:1234/v1"
+                                                   #:options
+                                                   '((providers
+                                                      (local (endpoint "http://127.0.0.1:1234/v1") (models ("qwen3.5" "qwen3-8b")))))))
+                               (policy
+                                 (make-guardrail-policy #:level
+                                                        'strict
+                                                        #:rules
+                                                        (list (make-pattern-rule "bash" "rm" 'deny))))
+                               (cfg-txt
+                                 (format-config-summary cfg
+                                                        "qwen3.5"
+                                                        "http://127.0.0.1:1234/v1"
+                                                        ".badb/journal.jsonl"
+                                                        #:policy
+                                                        policy))
+                               (prov-txt
+                                 (format-provider-presets (badb-config-providers cfg) "http://127.0.0.1:1234/v1"))
+                               (guard-txt (format-guardrail-status policy)))
+                            (test-assert
+                              "config view has sections and Guardrail badge"
+                              (and
+                                (string-contains cfg-txt "Model & Inference")
+                                (string-contains cfg-txt "Synthesiser")
+                                (string-contains cfg-txt "[STRICT]")))
+                            (test-assert "provider view marks active preset"
+                                         (and (string-contains prov-txt "[ACTIVE]")
+                                              (string-contains prov-txt "qwen3.5 (+1)")))
+                            (test-assert
+                              "guardrail view marks active level and rule count"
+                              (and (string-contains guard-txt "[STRICT]")
+                                   (string-contains guard-txt "1 custom rule(s)")
+                                   (string-contains guard-txt "▸ strict"))))))
 
 ;;;
 ;;; WP4.4: Context Status Graph View & Shifting Geis Bindings Plot

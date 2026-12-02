@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.02.14] - 2026-12-02
+## [2026.12.02.15] - 2026-12-02
 
 ### Bug Fixes
 
@@ -110,6 +110,7 @@ All notable changes to `badb` will be documented in this file.
 - *(surfaces-tui)* Add auto-derived and /rename chat titles
 - *(surfaces-tui)* Extend Nerd Font icons to TUI chrome
 - *(surfaces-tui)* Use Nerd Font bell icon in bottom status bar
+- *(surfaces-tui)* Add /export command to save conversation as Markdown
 
 ### Miscellaneous Tasks
 

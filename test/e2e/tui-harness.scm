@@ -94,26 +94,39 @@
             (system* "tui-test" "daemon" "stop" "--all"))
           (lambda _ #f)))
 
-(define* (launch-tui #:key (env '()) (clean? #t) (cols 120) (rows 40))
-         "Launch badb TUI in the active session and scratch directory."
-         (let* ((sess (current-tui-session))
-                (root (current-e2e-root))
-                (scratch (current-e2e-scratch))
-                (env-args (append (list "--env" "GUILE_AUTO_COMPILE=0")
-                                  (append-map (lambda (kv)
-                                                (list "--env"
-                                                      (format #f "~a=~a" (car kv) (cdr kv))))
-                                              env)))
-                (badb-bin (string-append root "/scripts/badb"))
-                (cmd (append (list "tui-test" "run"
-                                   "--session" sess
-                                   "--cols" (number->string cols)
-                                   "--rows" (number->string rows)
-                                   "--cwd" scratch)
-                             env-args
-                             (list "--" badb-bin "tui")
-                             (if clean? '("--clean") '()))))
-           (zero? (or (status:exit-val (apply system* cmd)) 1))))
+(define*
+  (launch-tui #:key (env '()) (clean? #t) (cols 120) (rows 40))
+  "Launch badb TUI in the active session and scratch directory."
+  (let*
+      ((sess (current-tui-session))
+       (root (current-e2e-root))
+       (scratch (current-e2e-scratch))
+       (env-args
+         (append
+           (list "--env" "GUILE_AUTO_COMPILE=0" "--env" "BADB_NERD_FONTS=0")
+           (append-map
+             (lambda (kv)
+               (list "--env" (format #f "~a=~a" (car kv) (cdr kv))))
+             env)))
+       (badb-bin (string-append root "/scripts/badb"))
+       (cmd
+         (append
+           (list "tui-test"
+                 "run"
+                 "--session"
+                 sess
+                 "--cols"
+                 (number->string cols)
+                 "--rows"
+                 (number->string rows)
+                 "--cwd"
+                 scratch)
+           env-args
+           (list "--" badb-bin "tui")
+           (if clean?
+             '("--clean")
+             '()))))
+    (zero? (or (status:exit-val (apply system* cmd)) 1))))
 
 (define* (with-tui-session name thunk
                            #:key (env '()) (clean? #t) (setup #f) (teardown #f))
