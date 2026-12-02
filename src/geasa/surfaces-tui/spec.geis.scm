@@ -3513,6 +3513,44 @@
                   (false-if-exception (delete-file sfile))
                   (false-if-exception (rmdir tmp))))))
 
+(test-group "debug-state-api-key-redaction"
+            (let
+                ((redact (@@ (geasa surfaces-tui actions) redact-api-keys))
+                 (cfg->alist (@@ (geasa surfaces-tui actions) tui-config->debug-alist)))
+              (test-equal
+                "redact-api-keys redacts nested list and dotted api-keys"
+                '((providers
+                   (mistral (api-key "***REDACTED***") (models ("a")))
+                   (lmstudio (api-key "***REDACTED***"))))
+                (redact
+                  '((providers
+                     (mistral (api-key "mstrl_secret") (models ("a")))
+                     (lmstudio (api-key . "lm-studio"))))))
+              (test-equal
+                "redact-api-keys leaves empty, #f, and non-string values intact"
+                '((empty (api-key "")) (disabled (api-key #f))
+                  (num (api-key 42))
+                  ("str-key" (api-key "***REDACTED***")))
+                (redact
+                  '((empty (api-key "")) (disabled (api-key #f))
+                    (num (api-key 42))
+                    ("str-key" (api-key "sk-123")))))
+              (let*
+                  ((cfg
+                     (make-badb-config #:model-api-key
+                                       "top-secret"
+                                       #:options
+                                       '((providers (mistral (api-key "nested-secret"))))))
+                   (alist (cfg->alist cfg)))
+                (test-equal
+                  "tui-config->debug-alist redacts top-level model-api-key"
+                  "***REDACTED***"
+                  (assoc-ref alist 'model-api-key))
+                (test-equal
+                  "tui-config->debug-alist redacts nested provider api-key in options"
+                  '((providers (mistral (api-key "***REDACTED***"))))
+                  (assoc-ref alist 'options)))))
+
 (spec-end)
 
 (spec-exit)

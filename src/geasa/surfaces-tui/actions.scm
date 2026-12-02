@@ -690,6 +690,21 @@ get-prop's single-entry unwrapping."
                     (car obj))
                   (redact-api-keys (cdr obj))))))
 
+(define (api-key-entry-value pair)
+        "Return the non-empty string value carried by an (api-key ...)
+entry PAIR, or #f. Handles both dotted (api-key . \"v\") and list
+(api-key \"v\") forms, mirroring redact-api-keys' unwrapping."
+        (and (pair? pair)
+             (let ((k (car pair)))
+               (and (or (eq? k 'api-key) (equal? k "api-key"))
+                    (let ((v (cdr pair)))
+                      (let
+                          ((val
+                             (if (and (pair? v) (null? (cdr v)))
+                               (car v)
+                               v)))
+                        (and (string? val) (not (string-null? val)) val)))))))
+
 (define (tui-config->debug-alist cfg)
         (if (badb-config? cfg)
           `((model-name . ,(badb-config-model-name cfg))
@@ -718,51 +733,67 @@ get-prop's single-entry unwrapping."
         (let*
             ((trimmed (string-trim-both (or arg "")))
              (space-pos (string-index trimmed #\space))
-             (sub (if space-pos (substring trimmed 0 space-pos) trimmed))
-             (rest-arg (if space-pos (string-trim-both (substring trimmed (+ space-pos 1))) "")))
-          (string-case
-            sub
-            (""
-             (tui-set-active-menu! st
-                                   (make-menu "Debug"
-                                              (debug-menu-items)
-                                              #:back-action
-                                              'back-to-slash)))
-            ("help"
-             (tui-add-sys-msg! st (debug-help-text)))
-            ("dump-chat"
-             (report-dump-result! st "Conversation"
-                                  (dump-chat-transcript! (tui-messages st)
-                                                         format-conversation-transcript
-                                                         rest-arg)))
-            ("dump-trajectory"
-             (report-dump-result! st "Trajectory"
-                                  (dump-raw-trajectory! (tui-llm-history st)
-                                                        rest-arg
-                                                        #:metadata
-                                                        `((model . ,(tui-cur-model st))
-                                                          (endpoint . ,(tui-cur-endpoint st))
-                                                          (turns . ,(tui-session-turns st))))))
-            ("dump-state"
-             (let ((snap (build-full-state-snapshot
-                           #:state-alist (tui-state->debug-alist st)
-                           #:config-alist (tui-config->debug-alist (tui-cfg st))
-                           #:registry (tui-reg st)
-                           #:journal (tui-jrn st)
-                           #:llm-history (tui-llm-history st)
-                           #:messages (tui-messages st))))
-               (report-dump-result! st "Full state" (dump-full-state! snap rest-arg))))
-            ("runtime-info"
-             (tui-add-sys-msg! st (format-guile-runtime-info)))
-            ("gc"
-             (tui-add-sys-msg! st (run-guile-gc!)))
-            ("toggle-log"
-             (tui-add-sys-msg! st (cdr (toggle-debug-logging!))))
-            ("error-log"
-             (let ((n (or (and (not (string-null? rest-arg)) (string->number rest-arg)) 25)))
-               (tui-add-sys-msg! st (read-error-log-tail (default-error-log-path) n))))
-            (else
-              (tui-add-err-msg! st (format #f "Unknown /debug subcommand: ~a\n~a" sub (debug-help-text)))))))
+             (sub
+               (if space-pos
+                 (substring trimmed 0 space-pos)
+                 trimmed))
+             (rest-arg
+               (if space-pos
+                 (string-trim-both (substring trimmed (+ space-pos 1)))
+                 ""))
+             (secrets (collect-config-secrets (tui-cfg st))))
+          (string-case sub
+                       (""
+                        (tui-set-active-menu! st
+                                              (make-menu "Debug" (debug-menu-items) #:back-action 'back-to-slash)))
+                       ("help" (tui-add-sys-msg! st (debug-help-text)))
+                       ("dump-chat"
+                        (report-dump-result! st
+                                             "Conversation"
+                                             (dump-chat-transcript! (tui-messages st)
+                                                                    format-conversation-transcript
+                                                                    rest-arg
+                                                                    #:secrets
+                                                                    secrets)))
+                       ("dump-trajectory"
+                        (report-dump-result! st
+                                             "Trajectory"
+                                             (dump-raw-trajectory! (tui-llm-history st)
+                                                                   rest-arg
+                                                                   #:metadata
+                                                                   `((model . ,(tui-cur-model st))
+                                                                     (endpoint . ,(tui-cur-endpoint st))
+                                                                     (turns . ,(tui-session-turns st)))
+                                                                   #:secrets
+                                                                   secrets)))
+                       ("dump-state"
+                        (let
+                            ((snap
+                               (build-full-state-snapshot #:state-alist
+                                                          (tui-state->debug-alist st)
+                                                          #:config-alist
+                                                          (tui-config->debug-alist (tui-cfg st))
+                                                          #:registry
+                                                          (tui-reg st)
+                                                          #:journal
+                                                          (tui-jrn st)
+                                                          #:llm-history
+                                                          (tui-llm-history st)
+                                                          #:messages
+                                                          (tui-messages st)
+                                                          #:secrets
+                                                          secrets)))
+                          (report-dump-result! st "Full state" (dump-full-state! snap rest-arg))))
+                       ("runtime-info" (tui-add-sys-msg! st (format-guile-runtime-info)))
+                       ("gc" (tui-add-sys-msg! st (run-guile-gc!)))
+                       ("toggle-log" (tui-add-sys-msg! st (cdr (toggle-debug-logging!))))
+                       ("error-log"
+                        (let
+                            ((n (or (and (not (string-null? rest-arg)) (string->number rest-arg)) 25)))
+                          (tui-add-sys-msg! st (read-error-log-tail (default-error-log-path) n))))
+                       (else
+                         (tui-add-err-msg! st
+                                           (format #f "Unknown /debug subcommand: ~a\n~a" sub (debug-help-text)))))))
 
 (define (handle-geis-cmd! st arg hooks)
         (let*
