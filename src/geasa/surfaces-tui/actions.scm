@@ -1689,6 +1689,7 @@ harness agent, defaulting to 'badb', pinned at the top with a ★ active indicat
                  ("verify_tests" (agent "verify_tests") (persona "persona-test-runner"))
                  ("code_review" (agent "code_review") (persona "persona-reviewer"))
                  ("extract_chunks" (agent "extract_chunks") (persona "persona-extractor"))
+                 ("verified_lookup" (agent "verified_lookup") (persona "persona-fact-checker"))
                  ("spec.synthesize" (agent "synthesis") (persona "persona-synthesizer"))))
              (names
                (delete-duplicates
