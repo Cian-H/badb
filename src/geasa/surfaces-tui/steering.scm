@@ -191,67 +191,95 @@ Returns an alist: ((stopped? . BOOL) (thread-cancelled? . BOOL) (subprocess-kill
       (thread-cancelled? . ,thread-cancelled?)
       (subprocess-killed? . ,subproc-killed?))))
 
-(define* (format-steering-keymap-line #:optional (slash-mode? #f))
-         "Return the dim bottom keymap hint for the redesigned mid-run steering bar."
-         (if slash-mode?
-           "enter:run cmd · tab:complete · esc:clear · ^c:force-stop"
-           "enter:queue · ^u:urgent · /:cmd · ^i:interrupt · ^c/esc:force-stop"))
+(define*
+  (format-steering-keymap-line #:optional (slash-mode? #f))
+  "Return the dim bottom keymap hint for the mid-run steering bar."
+  (if slash-mode?
+    "enter:run · tab:complete · esc:clear"
+    "enter:steer · /:commands · esc:stop · ^c:abort"))
 
-(define* (steering-bar-layout buffer queued-count maxx
-                              #:key
-                              (interrupt-requested? #f)
-                              (urgent-pending? #f)
-                              (status-text #f))
-         "Compute the redesigned mid-run steering UI bar layout for BUFFER,
-QUEUED-COUNT, and terminal width MAXX."
-         (let* ((safe-buf (if (string? buffer) buffer ""))
-                (safe-q (if (and (integer? queued-count) (> queued-count 0)) queued-count 0))
-                (safe-w (max 12 (if (integer? maxx) maxx 80)))
-                (slash-mode? (string-prefix? "/" safe-buf))
-                (badge (cond
-                         (interrupt-requested? "[INTERRUPT]")
-                         (urgent-pending? "[URGENT]")
-                         (slash-mode? "[CMD]")
-                         (else "[STEER]")))
-                (badge-role (cond
-                              (interrupt-requested? 'error)
-                              (urgent-pending? 'warning)
-                              (else 'accent)))
-                (queue-summary (and (> safe-q 0) (format #f "+~a queued" safe-q)))
-                (status-part (and (string? status-text)
-                                  (not (string-null? (string-trim-both status-text)))
-                                  (string-trim-both status-text)))
-                (meta-parts (filter identity (list queue-summary status-part)))
-                (meta-str (if (null? meta-parts)
-                            ""
-                            (string-append " " (string-join meta-parts " · "))))
-                (raw-header (string-append badge meta-str))
-                (header-line (if (> (string-length raw-header) safe-w)
-                               (substring raw-header 0 safe-w)
-                               raw-header))
-                (avail-in (max 1 (- safe-w 3)))
-                (placeholder? (string-null? safe-buf))
-                (placeholder-text
-                  "type steering, or /context /usage /theme /help /subagents /stop...")
-                (input-text (if placeholder?
-                              (if (> (string-length placeholder-text) avail-in)
-                                (substring placeholder-text 0 avail-in)
-                                placeholder-text)
-                              (let ((len (string-length safe-buf)))
-                                (if (> len avail-in)
-                                  (substring safe-buf (- len avail-in) len)
-                                  safe-buf))))
-                (cursor-col (if placeholder? 0 (string-length input-text))))
-           `((mode . ,(if slash-mode? 'slash 'steer))
-             (badge . ,badge)
-             (badge-role . ,badge-role)
-             (queue-summary . ,queue-summary)
-             (meta-line . ,meta-str)
-             (header-line . ,header-line)
-             (input-text . ,input-text)
-             (placeholder? . ,placeholder?)
-             (cursor-col . ,cursor-col)
-             (hint . ,(format-steering-keymap-line slash-mode?)))))
+(define*
+  (steering-bar-layout buffer
+                       queued-count
+                       maxx
+                       #:key
+                       (interrupt-requested? #f)
+                       (urgent-pending? #f)
+                       (status-text #f))
+  "Compute the mid-run steering UI bar layout for BUFFER, QUEUED-COUNT, and
+terminal width MAXX."
+  (let*
+      ((safe-buf
+         (if (string? buffer)
+           buffer
+           ""))
+       (safe-q
+         (if
+             (and (integer? queued-count) (> queued-count 0))
+           queued-count
+           0))
+       (safe-w
+         (max 12
+              (if (integer? maxx)
+                maxx
+                80)))
+       (slash-mode? (string-prefix? "/" safe-buf))
+       (show-header?
+         (or interrupt-requested? urgent-pending? slash-mode? (> safe-q 0)))
+       (badge
+         (cond
+           (interrupt-requested? "[INTERRUPT]")
+           (urgent-pending? "[URGENT]")
+           (slash-mode? "[CMD]")
+           (else "[STEER]")))
+       (badge-role
+         (cond
+           (interrupt-requested? 'error)
+           (urgent-pending? 'warning)
+           (else 'accent)))
+       (queue-summary (and (> safe-q 0) (format #f "+~a queued" safe-q)))
+       (meta-str
+         (if queue-summary
+           (string-append " " queue-summary)
+           ""))
+       (raw-header
+         (if show-header?
+           (string-append badge meta-str)
+           ""))
+       (header-line
+         (if (> (string-length raw-header) safe-w)
+           (substring raw-header 0 safe-w)
+           raw-header))
+       (avail-in (max 1 (- safe-w 3)))
+       (placeholder? (string-null? safe-buf))
+       (placeholder-text "Send steering message, or / for commands...")
+       (input-text
+         (if placeholder?
+           (if (> (string-length placeholder-text) avail-in)
+             (substring placeholder-text 0 avail-in)
+             placeholder-text)
+           (let ((len (string-length safe-buf)))
+             (if (> len avail-in)
+               (substring safe-buf (- len avail-in) len)
+               safe-buf))))
+       (cursor-col
+         (if placeholder?
+           0
+           (string-length input-text))))
+    `((mode .
+            ,(if slash-mode?
+               'slash
+               'steer))
+      (show-header? . ,show-header?)
+      (badge . ,badge)
+      (badge-role . ,badge-role)
+      (queue-summary . ,queue-summary)
+      (meta-line . ,meta-str)
+      (header-line . ,header-line)
+      (input-text . ,input-text)
+      (placeholder? . ,placeholder?)
+      (cursor-col . ,cursor-col)
+      (hint . ,(format-steering-keymap-line slash-mode?)))))
 
 (define (format-mid-run-subagents-summary reg)
         "Format an overview of active/available subagents using WP5 hierarchy &

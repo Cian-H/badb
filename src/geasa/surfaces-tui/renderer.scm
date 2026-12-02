@@ -895,16 +895,18 @@ cannot restore the screen; initscr must run again."
          (if slash-mode?
            "/"
            (streaming-spinner-glyph))))
-    (tui-draw-role! st badge-role #t)
-    (attr-on! stdscr A_BOLD)
-    (tui-safe-addstr st stdscr view-bottom 0 badge maxx)
-    (attr-off! stdscr A_BOLD)
-    (tui-draw-role! st badge-role #f)
-    (let ((rem-x (string-length badge)))
-      (when (and (string? meta-line) (< rem-x maxx))
-        (tui-draw-role! st 'dim #t)
-        (tui-safe-addstr st stdscr view-bottom rem-x meta-line (- maxx rem-x))
-        (tui-draw-role! st 'dim #f)))
+    (when (assoc-ref bar 'show-header?)
+      (tui-draw-role! st badge-role #t)
+      (attr-on! stdscr A_BOLD)
+      (tui-safe-addstr st stdscr view-bottom 0 badge maxx)
+      (attr-off! stdscr A_BOLD)
+      (tui-draw-role! st badge-role #f)
+      (let ((rem-x (string-length badge)))
+        (when
+            (and (string? meta-line) (not (string-null? meta-line)) (< rem-x maxx))
+          (tui-draw-role! st 'dim #t)
+          (tui-safe-addstr st stdscr view-bottom rem-x meta-line (- maxx rem-x))
+          (tui-draw-role! st 'dim #f))))
     (tui-draw-role! st 'accent #t)
     (attr-on! stdscr A_BOLD)
     (tui-safe-addstr st stdscr prompt-top 0 glyph 1)
@@ -1294,11 +1296,10 @@ cannot restore the screen; initscr must run again."
         (hashq-set! (tui-click-targets st) (- maxy 1) (cons 'status-bar-pills (reverse pill-spans)))))))
 
 (define (update-tab-title! st)
-        (let
-            ((tab-sig
-               (list (tui-status-text st)
-                     (tui-cur-model st)
-                     (and (spinner-active-status? (tui-status-text st)) (streaming-spinner-glyph)))))
+        (let*
+            ((active? (spinner-active-status? (tui-status-text st)))
+             (tab-sig
+               (list active? (tui-cur-model st) (and active? (streaming-spinner-glyph)))))
           (unless
               (equal? tab-sig (tui-last-tab-title-sig st))
             (set-tui-last-tab-title-sig! st tab-sig)

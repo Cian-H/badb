@@ -299,8 +299,9 @@ MODE (a symbol: chat, shell, scheme, selector, menu or steering)."
           ((slash) "tab:complete · enter:run · backspace:back to chat · esc:cancel")
           ((selector) "↑↓:choose · tab:complete · enter:run · esc:dismiss")
           ((menu) "↑↓:move · enter:apply · esc:close")
-          ((steering) "type:steer · enter:send · ^i:interrupt · bs:edit · esc:clear")
-          (else "! shell · ( scheme · / cmds · ↑↓ history · PgUp/PgDn scroll · ^↑/^↓ select · ^e collapse")))
+          ((steering) "enter:steer · /:commands · esc:stop · ^c:abort")
+          (else
+            "! shell · ( scheme · / cmds · ↑↓ history · PgUp/PgDn scroll · ^↑/^↓ select · ^e collapse")))
 
 ;;;
 ;;; Agent Steering Helpers
@@ -366,33 +367,42 @@ the terminal tab title spinner."
                  (string-prefix? "SYNTHESIZING" status-text))
              #t))
 
-(define* (format-osc-tab-title status-text
-                               #:key (label "badb")
-                               (spinner-glyph #f)
-                               (osc-code 2)
-                               (model #f))
-         "Format an OSC 0 or OSC 2 terminal title sequence (supported by Ghostty,
-Kitty, WezTerm, Alacritty, xterm) reflecting STATUS-TEXT and an animated
-spinner glyph while working."
-         (let* ((code (if (eqv? osc-code 0) 0 2))
-                (safe-label (let ((s (sanitize-osc-text (or label "badb"))))
-                              (if (string-null? s) "badb" s)))
-                (safe-status (sanitize-osc-text (or status-text "")))
-                (safe-model (and (string? model)
-                                 (not (string-null? model))
-                                 (sanitize-osc-text model)))
-                (active? (spinner-active-status? status-text))
-                (glyph (and active?
-                            (sanitize-osc-text (or spinner-glyph (streaming-spinner-glyph)))))
-                (title-body
-                  (cond
-                    (active?
-                      (string-append glyph " " safe-label " — " safe-status
-                                     (if safe-model (string-append " · " safe-model) "")))
-                    (safe-model
-                      (string-append safe-label " · " safe-model))
-                    (else safe-label))))
-           (format #f "\x1b]~a;~a\x07" code title-body)))
+(define*
+  (format-osc-tab-title status-text
+                        #:key
+                        (label "badb")
+                        (spinner-glyph #f)
+                        (osc-code 2)
+                        (model #f))
+  "Format an OSC 0 or OSC 2 terminal title sequence (supported by Ghostty,
+Kitty, WezTerm, Alacritty, xterm) with an animated spinner glyph while working."
+  (let*
+      ((code
+         (if (eqv? osc-code 0)
+           0
+           2))
+       (safe-label
+         (let ((s (sanitize-osc-text (or label "badb"))))
+           (if (string-null? s)
+             "badb"
+             s)))
+       (safe-model
+         (and (string? model) (not (string-null? model)) (sanitize-osc-text model)))
+       (active? (spinner-active-status? status-text))
+       (glyph
+         (and active? (sanitize-osc-text (or spinner-glyph (streaming-spinner-glyph)))))
+       (title-body
+         (cond
+           (active?
+             (string-append glyph
+                            " "
+                            safe-label
+                            (if safe-model
+                              (string-append " · " safe-model)
+                              "")))
+           (safe-model (string-append safe-label " · " safe-model))
+           (else safe-label))))
+    (format #f "\x1b]~a;~a\x07" code title-body)))
 
 (define* (reset-osc-tab-title #:key (label "badb") (osc-code 2))
          "Return an OSC 0/2 sequence restoring the idle terminal tab title."

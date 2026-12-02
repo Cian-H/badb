@@ -271,8 +271,8 @@
         (else #f)))))
 
 (define (handle-running-tab! st)
-        "Handle Tab while running: complete mid-run slash command or request interrupt."
-        (if (selector-active? (tui-steering-buffer st))
+        "Handle Tab while running: complete mid-run slash command."
+        (when (selector-active? (tui-steering-buffer st))
           (let*
               ((matches (matching-mid-run-slash-commands (tui-steering-buffer st)))
                (safe-idx
@@ -285,8 +285,7 @@
                                         (if (string=? chosen "steer")
                                           "/steer "
                                           (string-append "/" chosen)))
-              (set-tui-steering-selector-index! st 0)))
-          (tui-queue-interrupt! st #t))
+              (set-tui-steering-selector-index! st 0))))
         'render)
 
 (define (handle-running-enter! st on-cmd!)

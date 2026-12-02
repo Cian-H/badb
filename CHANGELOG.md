@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.02.5] - 2026-12-02
+## [2026.12.02.6] - 2026-12-02
 
 ### Bug Fixes
 
@@ -101,6 +101,7 @@ All notable changes to `badb` will be documented in this file.
 - *(surfaces-tui)* Wire agent monitor steer and force-stop to live subagents
 - *(surfaces-debug)* Add /debug menu, state dumps, and Guile runtime hooks
 - *(surfaces-tui)* Separate session model selection from persisted default
+- *(surfaces-overlay)* Cycle modal tabs backward with Shift+Tab
 
 ### Miscellaneous Tasks
 
