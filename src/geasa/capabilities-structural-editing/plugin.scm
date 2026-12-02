@@ -31,6 +31,7 @@
                 semcp-init!
                 semcp-call
                 semcp-list-tools
+                semcp-filter-bindings-report
                 register-structural-editing-tools!
                 make-semcp-lint-validator))
 
@@ -153,6 +154,7 @@ ready for `registry-attach!'."
                        (schema (and (pair? entry) (assoc-ref entry "inputSchema"))))
                     (and (string? name)
                          `((name . ,name) (description . ,(or desc ""))
+                           (_badb_defer . #t)
                            (parameters . ,(or schema '((type . "object"))))))))
                 (vector->list tools))
               '()))
@@ -164,6 +166,277 @@ ready for `registry-attach!'."
           ((or (not args) (null? args)) "{}")
           (else (scm->json-string args))))
 
+(define %no-sync-tools
+        '("workspace_manage" "workspace_create_file" "commit_workspace"))
+
+(define %staging-mutation-tools
+        '("ast_modify" "ast_remove"
+          "ast_relocate"
+          "ast_rename"
+          "ast_replace_pattern"
+          "ast_extract_variable"
+          "ast_extract_function"))
+
+(define (%read-json-file path)
+        "Read and parse JSON file PATH, or return #f if missing/invalid."
+        (and (string? path)
+             (file-exists? path)
+             (catch #t
+               (lambda ()
+                 (%parse-json-safe (file->string path)))
+               (lambda _
+                 #f))))
+
+(define (%find-workspace-entry state ws-id)
+        "Return the workspace alist for WS-ID from parsed semcp STATE, or #f."
+        (let
+            ((workspaces (and (pair? state) (assoc-ref state "workspaces"))))
+          (and (vector? workspaces)
+               (find
+                 (lambda (ws)
+                   (and (pair? ws) (equal? (assoc-ref ws "id") ws-id)))
+                 (vector->list workspaces)))))
+
+(define (%mtime>? disk-st state-st)
+        "Return #t when DISK-ST has a strictly newer modification time than STATE-ST."
+        (let
+            ((d-sec (stat:mtime disk-st)) (s-sec (stat:mtime state-st)))
+          (or (> d-sec s-sec)
+              (and (= d-sec s-sec) (> (stat:mtimensec disk-st) (stat:mtimensec state-st))))))
+
+(define (%stale-clean-files state-file ws-entry)
+        "Return list of clean file paths in WS-ENTRY whose disk mtime is newer than STATE-FILE."
+        (let
+            ((state-st (false-if-exception (stat state-file)))
+             (files (and (pair? ws-entry) (assoc-ref ws-entry "files"))))
+          (if (and state-st (vector? files))
+            (filter-map
+              (lambda (entry)
+                (let
+                    ((path (and (pair? entry) (assoc-ref entry "path")))
+                     (clean? (and (pair? entry) (eq? (assoc-ref entry "clean") #t))))
+                  (and clean?
+                       (string? path)
+                       (file-exists? path)
+                       (let ((disk-st (false-if-exception (stat path))))
+                         (and disk-st (%mtime>? disk-st state-st) path)))))
+              (vector->list files))
+            '())))
+
+(define (%args->alist args)
+        (cond
+          ((pair? args) args)
+          ((string? args) (or (%parse-json-safe args) '()))
+          (else '())))
+
+(define (%args-ref alist key)
+        (or (assoc-ref alist key)
+            (assoc-ref alist
+                       (if (string? key)
+                         (string->symbol key)
+                         key))))
+
+(define (%args-without-revision alist)
+        (filter
+          (lambda (kv)
+            (not
+              (or (equal? (car kv) "expected_revision") (eq? (car kv) 'expected_revision))))
+          alist))
+
+(define
+  (%sync-disk-edits! sdir state-file tool-name args-alist)
+  "Sync externally modified clean files on disk into semcp session SDIR before TOOL-NAME.
+When the default workspace has no dirty staged files, re-initializes the session
+with its tracked files so `semcp' resets base_revision=1 and avoids false
+revision-conflict errors; otherwise reloads only the stale clean files."
+  (if
+      (or (member tool-name %no-sync-tools) (not (file-exists? state-file)))
+    args-alist
+    (let*
+        ((ws-id (or (%args-ref args-alist "workspace_id") "default"))
+         (state (%read-json-file state-file))
+         (ws-entry (%find-workspace-entry state ws-id))
+         (stale (%stale-clean-files state-file ws-entry)))
+      (if (null? stale)
+        args-alist
+        (let*
+            ((dirty (%dirty-workspace-files state-file ws-id))
+             (files-vec (and (pair? ws-entry) (assoc-ref ws-entry "files")))
+             (all-paths
+               (if (vector? files-vec)
+                 (filter-map
+                   (lambda (e)
+                     (let ((p (and (pair? e) (assoc-ref e "path"))))
+                       (and (string? p) (file-exists? p) p)))
+                   (vector->list files-vec))
+                 '())))
+          (if
+              (and (string=? ws-id "default") (null? dirty) (pair? all-paths))
+            (let
+                ((res
+                   (%run-semcp (append (list "--session" sdir "init") all-paths (list "--json"))))
+                 (exp-rev (%args-ref args-alist "expected_revision")))
+              (if (and (car res) (integer? exp-rev))
+                (%args-without-revision args-alist)
+                args-alist))
+            (let*
+                ((rev-before (and (pair? ws-entry) (assoc-ref ws-entry "revision")))
+                 (reload-args
+                   `(("action" . "reload") ("workspace_id" . ,ws-id)
+                     ("files" . ,(list->vector stale))))
+                 (res
+                   (%run-semcp
+                     (list "--session"
+                           sdir
+                           "call"
+                           "workspace_manage"
+                           (scm->json-string reload-args)
+                           "--json")))
+                 (exp-rev (%args-ref args-alist "expected_revision")))
+              (if
+                  (and (car res) (integer? exp-rev) (integer? rev-before) (= exp-rev rev-before))
+                (%args-without-revision args-alist)
+                args-alist))))))))
+
+(define (%dirty-workspace-files state-file ws-id)
+        "Return list of dirty file paths in WS-ID from STATE-FILE."
+        (let*
+            ((state (%read-json-file state-file))
+             (ws-entry (%find-workspace-entry state ws-id))
+             (files (and (pair? ws-entry) (assoc-ref ws-entry "files"))))
+          (if (vector? files)
+            (filter-map
+              (lambda (entry)
+                (and (pair? entry)
+                     (not (eq? (assoc-ref entry "clean") #t))
+                     (assoc-ref entry "path")))
+              (vector->list files))
+            '())))
+
+(define (%file-define-module-indices path)
+        "Return 0-based top-level form indices of (define-module ...) forms in PATH."
+        (if
+            (and (string? path) (file-exists? path) (string-suffix? ".scm" path))
+          (catch #t
+            (lambda ()
+              (call-with-input-file path
+                                    (lambda (port)
+                                      (let loop
+                                        ((idx 0) (acc '()))
+                                        (let ((form (read port)))
+                                          (if (eof-object? form)
+                                            (reverse acc)
+                                            (loop (+ idx 1)
+                                                  (if
+                                                      (and (pair? form) (eq? (car form) 'define-module))
+                                                    (cons idx acc)
+                                                    acc))))))))
+            (lambda _
+              '()))
+          '()))
+
+(define
+  (%workspace-define-module-coords state-file ws-id)
+  "Return list of (FILE-IDX . FORM-IDX) pairs for define-module forms in WS-ID."
+  (let*
+      ((state (%read-json-file state-file))
+       (ws-entry (%find-workspace-entry state ws-id))
+       (files (and (pair? ws-entry) (assoc-ref ws-entry "files"))))
+    (if (vector? files)
+      (let loop
+        ((fidx 0) (entries (vector->list files)) (acc '()))
+        (if (null? entries)
+          (reverse acc)
+          (let*
+              ((path (and (pair? (car entries)) (assoc-ref (car entries) "path")))
+               (d-indices (%file-define-module-indices path))
+               (pairs
+                 (map
+                   (lambda (i)
+                     (cons fidx i))
+                   d-indices)))
+            (loop (+ fidx 1) (cdr entries) (append (reverse pairs) acc)))))
+      '())))
+
+(define %binding-finding-rx
+        (make-regexp "^  ([0-9]+)\\. (.+\\[0, ([0-9]+), ([0-9]+)[],].*)$"))
+
+(define %binding-section-rx (make-regexp "^([A-Za-z ]+) \\([0-9]+\\):$"))
+
+(define
+  (semcp-filter-bindings-report report excluded-coords)
+  "Filter findings inside EXCLUDED-COORDS ((file-idx . form-idx) ...) out of
+an `ast_analyze_bindings' REPORT string."
+  (if
+      (or (null? excluded-coords) (not (string? report)))
+    report
+    (let*
+        ((lines (string-split report #\newline))
+         (sections '())
+         (cur-sec #f)
+         (cur-items '())
+         (skipping? #f))
+      (define (flush-sec!)
+              (when (and cur-sec (pair? cur-items))
+                (set! sections (cons (cons cur-sec (reverse cur-items)) sections)))
+              (set! cur-sec #f)
+              (set! cur-items '()))
+      (for-each
+        (lambda (line)
+          (let
+              ((sec-m (regexp-exec %binding-section-rx line))
+               (find-m (regexp-exec %binding-finding-rx line)))
+            (cond
+              (sec-m (flush-sec!)
+                     (set! cur-sec (match:substring sec-m 1))
+                     (set! skipping? #f))
+              (find-m
+                (let
+                    ((fidx (string->number (match:substring find-m 3)))
+                     (form-idx (string->number (match:substring find-m 4))))
+                  (if (member (cons fidx form-idx) excluded-coords)
+                    (set! skipping? #t)
+                    (begin (set! skipping? #f)
+                           (set! cur-items (cons (list (match:substring find-m 2)) cur-items))))))
+              ((and (string-prefix? "     " line) (not skipping?) (pair? cur-items))
+                (set-car! cur-items (append (car cur-items) (list line))))
+              (else (set! skipping? #f)))))
+        lines)
+      (flush-sec!)
+      (let*
+          ((ordered (reverse sections))
+           (total
+             (fold
+               (lambda (s acc)
+                 (+ acc (length (cdr s))))
+               0
+               ordered)))
+        (if (zero? total)
+          "No unused or shadowed variable bindings detected."
+          (string-append
+            (format #f "Variable Scope & Binding Report (~a findings):\n\n" total)
+            (string-join
+              (map
+                (lambda (sec)
+                  (let*
+                      ((title (car sec)) (items (cdr sec))
+                       (hdr (format #f "~a (~a):" title (length items)))
+                       (numbered
+                         (let loop
+                           ((i 1) (rest items) (out '()))
+                           (if (null? rest)
+                             (reverse out)
+                             (let*
+                                 ((item (car rest))
+                                  (first-line (format #f "  ~a. ~a" i (car item)))
+                                  (rest-lines (cdr item)))
+                               (loop (+ i 1) (cdr rest)
+                                     (cons (string-join (cons first-line rest-lines) "\n") out)))))))
+                    (string-join (cons hdr numbered) "\n")))
+                ordered)
+              "\n\n")
+            "\n\n"))))))
+
 (define*
   (semcp-call tool-name
               args
@@ -172,20 +445,48 @@ ready for `registry-attach!'."
               (session-dir #f)
               (rollback-mgr #f))
   "Invoke `semcp' TOOL-NAME with ARGS alist/JSON string.
-Creates a `runtimes-rollback' checkpoint before `commit_workspace'."
+Auto-syncs externally modified clean files before running, creates a
+`runtimes-rollback' checkpoint before `commit_workspace', notes dirty
+staged files after AST mutations, and filters `define-module' noise
+from `ast_analyze_bindings'."
   (if (semcp-available?)
     (let*
         ((sdir (or session-dir (%default-session-dir workspace)))
          (state-file (string-append sdir "/state.json")))
       (unless (file-exists? state-file)
         (semcp-init! #:workspace workspace #:session-dir sdir))
-      (when
-          (and rollback-mgr (string=? tool-name "commit_workspace"))
-        (create-checkpoint! rollback-mgr "pre-semcp-commit"))
       (let*
-          ((json-args (%encode-args args))
-           (res (%run-semcp (list "--session" sdir "call" tool-name json-args "--json"))))
-        (%extract-semcp-output (car res) (cdr res))))
+          ((raw-alist (%args->alist args))
+           (synced-alist (%sync-disk-edits! sdir state-file tool-name raw-alist))
+           (ws-id (or (%args-ref synced-alist "workspace_id") "default")))
+        (when
+            (and rollback-mgr (string=? tool-name "commit_workspace"))
+          (create-checkpoint! rollback-mgr "pre-semcp-commit"))
+        (let*
+            ((json-args
+               (if
+                   (and (string? args) (eq? synced-alist raw-alist))
+                 args
+                 (%encode-args synced-alist)))
+             (res (%run-semcp (list "--session" sdir "call" tool-name json-args "--json")))
+             (base-out (%extract-semcp-output (car res) (cdr res)))
+             (filtered-out
+               (if
+                   (and (car res) (string=? tool-name "ast_analyze_bindings"))
+                 (semcp-filter-bindings-report base-out
+                                               (%workspace-define-module-coords state-file ws-id))
+                 base-out)))
+          (if
+              (and (car res) (member tool-name %staging-mutation-tools))
+            (let
+                ((dirty (%dirty-workspace-files state-file ws-id)))
+              (if (pair? dirty)
+                (string-append filtered-out
+                               (format #f
+                                       "\n[Staged in .semcp (not yet written to disk). Dirty files: ~a. Call commit_workspace to write staged changes to disk.]"
+                                       (string-join dirty ", ")))
+                filtered-out))
+            filtered-out))))
     "semcp unavailable: binary not found on PATH"))
 
 ;; ---- registry wiring ------------------------------------------------------
