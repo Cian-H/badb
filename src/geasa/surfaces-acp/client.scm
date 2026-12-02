@@ -358,14 +358,20 @@ and return a new <acp-client> connected to its stdio."
                 (let*
                     ((content (prop-ref update "content"))
                      (text (and (pair? content) (prop-ref content "text"))))
-                  (when (string? text) (vector-set! acc 0 (cons text (vector-ref acc 0))))))
+                  (when (string? text)
+                    (vector-set! acc 0 (cons text (vector-ref acc 0)))
+                    (when (>= (vector-length acc) 4)
+                      (vector-set! acc 3 (cons text (vector-ref acc 3)))))))
               ((string=? kind "agent_thought_chunk")
                 (let*
                     ((content (prop-ref update "content"))
                      (text (and (pair? content) (prop-ref content "text"))))
                   (when (string? text) (vector-set! acc 1 (cons text (vector-ref acc 1))))))
               ((or (string=? kind "tool_call") (string=? kind "tool_call_update"))
-                (vector-set! acc 2 (cons update (vector-ref acc 2))))))))
+                (vector-set! acc 2 (cons update (vector-ref acc 2)))
+                (when
+                    (and (string=? kind "tool_call") (>= (vector-length acc) 4))
+                  (vector-set! acc 3 (list))))))))
 
 (define
   (%await-response client req-id on-update acc)
@@ -530,7 +536,7 @@ status, stop-reason, content, thoughts, tool-calls, and session-id."
     (unless (string? sid)
       (error "acp-client-prompt!: no active ACP session; run handshake first"))
     (let*
-        ((acc (vector '() '() '()))
+        ((acc (vector '() '() '() '()))
          (params
            `((sessionId . ,sid) (prompt . #(((type . "text") (text . ,prompt-text))))))
          (result
@@ -543,11 +549,13 @@ status, stop-reason, content, thoughts, tool-calls, and session-id."
                                 acc))
          (stop-reason (or (prop-ref result "stopReason") "end_turn"))
          (content (string-concatenate (reverse (vector-ref acc 0))))
+         (final-content (string-concatenate (reverse (vector-ref acc 3))))
          (thoughts (string-concatenate (reverse (vector-ref acc 1))))
          (tool-calls (reverse (vector-ref acc 2))))
       `((status . ,stop-reason)
         (stop-reason . ,stop-reason)
         (content . ,content)
+        (final-content . ,final-content)
         (thoughts . ,thoughts)
         (tool-calls . ,tool-calls)
         (session-id . ,sid)))))

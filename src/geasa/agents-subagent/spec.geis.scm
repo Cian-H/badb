@@ -695,5 +695,60 @@
                 (lambda ()
                   (system* "rm" "-rf" tmp-repo)))))
 
+(test-group
+  "subagent-sanitize-and-final-answer-only"
+  (test-equal
+    "sanitize-subagent-output strips think blocks and reasoning-trace placeholders"
+    "Final verified answer."
+    (sanitize-subagent-output
+      "<think>step 1</think>\n(Response provided in model reasoning trace)\n<think>step 2</think>\n(Response provided in model reasoning trace)\nFinal verified answer."))
+  (let*
+      ((tmp-dir (mkdtemp "/tmp/badb-subagent-clean-XXXXXX"))
+       (journal-dir (string-append tmp-dir "/subagent-journal"))
+       (client
+         (make-model-client #:endpoint "http://127.0.0.1:10100" #:model "mock-llm"))
+       (turn 0)
+       (mock-poster
+         (lambda* (uri #:key body headers streaming?)
+                  (set! turn (+ turn 1))
+                  (let
+                      ((resp-body
+                         (if (= turn 1)
+                           (scm->json-string
+                             '((choices .
+                                #(((message .
+                                    ((role . "assistant")
+                                     (content . "Intermediate thought: checking files...")
+                                     (tool_calls .
+                                      #(((id . "call_1") (type . "function")
+                                         (function . ((name . "read_file") (arguments . "{\"path\":\"foo.scm\"}")))))))))))))
+                           (scm->json-string
+                             '((choices .
+                                #(((message .
+                                    ((role . "assistant")
+                                     (content .
+                                      "<think>reasoning</think>\n(Response provided in model reasoning trace)\nVerified: foo.scm:42")))))))))))
+                    (values (build-response #:code 200) resp-body))))
+       (reg (make-registry)))
+    (registry-attach! reg
+                      "read_file"
+                      (lambda (p)
+                        "foo content")
+                      '((description . "read")))
+    (parameterize ((current-http-post mock-poster))
+                  (register-subagent-tools! reg #:client client #:journal-dir journal-dir)
+                  (let*
+                      ((investigate-fn (registry-lookup reg "investigate"))
+                       (result (investigate-fn `((prompt . "Check foo.scm")))))
+                    (test-assert
+                      "investigate returns verified answer"
+                      (string-contains result "Verified: foo.scm:42"))
+                    (test-assert
+                      "investigate strips reasoning-trace placeholder"
+                      (not (string-contains result "(Response provided in model reasoning trace)")))
+                    (test-assert "investigate strips think tags"
+                                 (not (string-contains result "<think>")))))
+    (system* "rm" "-rf" tmp-dir)))
+
 (spec-end)
 (spec-exit)

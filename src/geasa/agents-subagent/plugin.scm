@@ -51,103 +51,104 @@
                                    format-subagent-hierarchy
                                    format-subagent-overview)
                #:export
-               (<subagent-worktree> make-subagent-worktree
-                                    subagent-worktree?
-                                    subagent-worktree-id
-                                    subagent-worktree-path
-                                    subagent-worktree-branch
-                                    subagent-worktree-base
-                                    subagent-worktree-repo
-                                    subagent-worktree-status
-                                    subagent-worktree-is-git?
-                                    set-subagent-worktree-status!
-                                    create-subagent-worktree
-                                    cleanup-subagent-worktree!
-                                    call-with-subagent-worktree
-                                    make-isolated-subagent-registry
-                                    subagent-worktree-verify
-                                    subagent-worktree-merge!
-                                    create-agent-pipe-pair
-                                    create-agent-server
-                                    create-agent-client
-                                    agent-handshake!
-                                    <local-subagent>
-                                    make-local-subagent
-                                    local-subagent?
-                                    local-subagent-id
-                                    local-subagent-workspace
-                                    local-subagent-parent-id
-                                    local-subagent-event-bus
-                                    local-subagent-label
-                                    local-subagent-client
-                                    local-subagent-server
-                                    local-subagent-status
-                                    local-subagent-session-id
-                                    local-subagent-start!
-                                    local-subagent-prompt!
-                                    local-subagent-cancel!
-                                    local-subagent-stop!
-                                    <remote-subagent>
-                                    make-remote-subagent
-                                    make-remote-subagent/spawn
-                                    make-remote-subagent/tcp
-                                    make-remote-subagent/unix
-                                    make-remote-subagent/ports
-                                    remote-subagent?
-                                    remote-subagent-id
-                                    remote-subagent-transport
-                                    remote-subagent-workspace
-                                    remote-subagent-parent-id
-                                    remote-subagent-event-bus
-                                    remote-subagent-label
-                                    remote-subagent-client
-                                    remote-subagent-status
-                                    remote-subagent-session-id
-                                    remote-subagent-start!
-                                    remote-subagent-prompt!
-                                    remote-subagent-cancel!
-                                    remote-subagent-stop!
-                                    <remote-superagent>
-                                    make-remote-superagent
-                                    remote-superagent?
-                                    remote-superagent-id
-                                    remote-superagent-transport
-                                    remote-superagent-host
-                                    remote-superagent-port
-                                    remote-superagent-socket-path
-                                    remote-superagent-workspace
-                                    remote-superagent-status
-                                    remote-superagent-endpoint
-                                    remote-superagent-start!
-                                    remote-superagent-stop!
-                                    remote-superagent-wait
-                                    subagent?
-                                    subagent-start!
-                                    subagent-prompt!
-                                    subagent-cancel!
-                                    subagent-cancel-by-id!
-                                    subagent-steer-by-id!
-                                    live-subagent
-                                    live-subagents
-                                    subagent-stop!
-                                    subagent-status
-                                    subagent-session-id
-                                    subagent-client
-                                    call-with-subagent
-                                    run-agent-transaction
-                                    run-subagent-worktree
-                                    run-subagent
-                                    run-subagents-parallel
-                                    subagent-emit-step!
-                                    make-subagent-update-forwarder
-                                    make-subagent-react-hooks
-                                    register-subagent-tools!
-                                    load-wt-premerge-command
-                                    %default-investigate-tools
-                                    %default-worktree-tools
-                                    %investigate-tool-schema
-                                    %investigate-parallel-tool-schema
-                                    %subagent-transaction-tool-schema))
+               (sanitize-subagent-output <subagent-worktree>
+                                         make-subagent-worktree
+                                         subagent-worktree?
+                                         subagent-worktree-id
+                                         subagent-worktree-path
+                                         subagent-worktree-branch
+                                         subagent-worktree-base
+                                         subagent-worktree-repo
+                                         subagent-worktree-status
+                                         subagent-worktree-is-git?
+                                         set-subagent-worktree-status!
+                                         create-subagent-worktree
+                                         cleanup-subagent-worktree!
+                                         call-with-subagent-worktree
+                                         make-isolated-subagent-registry
+                                         subagent-worktree-verify
+                                         subagent-worktree-merge!
+                                         create-agent-pipe-pair
+                                         create-agent-server
+                                         create-agent-client
+                                         agent-handshake!
+                                         <local-subagent>
+                                         make-local-subagent
+                                         local-subagent?
+                                         local-subagent-id
+                                         local-subagent-workspace
+                                         local-subagent-parent-id
+                                         local-subagent-event-bus
+                                         local-subagent-label
+                                         local-subagent-client
+                                         local-subagent-server
+                                         local-subagent-status
+                                         local-subagent-session-id
+                                         local-subagent-start!
+                                         local-subagent-prompt!
+                                         local-subagent-cancel!
+                                         local-subagent-stop!
+                                         <remote-subagent>
+                                         make-remote-subagent
+                                         make-remote-subagent/spawn
+                                         make-remote-subagent/tcp
+                                         make-remote-subagent/unix
+                                         make-remote-subagent/ports
+                                         remote-subagent?
+                                         remote-subagent-id
+                                         remote-subagent-transport
+                                         remote-subagent-workspace
+                                         remote-subagent-parent-id
+                                         remote-subagent-event-bus
+                                         remote-subagent-label
+                                         remote-subagent-client
+                                         remote-subagent-status
+                                         remote-subagent-session-id
+                                         remote-subagent-start!
+                                         remote-subagent-prompt!
+                                         remote-subagent-cancel!
+                                         remote-subagent-stop!
+                                         <remote-superagent>
+                                         make-remote-superagent
+                                         remote-superagent?
+                                         remote-superagent-id
+                                         remote-superagent-transport
+                                         remote-superagent-host
+                                         remote-superagent-port
+                                         remote-superagent-socket-path
+                                         remote-superagent-workspace
+                                         remote-superagent-status
+                                         remote-superagent-endpoint
+                                         remote-superagent-start!
+                                         remote-superagent-stop!
+                                         remote-superagent-wait
+                                         subagent?
+                                         subagent-start!
+                                         subagent-prompt!
+                                         subagent-cancel!
+                                         subagent-cancel-by-id!
+                                         subagent-steer-by-id!
+                                         live-subagent
+                                         live-subagents
+                                         subagent-stop!
+                                         subagent-status
+                                         subagent-session-id
+                                         subagent-client
+                                         call-with-subagent
+                                         run-agent-transaction
+                                         run-subagent-worktree
+                                         run-subagent
+                                         run-subagents-parallel
+                                         subagent-emit-step!
+                                         make-subagent-update-forwarder
+                                         make-subagent-react-hooks
+                                         register-subagent-tools!
+                                         load-wt-premerge-command
+                                         %default-investigate-tools
+                                         %default-worktree-tools
+                                         %investigate-tool-schema
+                                         %investigate-parallel-tool-schema
+                                         %subagent-transaction-tool-schema))
 
 (define %default-investigate-tools
         '("read_file" "fs-read-file" "ctx_search" "find_symbol" "symbols_overview"
@@ -2030,6 +2031,37 @@ and merge results."
 
 (define run-agent-transaction run-subagent-worktree)
 
+(define (%strip-think-blocks str)
+        "Remove all <think>...</think> blocks from STR."
+        (let loop
+          ((s str) (acc '()))
+          (let ((start (string-contains s "<think>")))
+            (if start
+              (let*
+                  ((before (substring s 0 start))
+                   (after-open (substring s (+ start (string-length "<think>"))))
+                   (end (string-contains after-open "</think>")))
+                (if end
+                  (loop
+                    (substring after-open (+ end (string-length "</think>"))) (cons before acc))
+                  (string-concatenate-reverse (cons before acc))))
+              (string-concatenate-reverse (cons s acc))))))
+
+(define (sanitize-subagent-output text)
+        "Strip <think>...</think> reasoning blocks and '(Response provided in model reasoning trace)'
+placeholders from subagent output TEXT, returning trimmed text."
+        (if (string? text)
+          (let*
+              ((no-think (%strip-think-blocks text))
+               (lines (string-split no-think #\newline))
+               (kept
+                 (filter
+                   (lambda (line)
+                     (not (string-contains line "(Response provided in model reasoning trace)")))
+                   lines)))
+            (string-trim-both (string-join kept "\n")))
+          ""))
+
 (define*
   (run-subagent prompt
                 #:key
@@ -2097,7 +2129,7 @@ runs inside an ephemeral Git worktree sandbox. When REMOTE is provided (a
          (label (%truncate-label prompt 60))
          (sys
            (or system-prompt
-               "You are a focused research sub-agent. Analyze files and query search tools to answer the user request directly, concisely, and factually. Do not provide fluff."))
+               "You are a focused research sub-agent. Analyze files and query search tools to answer the user request directly, concisely, and factually. Only report file paths, line numbers, symbol names, function signatures, and call sites that you directly observed in tool outputs; never guess or extrapolate signatures or locations. Do not provide fluff."))
          (agent
            (cond
              ((remote-subagent? remote) remote)
@@ -2167,32 +2199,47 @@ runs inside an ephemeral Git worktree sandbox. When REMOTE is provided (a
                                (lambda (ag)
                                  (subagent-prompt! ag prompt))))
          (status (assoc-ref res 'status))
-         (content (assoc-ref res 'content)))
+         (raw-final (assoc-ref res 'final-content))
+         (raw-all (assoc-ref res 'content))
+         (sanitized-final (sanitize-subagent-output raw-final))
+         (content
+           (if (string-null? sanitized-final)
+             (sanitize-subagent-output raw-all)
+             sanitized-final)))
       (%write-subagent-trajectory! journal-dir sub-id prompt res)
       (or
         (and (string? content) (not (string-null? content)) content)
         (format #f "[Sub-agent finished with status: ~a]" status)))))
 
-(define* (run-subagents-parallel queries
-                                 #:key
-                                 (client #f)
-                                 (parent-reg #f)
-                                 (allowed-tools %default-investigate-tools)
-                                 (max-iterations #f)
-                                 (journal-dir ".badb/journal/subagents"))
-         "Execute multiple subagents in parallel across QUERIES and collect formatted findings."
-         (let ((results
-                 (par-map
-                   (lambda (q)
-                     (let ((ans (run-subagent q
-                                              #:client client
-                                              #:parent-reg parent-reg
-                                              #:allowed-tools allowed-tools
-                                              #:max-iterations max-iterations
-                                              #:journal-dir journal-dir)))
-                       (format #f "### Query: ~a\n~a" q ans)))
-                   queries)))
-           (string-join results "\n\n")))
+(define*
+  (run-subagents-parallel queries
+                          #:key
+                          (client #f)
+                          (parent-reg #f)
+                          (allowed-tools %default-investigate-tools)
+                          (max-iterations #f)
+                          (journal-dir ".badb/journal/subagents"))
+  "Execute multiple subagents in parallel across QUERIES and collect formatted findings."
+  (let
+      ((results
+         (par-map
+           (lambda (q)
+             (let
+                 ((ans
+                    (run-subagent q
+                                  #:client
+                                  client
+                                  #:parent-reg
+                                  parent-reg
+                                  #:allowed-tools
+                                  allowed-tools
+                                  #:max-iterations
+                                  max-iterations
+                                  #:journal-dir
+                                  journal-dir)))
+               (format #f "### Query: ~a\n~a" q ans)))
+           queries)))
+    (string-join results "\n\n")))
 
 ;; ---- Tool Schemas & Registration --------------------------------------------
 
