@@ -40,6 +40,8 @@
                #:use-module
                (geasa agents-code-review plugin)
                #:use-module
+               (geasa agents-extract-chunks plugin)
+               #:use-module
                (geasa capabilities-scheme-eval plugin)
                #:use-module
                (geasa runtimes-geis-loader plugin)
@@ -569,6 +571,8 @@ unbounded raw search on the next turn."
     (register-verify-tests-tool! reg #:client client))
   (when (geis-tui-enabled? "agents-code-review" workspace)
     (register-code-review-tool! reg #:client client))
+  (when (geis-tui-enabled? "agents-extract-chunks" workspace)
+    (register-extract-chunks-tool! reg #:client client))
   ;; 6. Sandboxed Scheme evaluation
   (when
       (geis-tui-enabled? "capabilities-scheme-eval" workspace)
