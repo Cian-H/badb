@@ -27,80 +27,80 @@
                #:re-export
                (process-fenced-code-blocks)
                #:export
-               (format-tool-call-summary
-                 split-thoughts-and-content
-                 color-symbol->ncurses-constant
-                 %spinner-frames
-                 streaming-spinner-glyph
-                 get-prompt-indicator
-                 format-rule-line
-                 status->theme-role
-                 format-header-segments
-                 format-keymap-line
-                 steering-key-handle
-                 steering-pending-line
-                 agent-run-active?
-                 spinner-active-status?
-                 format-osc-tab-title
-                 reset-osc-tab-title
-                 %status-tags
-                 segment-line
-                 block-row-segments
-                 replace-nth
-                 message-collapsed?
-                 message-with-collapsed
-                 make-collapsed-message
-                 message-toggle-collapsed
-                 default-collapsed-role?
-                 message-collapsible?
-                 default-collapse-message
-                 %collapsed-preview-chars
-                 thoughts-preview
-                 format-collapsed-summary-line
-                 message-role-label
-                 message-role-icon
-                 message-role->theme-role
-                 system-message-label
-                 make-block-entry
-                 format-card-header
-                 format-card-divider
-                 card-gutter-glyph
-                 message-block-label
-                 format-message-entry
-                 format-collapsed-message-rows
-                 <row-cache>
-                 row-cache?
-                 make-row-cache
-                 row-cache-rows
-                 row-cache-invalidate!
-                 row-cache-clear!
-                 row-cache-prune!
-                 key->code
-                 resolve-modified-key
-                 base64-encode-string
-                 osc52-copy-sequence
-                 %clipboard-fallback-enabled?
-                 clipboard-copy!
-                 extract-fenced-code-blocks
-                 annotate-code-block-copy-pills
-                 foldable-card-message?
-                 transcript-fold-all!
-                 <transcript-search>
-                 make-transcript-search
-                 transcript-search?
-                 transcript-search-active?
-                 transcript-search-input-active?
-                 transcript-search-query
-                 transcript-search-matches
-                 transcript-search-current-idx
-                 transcript-find-matching-rows
-                 transcript-search-open
-                 transcript-search-close
-                 transcript-search-with-input-active
-                 transcript-search-update
-                 transcript-search-step
-                 transcript-search-current-row
-                 transcript-search-scroll-offset))
+               (derive-session-title format-tool-call-summary
+                                     split-thoughts-and-content
+                                     color-symbol->ncurses-constant
+                                     %spinner-frames
+                                     streaming-spinner-glyph
+                                     get-prompt-indicator
+                                     format-rule-line
+                                     status->theme-role
+                                     format-header-segments
+                                     format-keymap-line
+                                     steering-key-handle
+                                     steering-pending-line
+                                     agent-run-active?
+                                     spinner-active-status?
+                                     format-osc-tab-title
+                                     reset-osc-tab-title
+                                     %status-tags
+                                     segment-line
+                                     block-row-segments
+                                     replace-nth
+                                     message-collapsed?
+                                     message-with-collapsed
+                                     make-collapsed-message
+                                     message-toggle-collapsed
+                                     default-collapsed-role?
+                                     message-collapsible?
+                                     default-collapse-message
+                                     %collapsed-preview-chars
+                                     thoughts-preview
+                                     format-collapsed-summary-line
+                                     message-role-label
+                                     message-role-icon
+                                     message-role->theme-role
+                                     system-message-label
+                                     make-block-entry
+                                     format-card-header
+                                     format-card-divider
+                                     card-gutter-glyph
+                                     message-block-label
+                                     format-message-entry
+                                     format-collapsed-message-rows
+                                     <row-cache>
+                                     row-cache?
+                                     make-row-cache
+                                     row-cache-rows
+                                     row-cache-invalidate!
+                                     row-cache-clear!
+                                     row-cache-prune!
+                                     key->code
+                                     resolve-modified-key
+                                     base64-encode-string
+                                     osc52-copy-sequence
+                                     %clipboard-fallback-enabled?
+                                     clipboard-copy!
+                                     extract-fenced-code-blocks
+                                     annotate-code-block-copy-pills
+                                     foldable-card-message?
+                                     transcript-fold-all!
+                                     <transcript-search>
+                                     make-transcript-search
+                                     transcript-search?
+                                     transcript-search-active?
+                                     transcript-search-input-active?
+                                     transcript-search-query
+                                     transcript-search-matches
+                                     transcript-search-current-idx
+                                     transcript-find-matching-rows
+                                     transcript-search-open
+                                     transcript-search-close
+                                     transcript-search-with-input-active
+                                     transcript-search-update
+                                     transcript-search-step
+                                     transcript-search-current-row
+                                     transcript-search-scroll-offset))
 
 ;;;
 ;;; Model Thoughts & Reasoning Separation Helper
@@ -418,9 +418,44 @@ Kitty, WezTerm, Alacritty, xterm) with an animated spinner glyph while working."
            (else safe-label))))
     (format #f "\x1b]~a;~a\x07" code title-body)))
 
-(define* (reset-osc-tab-title #:key (label "badb") (osc-code 2))
-         "Return an OSC 0/2 sequence restoring the idle terminal tab title."
-         (format-osc-tab-title "READY" #:label label #:osc-code osc-code))
+(define*
+  (format-osc-tab-title status-text
+                        #:key
+                        (label "badb")
+                        (spinner-glyph #f)
+                        (osc-code 2)
+                        (model #f)
+                        (title #f))
+  "Format an OSC 0 or OSC 2 terminal title sequence (supported by Ghostty,
+Kitty, WezTerm, Alacritty, xterm) with an animated spinner glyph while working."
+  (let*
+      ((code
+         (if (eqv? osc-code 0)
+           0
+           2))
+       (safe-label
+         (let ((s (sanitize-osc-text (or label "badb"))))
+           (if (string-null? s)
+             "badb"
+             s)))
+       (safe-title
+         (and (string? title) (not (string-null? title)) (sanitize-osc-text title)))
+       (safe-model
+         (and (string? model) (not (string-null? model)) (sanitize-osc-text model)))
+       (active? (spinner-active-status? status-text))
+       (glyph
+         (and active? (sanitize-osc-text (or spinner-glyph (streaming-spinner-glyph)))))
+       (suffix
+         (cond
+           ((and safe-title safe-model) (string-append " · " safe-title " · " safe-model))
+           (safe-title (string-append " · " safe-title))
+           (safe-model (string-append " · " safe-model))
+           (else "")))
+       (title-body
+         (if active?
+           (string-append glyph " " safe-label suffix)
+           (string-append safe-label suffix))))
+    (format #f "\x1b]~a;~a\x07" code title-body)))
 
 ;;;
 ;;; Visual Hierarchy & Token Highlight Engine
@@ -1424,4 +1459,27 @@ clean, structured summary instead of raw Lisp S-expressions."
                   (not (string-null? (string-trim-both parsed)))
                   (not (string=? (string-trim-both parsed) "{}")))
               (format #f "▶ ~a  ~a" tname (%format-tool-arg-val parsed)))
-            (else (string-append "▶ " tname)))))
+            (else (string-append "▶ " tname)))))(define (derive-session-title text)
+                                                        "Derive a concise, single-line chat title (up to 42 chars) from TEXT."
+                                                        (let*
+                                                            ((raw
+                                                               (if (string? text)
+                                                                 text
+                                                                 ""))
+                                                             (parts
+                                                               (filter
+                                                                 (lambda (s)
+                                                                   (not (string-null? s)))
+                                                                 (string-split
+                                                                   (string-map
+                                                                     (lambda (c)
+                                                                       (if (char-whitespace? c)
+                                                                         #\space
+                                                                         c))
+                                                                     raw)
+                                                                   #\space)))
+                                                             (clean (string-join parts " ")))
+                                                          (cond
+                                                            ((string-null? clean) #f)
+                                                            ((> (string-length clean) 42) (string-append (substring clean 0 39) "..."))
+                                                            (else clean))))

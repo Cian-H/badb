@@ -1310,12 +1310,19 @@ cannot restore the screen; initscr must run again."
         (let*
             ((active? (spinner-active-status? (tui-status-text st)))
              (tab-sig
-               (list active? (tui-cur-model st) (and active? (streaming-spinner-glyph)))))
+               (list active?
+                     (tui-cur-model st)
+                     (tui-chat-title st)
+                     (and active? (streaming-spinner-glyph)))))
           (unless
               (equal? tab-sig (tui-last-tab-title-sig st))
             (set-tui-last-tab-title-sig! st tab-sig)
             (tui-safe-write-osc-title!
-              (format-osc-tab-title (tui-status-text st) #:model (tui-cur-model st))))))
+              (format-osc-tab-title (tui-status-text st)
+                                    #:model
+                                    (tui-cur-model st)
+                                    #:title
+                                    (tui-chat-title st))))))
 
 (define
   (render-drawer-region! st

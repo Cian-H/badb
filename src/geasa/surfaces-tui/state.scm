@@ -41,208 +41,210 @@
                #:use-module
                (srfi srfi-9)
                #:export
-               (<tui-state> make-tui-state
-                            tui-state?
-                            ;; Backend & curses bindings
-                            tui-nref
-                            tui-stdscr
-                            set-tui-stdscr!
-                            tui-colors-enabled?
-                            set-tui-colors-enabled?!
-                            tui-nodelay-proc
-                            tui-ctrl-up-key
-                            set-tui-ctrl-up-key!
-                            tui-ctrl-down-key
-                            set-tui-ctrl-down-key!
-                            ;; Config & kernel handles
-                            tui-cfg
-                            set-tui-cfg!
-                            tui-initial-api-key
-                            tui-ui-theme
-                            set-tui-ui-theme!
-                            tui-cur-endpoint
-                            set-tui-cur-endpoint!
-                            tui-cur-model
-                            set-tui-cur-model!
-                            tui-cur-api-key
-                            set-tui-cur-api-key!
-                            tui-cur-journal-path
-                            tui-reg
-                            tui-jrn
-                            tui-mgr
-                            tui-mcp-mgr
-                            set-tui-mcp-mgr!
-                            tui-policy
-                            tui-compactor
-                            tui-rollback-mgr
-                            tui-composer
-                            tui-client
-                            set-tui-client!
-                            tui-ctx-idx
-                            tui-skill-reg
-                            tui-llm-history
-                            set-tui-llm-history!
-                            tui-context-limit-discovered?
-                            set-tui-context-limit-discovered?!
-                            tui-repl-mod
-                            ;; Banner & transcript
-                            tui-banner-tips
-                            tui-banner-frame
-                            set-tui-banner-frame!
-                            tui-banner-last-time
-                            set-tui-banner-last-time!
-                            tui-banner-anim-done?
-                            set-tui-banner-anim-done?!
-                            tui-messages
-                            set-tui-messages!
-                            tui-session-file
-                            set-tui-session-file!
-                            ;; Token accounting
-                            tui-session-prompt-tokens
-                            set-tui-session-prompt-tokens!
-                            tui-session-completion-tokens
-                            set-tui-session-completion-tokens!
-                            tui-session-estimated-tokens
-                            set-tui-session-estimated-tokens!
-                            tui-session-turns
-                            set-tui-session-turns!
-                            tui-turn-usage-seen?
-                            set-tui-turn-usage-seen?!
-                            tui-turn-pre-estimate
-                            set-tui-turn-pre-estimate!
-                            ;; Editor, scroll & overlay
-                            tui-input-buffer
-                            set-tui-input-buffer!
-                            tui-cursor-pos
-                            set-tui-cursor-pos!
-                            tui-input-history
-                            tui-history-draft
-                            set-tui-history-draft!
-                            tui-history-draft-pos
-                            set-tui-history-draft-pos!
-                            tui-scroll-offset
-                            set-tui-scroll-offset!
-                            tui-max-scroll-seen
-                            set-tui-max-scroll-seen!
-                            tui-status-text
-                            set-tui-status-text!
-                            tui-selector-index
-                            set-tui-selector-index!
-                            tui-active-overlay
-                            set-tui-active-overlay!
-                            tui-msgsel-index
-                            set-tui-msgsel-index!
-                            tui-prompt-mode
-                            set-tui-prompt-mode!
-                            tui-active-keymap
-                            set-tui-active-keymap!
-                            tui-history-search
-                            set-tui-history-search!
-                            tui-workspace-files-cache
-                            set-tui-workspace-files-cache!
-                            tui-at-selector-index
-                            set-tui-at-selector-index!
-                            tui-active-todo-list
-                            set-tui-active-todo-list!
-                            ;; Render & UI server caches
-                            tui-last-render-error-sig
-                            set-tui-last-render-error-sig!
-                            tui-role-pair-cache
-                            set-tui-role-pair-cache!
-                            tui-next-pair-id
-                            set-tui-next-pair-id!
-                            tui-row-cache
-                            tui-asm-messages
-                            set-tui-asm-messages!
-                            tui-asm-width
-                            set-tui-asm-width!
-                            tui-asm-counts
-                            set-tui-asm-counts!
-                            tui-asm-total
-                            set-tui-asm-total!
-                            tui-asm-msg-count
-                            set-tui-asm-msg-count!
-                            tui-click-targets
-                            tui-row-texts
-                            tui-last-tab-title-sig
-                            set-tui-last-tab-title-sig!
-                            tui-subagent-bus-sub-id
-                            set-tui-subagent-bus-sub-id!
-                            ;; Streaming & steering
-                            tui-react-stream-content-chunks
-                            set-tui-react-stream-content-chunks!
-                            tui-react-stream-thoughts-chunks
-                            set-tui-react-stream-thoughts-chunks!
-                            tui-react-stream-last-render
-                            set-tui-react-stream-last-render!
-                            tui-last-spin-time
-                            set-tui-last-spin-time!
-                            tui-steering-queue
-                            tui-steering-buffer
-                            set-tui-steering-buffer!
-                            tui-interrupt-requested?
-                            set-tui-interrupt-requested?!
-                            tui-steering-mutex
-                            tui-force-stop-requested?
-                            set-tui-force-stop-requested?!
-                            tui-urgent-steer-requested?
-                            set-tui-urgent-steer-requested?!
-                            tui-mid-run-pending-commands
-                            set-tui-mid-run-pending-commands!
-                            tui-current-run-id
-                            set-tui-current-run-id!
-                            tui-steering-selector-index
-                            set-tui-steering-selector-index!
-                            tui-render-mutex
-                            tui-render-dirty?
-                            set-tui-render-dirty?!
-                            tui-agent-thread
-                            set-tui-agent-thread!
-                            tui-ctx-cache-tokens
-                            set-tui-ctx-cache-tokens!
-                            tui-ctx-cache-key
-                            set-tui-ctx-cache-key!
-                            tui-jrn-count-cache
-                            set-tui-jrn-count-cache!
-                            tui-jrn-count-time
-                            set-tui-jrn-count-time!
-                            tui-jrn-count-refreshing?
-                            set-tui-jrn-count-refreshing?!
-                            tui-cur-model-override?
-                            set-tui-cur-model-override?!
-                            tui-cur-synthesis-model
-                            set-tui-cur-synthesis-model!
-                            tui-cur-synthesis-provider
-                            set-tui-cur-synthesis-provider!
-                            tui-jrn-count-mutex
-                            ;; Core state helpers
-                            tui-msgsel-scroll-pending?
-                            set-tui-msgsel-scroll-pending!
-                            nc-shift-held?
-                            tui-agent-running?
-                            tui-active-menu
-                            tui-set-active-menu!
-                            tui-clear-overlay!
-                            tui-add-msg!
-                            tui-add-sys-msg!
-                            tui-add-err-msg!
-                            tui-add-cmd-msg!
-                            tui-add-scm-msg!
-                            tui-add-user-msg!
-                            tui-record-session-usage!
-                            tui-toggle-selected-collapse!
-                            tui-expand-latest-collapsed!
-                            tui-record-history!
-                            tui-try-save-config!
-                            tui-sync-context-limit!
-                            tui-refresh-client!
-                            tui-prefill-input!
-                            tui-make-system-turn
-                            tui-make-startup-notice-msg
-                            tui-advance-startup-banner!
-                            tui-clamp-selector-index!
-                            tui-apply-edit!
-                            tui-insert-burst!))
+               (tui-chat-title set-tui-chat-title!
+                               <tui-state>
+                               make-tui-state
+                               tui-state?
+                               ;; Backend & curses bindings
+                               tui-nref
+                               tui-stdscr
+                               set-tui-stdscr!
+                               tui-colors-enabled?
+                               set-tui-colors-enabled?!
+                               tui-nodelay-proc
+                               tui-ctrl-up-key
+                               set-tui-ctrl-up-key!
+                               tui-ctrl-down-key
+                               set-tui-ctrl-down-key!
+                               ;; Config & kernel handles
+                               tui-cfg
+                               set-tui-cfg!
+                               tui-initial-api-key
+                               tui-ui-theme
+                               set-tui-ui-theme!
+                               tui-cur-endpoint
+                               set-tui-cur-endpoint!
+                               tui-cur-model
+                               set-tui-cur-model!
+                               tui-cur-api-key
+                               set-tui-cur-api-key!
+                               tui-cur-journal-path
+                               tui-reg
+                               tui-jrn
+                               tui-mgr
+                               tui-mcp-mgr
+                               set-tui-mcp-mgr!
+                               tui-policy
+                               tui-compactor
+                               tui-rollback-mgr
+                               tui-composer
+                               tui-client
+                               set-tui-client!
+                               tui-ctx-idx
+                               tui-skill-reg
+                               tui-llm-history
+                               set-tui-llm-history!
+                               tui-context-limit-discovered?
+                               set-tui-context-limit-discovered?!
+                               tui-repl-mod
+                               ;; Banner & transcript
+                               tui-banner-tips
+                               tui-banner-frame
+                               set-tui-banner-frame!
+                               tui-banner-last-time
+                               set-tui-banner-last-time!
+                               tui-banner-anim-done?
+                               set-tui-banner-anim-done?!
+                               tui-messages
+                               set-tui-messages!
+                               tui-session-file
+                               set-tui-session-file!
+                               ;; Token accounting
+                               tui-session-prompt-tokens
+                               set-tui-session-prompt-tokens!
+                               tui-session-completion-tokens
+                               set-tui-session-completion-tokens!
+                               tui-session-estimated-tokens
+                               set-tui-session-estimated-tokens!
+                               tui-session-turns
+                               set-tui-session-turns!
+                               tui-turn-usage-seen?
+                               set-tui-turn-usage-seen?!
+                               tui-turn-pre-estimate
+                               set-tui-turn-pre-estimate!
+                               ;; Editor, scroll & overlay
+                               tui-input-buffer
+                               set-tui-input-buffer!
+                               tui-cursor-pos
+                               set-tui-cursor-pos!
+                               tui-input-history
+                               tui-history-draft
+                               set-tui-history-draft!
+                               tui-history-draft-pos
+                               set-tui-history-draft-pos!
+                               tui-scroll-offset
+                               set-tui-scroll-offset!
+                               tui-max-scroll-seen
+                               set-tui-max-scroll-seen!
+                               tui-status-text
+                               set-tui-status-text!
+                               tui-selector-index
+                               set-tui-selector-index!
+                               tui-active-overlay
+                               set-tui-active-overlay!
+                               tui-msgsel-index
+                               set-tui-msgsel-index!
+                               tui-prompt-mode
+                               set-tui-prompt-mode!
+                               tui-active-keymap
+                               set-tui-active-keymap!
+                               tui-history-search
+                               set-tui-history-search!
+                               tui-workspace-files-cache
+                               set-tui-workspace-files-cache!
+                               tui-at-selector-index
+                               set-tui-at-selector-index!
+                               tui-active-todo-list
+                               set-tui-active-todo-list!
+                               ;; Render & UI server caches
+                               tui-last-render-error-sig
+                               set-tui-last-render-error-sig!
+                               tui-role-pair-cache
+                               set-tui-role-pair-cache!
+                               tui-next-pair-id
+                               set-tui-next-pair-id!
+                               tui-row-cache
+                               tui-asm-messages
+                               set-tui-asm-messages!
+                               tui-asm-width
+                               set-tui-asm-width!
+                               tui-asm-counts
+                               set-tui-asm-counts!
+                               tui-asm-total
+                               set-tui-asm-total!
+                               tui-asm-msg-count
+                               set-tui-asm-msg-count!
+                               tui-click-targets
+                               tui-row-texts
+                               tui-last-tab-title-sig
+                               set-tui-last-tab-title-sig!
+                               tui-subagent-bus-sub-id
+                               set-tui-subagent-bus-sub-id!
+                               ;; Streaming & steering
+                               tui-react-stream-content-chunks
+                               set-tui-react-stream-content-chunks!
+                               tui-react-stream-thoughts-chunks
+                               set-tui-react-stream-thoughts-chunks!
+                               tui-react-stream-last-render
+                               set-tui-react-stream-last-render!
+                               tui-last-spin-time
+                               set-tui-last-spin-time!
+                               tui-steering-queue
+                               tui-steering-buffer
+                               set-tui-steering-buffer!
+                               tui-interrupt-requested?
+                               set-tui-interrupt-requested?!
+                               tui-steering-mutex
+                               tui-force-stop-requested?
+                               set-tui-force-stop-requested?!
+                               tui-urgent-steer-requested?
+                               set-tui-urgent-steer-requested?!
+                               tui-mid-run-pending-commands
+                               set-tui-mid-run-pending-commands!
+                               tui-current-run-id
+                               set-tui-current-run-id!
+                               tui-steering-selector-index
+                               set-tui-steering-selector-index!
+                               tui-render-mutex
+                               tui-render-dirty?
+                               set-tui-render-dirty?!
+                               tui-agent-thread
+                               set-tui-agent-thread!
+                               tui-ctx-cache-tokens
+                               set-tui-ctx-cache-tokens!
+                               tui-ctx-cache-key
+                               set-tui-ctx-cache-key!
+                               tui-jrn-count-cache
+                               set-tui-jrn-count-cache!
+                               tui-jrn-count-time
+                               set-tui-jrn-count-time!
+                               tui-jrn-count-refreshing?
+                               set-tui-jrn-count-refreshing?!
+                               tui-cur-model-override?
+                               set-tui-cur-model-override?!
+                               tui-cur-synthesis-model
+                               set-tui-cur-synthesis-model!
+                               tui-cur-synthesis-provider
+                               set-tui-cur-synthesis-provider!
+                               tui-jrn-count-mutex
+                               ;; Core state helpers
+                               tui-msgsel-scroll-pending?
+                               set-tui-msgsel-scroll-pending!
+                               nc-shift-held?
+                               tui-agent-running?
+                               tui-active-menu
+                               tui-set-active-menu!
+                               tui-clear-overlay!
+                               tui-add-msg!
+                               tui-add-sys-msg!
+                               tui-add-err-msg!
+                               tui-add-cmd-msg!
+                               tui-add-scm-msg!
+                               tui-add-user-msg!
+                               tui-record-session-usage!
+                               tui-toggle-selected-collapse!
+                               tui-expand-latest-collapsed!
+                               tui-record-history!
+                               tui-try-save-config!
+                               tui-sync-context-limit!
+                               tui-refresh-client!
+                               tui-prefill-input!
+                               tui-make-system-turn
+                               tui-make-startup-notice-msg
+                               tui-advance-startup-banner!
+                               tui-clamp-selector-index!
+                               tui-apply-edit!
+                               tui-insert-burst!))
 
 (define-record-type <tui-state>
                     (%make-tui-state nref
@@ -605,6 +607,19 @@
        mod-shift
        (not (zero? (logand (get-mods ncinput) mod-shift)))))
 
+(define %tui-chat-titles (make-weak-key-hash-table))
+
+(define (tui-chat-title st)
+        "Return the current chat title for ST, or #f if untitled."
+        (hashq-ref %tui-chat-titles st #f))
+
+(define (set-tui-chat-title! st title)
+        "Set the current chat title for ST."
+        (if
+            (and (string? title) (not (string-null? (string-trim-both title))))
+          (hashq-set! %tui-chat-titles st (string-trim-both title))
+          (hashq-remove! %tui-chat-titles st)))
+
 (define (tui-agent-running? st)
         "Return #t when the background agent thread in ST is active."
         (let ((t (tui-agent-thread st))) (and (thread? t) (not (thread-exited? t)))))
@@ -641,7 +656,12 @@
 
 (define (tui-add-scm-msg! st content) (tui-add-msg! st "scheme-in" content))
 
-(define (tui-add-user-msg! st content) (tui-add-msg! st "user" content))
+(define (tui-add-user-msg! st content)
+        (when
+            (and (not (tui-chat-title st)) (string? content))
+          (let ((derived (derive-session-title content)))
+            (when derived (set-tui-chat-title! st derived))))
+        (tui-add-msg! st "user" content))
 
 (define (tui-record-session-usage! st usage)
         "Accumulate one model call's USAGE alist into ST's session counters."

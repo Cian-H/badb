@@ -41,42 +41,47 @@
                (srfi srfi-19)
                #:use-module
                ((geasa surfaces-tui transcript) #:select
-                (split-thoughts-and-content format-tool-call-summary))
+                (split-thoughts-and-content format-tool-call-summary derive-session-title))
                #:export
-               (classify-input normalize-scheme-expr
-                               make-repl-mod
-                               eval-scheme-code
-                               repl-help
-                               repl-inspect
-                               repl-geasa
-                               repl-state
-                               %exec-log-path
-                               %append-exec-log!
-                               resolve-user-shell
-                               shell-kind
-                               build-shell-command-argv
-                               command-invokes-sudo?
-                               sudo-password-prompt?
-                               redact-shell-secrets
-                               inject-sudo-stdin-flag
-                               execute-shell-command
-                               resolve-external-editor
-                               build-editor-command
-                               open-in-external-editor
-                               run-interactive-argv
-                               read-via-external-editor
-                               %session-filename-max-length
-                               default-sessions-dir
-                               session-file-path
-                               turn->jsonl-line
-                               persist-session-file!
-                               load-session-file
-                               recent-session-files
-                               session-mtime-string
-                               session-turns->transcript-messages
-                               session-file-metadata
-                               recent-session-summaries
-                               format-conversation-transcript))
+               (session-title-file read-session-title
+                                   write-session-title!
+                                   classify-input
+                                   normalize-scheme-expr
+                                   make-repl-mod
+                                   eval-scheme-code
+                                   repl-help
+                                   repl-inspect
+                                   repl-geasa
+                                   repl-state
+                                   %exec-log-path
+                                   %append-exec-log!
+                                   resolve-user-shell
+                                   shell-kind
+                                   build-shell-command-argv
+                                   command-invokes-sudo?
+                                   sudo-password-prompt?
+                                   redact-shell-secrets
+                                   inject-sudo-stdin-flag
+                                   execute-shell-command
+                                   resolve-external-editor
+                                   build-editor-command
+                                   open-in-external-editor
+                                   run-interactive-argv
+                                   read-via-external-editor
+                                   %session-filename-max-length
+                                   default-sessions-dir
+                                   session-file-path
+                                   turn->jsonl-line
+                                   persist-session-file!
+                                   load-session-file
+                                   recent-session-files
+                                   session-mtime-string
+                                   session-turns->transcript-messages
+                                   session-file-metadata
+                                   recent-session-summaries
+                                   format-conversation-transcript)
+               #:re-export
+               (derive-session-title))
 
 ;;;
 ;;; Shell & REPL Execution Helpers
@@ -829,6 +834,44 @@ Return (values ok? exit-code-or-error)."
           (number->string (getpid))
           ".jsonl"))
 
+(define (session-title-file path)
+        "Return the sidecar file path storing the custom title for session PATH."
+        (string-append path ".title"))
+
+(define (read-session-title path)
+        "Read the persisted custom title for session PATH, or #f if none exists."
+        (let ((tf (session-title-file path)))
+          (and (file-exists? tf)
+               (catch #t
+                 (lambda ()
+                   (let
+                       ((raw (string-trim-both (call-with-input-file tf read-string))))
+                     (if (string-null? raw)
+                       #f
+                       raw)))
+                 (lambda _
+                   #f)))))
+
+(define (write-session-title! path title)
+        "Persist custom TITLE for session PATH to its sidecar file."
+        (let
+            ((tf (session-title-file path))
+             (clean
+               (if (string? title)
+                 (string-trim-both title)
+                 "")))
+          (catch #t
+            (lambda ()
+              (if (string-null? clean)
+                (when (file-exists? tf) (delete-file tf))
+                (begin (mkdir-p (dirname tf))
+                       (call-with-output-file tf
+                                              (lambda (p)
+                                                (display clean p)
+                                                (newline p))))))
+            (lambda _
+              #f))))
+
 (define (%assistant-tce->jso tce)
         "Serialize one assistant tool-call entry TCE for a JSONL line:
 id, type, and the function's name plus raw JSON arguments string."
@@ -1012,30 +1055,61 @@ tool-result cards."
 
 (define (session-file-metadata path)
         "Inspect the persisted session JSONL file at PATH and return a metadata
-alist for session resurrection menus (path, filename, mtime, turn-count,
-user-turn-count, assistant-turn-count, tool-turn-count, estimated-tokens,
-first-prompt, last-prompt, topics, summary)."
-        (let* ((turns (load-session-file path))
-               (non-sys (filter (lambda (t) (not (string=? (message-role t) "system"))) turns))
-               (users (filter user-turn? non-sys))
-               (assistants (filter (lambda (t) (string=? (message-role t) "assistant")) non-sys))
-               (tools (filter (lambda (t) (string=? (message-role t) "tool")) non-sys))
-               (turn-count (length non-sys))
-               (est-tokens (estimate-conversation-tokens turns))
-               (first-prompt (and (pair? users)
-                                  (truncate-display (string-trim-both (message-content (car users))) 48)))
-               (last-prompt (and (pair? users)
-                                 (truncate-display (string-trim-both (message-content (last users))) 48)))
-               (topics (map car (top-topic-words turns 5)))
-               (mtime (session-mtime-string path))
-               (summary (if (= turn-count 0)
-                          (format #f "empty session (~a)" mtime)
-                          (format #f "~a turn~a~a (~a)"
-                                  turn-count
-                                  (if (= turn-count 1) "" "s")
-                                  (if first-prompt (format #f " · \"~a\"" first-prompt) "")
-                                  mtime))))
-          `((path . ,path)
+alist for session resurrection menus and the session browser."
+        (let*
+            ((turns (load-session-file path))
+             (non-sys
+               (filter
+                 (lambda (t)
+                   (not (string=? (message-role t) "system")))
+                 turns))
+             (users (filter user-turn? non-sys))
+             (assistants
+               (filter
+                 (lambda (t)
+                   (string=? (message-role t) "assistant"))
+                 non-sys))
+             (tools
+               (filter
+                 (lambda (t)
+                   (string=? (message-role t) "tool"))
+                 non-sys))
+             (turn-count (length non-sys))
+             (est-tokens (estimate-conversation-tokens turns))
+             (first-prompt
+               (and (pair? users)
+                    (truncate-display (string-trim-both (message-content (car users))) 48)))
+             (last-prompt
+               (and (pair? users)
+                    (truncate-display (string-trim-both (message-content (last users))) 48)))
+             (topics (map car (top-topic-words turns 5)))
+             (mtime (session-mtime-string path))
+             (custom-title (read-session-title path))
+             (derived-title
+               (and (pair? users) (derive-session-title (message-content (car users)))))
+             (title
+               (or custom-title
+                   derived-title
+                   (if (= turn-count 0)
+                     "Untitled chat"
+                     (basename path))))
+             (summary
+               (if (= turn-count 0)
+                 (format #f "empty session (~a)" mtime)
+                 (format #f
+                         "~a turn~a~a (~a)"
+                         turn-count
+                         (if (= turn-count 1)
+                           ""
+                           "s")
+                         (if first-prompt
+                           (format #f " · \"~a\"" first-prompt)
+                           "")
+                         mtime))))
+          `((id . ,(basename path)) (title . ,title)
+            (turns . ,turn-count)
+            (timestamp . ,mtime)
+            (path . ,path)
             (filename . ,(basename path))
             (mtime . ,mtime)
             (turn-count . ,turn-count)

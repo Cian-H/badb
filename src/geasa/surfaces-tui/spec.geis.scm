@@ -3282,6 +3282,68 @@
                     (string=? (car e) "block-divider"))
                   col-rows))))
 
+(test-group "chat-naming-and-session-titles"
+            (test-equal
+              "derive-session-title collapses whitespace"
+              "Fix the bug in auth"
+              (derive-session-title "  Fix   the\nbug in\tauth  "))
+            (test-assert
+              "derive-session-title truncates long prompts to 42 chars"
+              (<= (string-length (derive-session-title (make-string 80 #\a))) 42))
+            (let*
+                ((st
+                   (make-tui-state #:nref
+                                   (lambda _
+                                     (lambda _
+                                       -1))))
+                 (resume! (@@ (geasa surfaces-tui actions) tui-resume-session-file!))
+                 (tmp (mkdtemp "/tmp/badb-chat-name-XXXXXX"))
+                 (sfile (string-append tmp "/session.jsonl")))
+              (dynamic-wind
+                (lambda ()
+                  #t)
+                (lambda ()
+                  (set-tui-session-file! st sfile)
+                  (tui-add-user-msg! st "Implement chat naming support")
+                  (test-equal "first user message auto-names chat"
+                              "Implement chat naming support"
+                              (tui-chat-title st))
+                  (tui-add-user-msg! st "Second message should not overwrite name")
+                  (test-equal
+                    "subsequent user messages preserve chat name"
+                    "Implement chat naming support"
+                    (tui-chat-title st))
+                  (tui-handle-command! st (cons "rename" "Auth Refactor") '())
+                  (test-equal "/rename updates chat title" "Auth Refactor" (tui-chat-title st))
+                  (test-equal "/rename persists sidecar title"
+                              "Auth Refactor"
+                              (read-session-title sfile))
+                  (persist-session-file! sfile '(((role . "user") (content . "hello"))))
+                  (let ((meta (session-file-metadata sfile)))
+                    (test-equal
+                      "session-file-metadata exposes custom title"
+                      "Auth Refactor"
+                      (assoc-ref meta 'title))
+                    (test-equal "session-file-metadata exposes id"
+                                "session.jsonl"
+                                (assoc-ref meta 'id))
+                    (test-equal "session-file-metadata exposes turns" 1 (assoc-ref meta 'turns)))
+                  (let
+                      ((osc (format-osc-tab-title "READY" #:title "Auth Refactor")))
+                    (test-assert "OSC tab title includes chat title"
+                                 (string-contains osc "badb · Auth Refactor")))
+                  (set-tui-chat-title! st #f)
+                  (test-assert "clearing chat title resets to #f" (not (tui-chat-title st)))
+                  (resume! st sfile)
+                  (test-equal
+                    "resuming session restores custom chat title"
+                    "Auth Refactor"
+                    (tui-chat-title st)))
+                (lambda ()
+                  (false-if-exception (delete-file (session-title-file sfile)))
+                  (false-if-exception (delete-file sfile))
+                  (false-if-exception (rmdir tmp))))))
+
 (spec-end)
 
 (spec-exit)

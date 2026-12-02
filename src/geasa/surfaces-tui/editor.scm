@@ -161,17 +161,20 @@ breaking on whitespace when possible."
           (if (null? items)
             (let*
                 ((res (reverse acc))
-                 (extra-cmds '(("exit" . "Exit badb microharness")
-                               ("copy" . "Copy last reply or code block (/copy [code])")
-                               ("fold" . "Fold or unfold all tool & thinking cards")
-                               ("find" . "Search transcript (/find <query>)")))
+                 (extra-cmds
+                   '(("exit" . "Exit badb microharness")
+                     ("copy" . "Copy selected or last reply (/copy [code])")
+                     ("fold" . "Fold or unfold all tool & thinking cards")
+                     ("find" . "Search transcript (/find <query>)")
+                     ("rename" . "Rename the current chat (/rename <name>)")))
                  (with-extras
-                   (fold (lambda (entry cur)
-                           (if (member (car entry) seen)
-                             cur
-                             (append cur (list entry))))
-                         res
-                         extra-cmds)))
+                   (fold
+                     (lambda (entry cur)
+                       (if (member (car entry) seen)
+                         cur
+                         (append cur (list entry))))
+                     res
+                     extra-cmds)))
               (sort with-extras
                     (lambda (a b)
                       (string<? (car a) (car b)))))

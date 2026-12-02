@@ -950,15 +950,19 @@ persist it as the default."
           (if (null? loaded)
             (tui-add-err-msg! st
                               (format #f "Session file ~a is empty or unreadable." (basename path)))
-            (begin (set-tui-llm-history! st loaded)
-                   (set-tui-messages! st (session-turns->transcript-messages loaded))
-                   (set-tui-ctx-cache-key! st #f)
-                   (set-tui-scroll-offset! st 0)
-                   (tui-add-sys-msg! st
-                                     (format #f
-                                             "Resumed session ~a (~a turns)"
-                                             (truncate-string (basename path) %session-filename-max-length)
-                                             turn-count))))))
+            (let*
+                ((meta (session-file-metadata path))
+                 (title (or (read-session-title path) (assoc-ref meta 'title))))
+              (set-tui-llm-history! st loaded)
+              (set-tui-messages! st (session-turns->transcript-messages loaded))
+              (set-tui-chat-title! st title)
+              (set-tui-ctx-cache-key! st #f)
+              (set-tui-scroll-offset! st 0)
+              (tui-add-sys-msg! st
+                                (format #f
+                                        "Resumed chat ~a (~a turns)"
+                                        (or title (truncate-string (basename path) %session-filename-max-length))
+                                        turn-count))))))
 
 (define (tui-apply-menu-selection! st item hooks)
         "Apply the action data carried by menu ITEM on ST."
@@ -2027,11 +2031,18 @@ rest).  Pure helper shared by /model, /endpoint and /geis model."
                                                  #:back-action
                                                  'back-to-slash))
                 (call-with-values
-                  (lambda () (parse-default-flag-arg arg))
+                  (lambda ()
+                    (parse-default-flag-arg arg))
                   (lambda (persist? url)
                     (if persist?
-                      (tui-set-endpoint-url! st url "Default endpoint set to: ~a (saved to config)" #:persist? #t)
-                      (tui-set-endpoint-url! st url "Endpoint set to: ~a (session only; /endpoint --default URL persists)")))))))
+                      (tui-set-endpoint-url! st
+                                             url
+                                             "Default endpoint set to: ~a (saved to config)"
+                                             #:persist?
+                                             #t)
+                      (tui-set-endpoint-url! st
+                                             url
+                                             "Endpoint set to: ~a (session only; /endpoint --default URL persists)")))))))
           ("provider" .
            ,(lambda (st arg _hooks)
               (handle-provider-cmd! st arg)))
@@ -2096,8 +2107,21 @@ rest).  Pure helper shared by /model, /endpoint and /geis model."
            ,(lambda (st _arg _hooks)
               (set-tui-messages! st '())
               (set-tui-llm-history! st (list (tui-make-system-turn st)))
+              (set-tui-chat-title! st #f)
               (set-tui-scroll-offset! st 0)
               (set-tui-msgsel-index! st #f)))
+          ("rename" .
+           ,(lambda (st arg _hooks)
+              (let ((clean (string-trim-both (or arg ""))))
+                (if (string-null? clean)
+                  (tui-add-sys-msg! st
+                                    (format #f
+                                            "Current chat name: ~a. Usage: /rename <name>"
+                                            (or (tui-chat-title st) "Untitled chat")))
+                  (begin (set-tui-chat-title! st clean)
+                         (when (string? (tui-session-file st))
+                           (write-session-title! (tui-session-file st) clean))
+                         (tui-add-sys-msg! st (format #f "Renamed chat to: ~a" clean)))))))
           ("debug" .
            ,(lambda (st arg _hooks)
               (handle-debug-cmd! st arg)))

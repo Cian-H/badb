@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.02.9] - 2026-12-02
+## [2026.12.02.10] - 2026-12-02
 
 ### Bug Fixes
 
@@ -51,6 +51,7 @@ All notable changes to `badb` will be documented in this file.
 - *(runtimes-react)* Auto-recover empty, truncated, reasoning-only, and stalled turns
 - *(surfaces-tui)* Allow free scrolling when a message is selected
 - *(surfaces-tui)* Clean up steering bar, keymap hints, and tab title
+- *(surfaces-tui)* Visually separate thought thread from assistant response
 
 ### CI
 
