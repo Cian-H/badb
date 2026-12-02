@@ -560,6 +560,55 @@
                     (join-thread srv-thread (+ (car (gettimeofday)) 2))))
     (system* "rm" "-rf" tmp-dir)))
 
+(test-group
+  "acp-client-final-content-excludes-intermediate-tool-turns"
+  (let*
+      ((tmp-dir (mkdtemp "/tmp/badb-acp-final-XXXXXX"))
+       (c2s (pipe))
+       (s2c (pipe))
+       (turn 0)
+       (mock-poster
+         (lambda* (uri #:key body headers streaming?)
+                  (set! turn (+ turn 1))
+                  (if (= turn 1)
+                    (values (build-response #:code 200)
+                            (open-input-string
+                              (acp-sse
+                                (acp-content-chunk "Let me check note.txt...")
+                                (acp-tool-chunk "write_file"
+                                                (acp-tool-arguments '(("path" . "note.txt") ("content" . "ok")))))))
+                    (values (build-response #:code 200)
+                            (open-input-string (acp-sse (acp-content-chunk "Final verified answer.")))))))
+       (server
+         (make-acp-server #:in-port
+                          (car c2s)
+                          #:out-port
+                          (cdr s2c)
+                          #:client
+                          (acp-mock-client)
+                          #:workspace
+                          tmp-dir
+                          #:permission-policy
+                          'allow))
+       (client (make-acp-client #:in-port (car s2c) #:out-port (cdr c2s))))
+    (parameterize ((current-http-post mock-poster))
+                  (let
+                      ((srv-thread
+                         (call-with-new-thread
+                           (lambda ()
+                             (acp-serve-stdio server)))))
+                    (acp-client-handshake! client #:cwd tmp-dir)
+                    (let
+                        ((res (acp-client-prompt! client "Check note.txt")))
+                      (test-equal "final-content has only final turn"
+                                  "Final verified answer."
+                                  (assoc-ref res 'final-content)))
+                    (acp-client-close! client)
+                    (close-port (car c2s))
+                    (close-port (cdr s2c))
+                    (join-thread srv-thread (+ (car (gettimeofday)) 2))))
+    (system* "rm" "-rf" tmp-dir)))
+
 (spec-end)
 
 (spec-exit)

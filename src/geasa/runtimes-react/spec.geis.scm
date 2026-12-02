@@ -1680,5 +1680,26 @@ data: [DONE]
                       (test-equal "trailing-colon reaches completion" "All tests pass." content)
                       (test-equal "trailing-colon took 2 attempts" 2 attempts))))))
 
+(test-group "investigate-offload-threshold"
+            (let*
+                ((tmp-dir (mkdtemp "/tmp/badb-react-inv-offload-XXXXXX"))
+                 (summary-5500 (make-string 5500 #\a))
+                 (huge-12000 (make-string 12000 #\b)))
+              (test-equal
+                "investigate ~5.5KB summary stays inline at 2KB base threshold"
+                summary-5500
+                (offload-tool-result! tmp-dir "investigate" summary-5500 2000))
+              (test-assert
+                "investigate >10KB output is still offloaded"
+                (string-contains
+                  (offload-tool-result! tmp-dir "investigate" huge-12000 2000)
+                  "Full output offloaded"))
+              (test-assert
+                "regular tool ~5.5KB is still offloaded"
+                (string-contains
+                  (offload-tool-result! tmp-dir "bash" summary-5500 2000)
+                  "Full output offloaded"))
+              (system* "rm" "-rf" tmp-dir)))
+
 (spec-end)
 (spec-exit)

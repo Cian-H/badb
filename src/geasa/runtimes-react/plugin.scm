@@ -755,6 +755,9 @@ repeated COUNT times within WINDOW observed calls."
 
 (define %ctx-offload-pointer-marker "[Output virtualized to ")
 
+(define %tool-offload-thresholds
+        '(("investigate" . 10000) ("investigate_parallel" . 16000)))
+
 (define*
   (offload-tool-result! dir tc-name content-str threshold #:key (offload-hook #f))
   "When content-str length exceeds threshold and dir is non-#f:
@@ -771,7 +774,8 @@ return content-str unchanged (fail-open). If OFFLOAD-HOOK is given, invoke
            (not (string-null? dir))
            content-str
            (string? content-str)
-           (> (string-length content-str) threshold)
+           (> (string-length content-str)
+              (max threshold (or (assoc-ref %tool-offload-thresholds tc-name) 0)))
            (not (member tc-name %offload-exempt-tools))
            (not (string-contains content-str %ctx-virtualized-marker))
            (not (string-contains content-str %ctx-offload-pointer-marker)))
@@ -1271,7 +1275,9 @@ instead of being dropped or serialized as raw alists."
       (reasoning_content . ,eff-reasoning)
       (content .
                ,(if
-                    (and (string? content) (not (string-null? content)))
+                    (and (string? content)
+                         (not (string-null? content))
+                         (not (string-contains content "(Response provided in model reasoning trace)")))
                   content
                   ""))
       (tool_calls . ,tool-calls-vec))))
