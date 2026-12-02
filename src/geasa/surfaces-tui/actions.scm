@@ -104,25 +104,27 @@
                #:use-module
                (srfi srfi-19)
                #:export
-               (tui-prompt-password-modal tui-execute-shell!
-                                          tui-execute-scheme!
-                                          parse-default-flag-arg
-                                          tui-set-endpoint-url!
-                                          tui-switch-provider-preset!
-                                          tui-apply-provider-preset-session!
-                                          tui-apply-live-theme!
-                                          tui-open-theme-picker!
-                                          tui-apply-menu-selection!
-                                          tui-handle-command!
-                                          tui-open-notifications-modal!
-                                          tui-open-mcp-modal!
-                                          tui-open-session-browser-modal!
-                                          tui-open-context-inspector-modal!
-                                          tui-open-agent-monitor-modal!
-                                          tui-open-command-palette!
-                                          tui-open-config-modal!
-                                          tui-open-diff-review-modal!
-                                          tui-open-knowledge-browser-modal!))
+               (tui-copy-selected-or-last-message!
+                 tui-prompt-password-modal
+                 tui-execute-shell!
+                 tui-execute-scheme!
+                 parse-default-flag-arg
+                 tui-set-endpoint-url!
+                 tui-switch-provider-preset!
+                 tui-apply-provider-preset-session!
+                 tui-apply-live-theme!
+                 tui-open-theme-picker!
+                 tui-apply-menu-selection!
+                 tui-handle-command!
+                 tui-open-notifications-modal!
+                 tui-open-mcp-modal!
+                 tui-open-session-browser-modal!
+                 tui-open-context-inspector-modal!
+                 tui-open-agent-monitor-modal!
+                 tui-open-command-palette!
+                 tui-open-config-modal!
+                 tui-open-diff-review-modal!
+                 tui-open-knowledge-browser-modal!))
 
 (define (tui-prompt-password-modal st prompt-str)
         "Masked password prompt modal for safe sudo execution (never echoes or logs)."
@@ -1637,43 +1639,70 @@ persist it as the default."
                 (unless ok? (tui-add-err-msg! st (format #f "Editor error: ~a" res)))))
             (tui-add-sys-msg! st "Usage: /edit <file> [line]"))))
 
+(define (message-copy-text msg)
+        "Return the copyable text of MSG (content, falling back to thoughts)."
+        (let
+            ((ct (ensure-string (or (prop-ref msg 'content) ""))))
+          (if (not (string-null? (string-trim-both ct)))
+            ct
+            (ensure-string (or (extract-msg-thoughts msg) "")))))
+
+(define*
+  (tui-copy-selected-or-last-message! st #:optional (mode 'default))
+  "Copy the currently selected message (or the last assistant reply if none is
+selected) to the clipboard. When MODE is 'code, copy the last fenced code block."
+  (let*
+      ((msgs (tui-messages st))
+       (sel (tui-msgsel-index st))
+       (has-sel? (and (integer? sel) (>= sel 0) (< sel (length msgs))))
+       (candidates
+         (if has-sel?
+           (list (list-ref msgs sel))
+           (reverse
+             (filter
+               (lambda (m)
+                 (let ((r (prop-ref m 'role ""))) (and (string? r) (string=? r "assistant"))))
+               msgs)))))
+    (cond
+      ((null? candidates)
+        (tui-add-sys-msg! st "Nothing to copy — no assistant reply yet."))
+      ((eq? mode 'code)
+        (let loop
+          ((rest candidates))
+          (if (null? rest)
+            (tui-add-sys-msg! st "Nothing to copy — no fenced code block found.")
+            (let
+                ((blocks (extract-fenced-code-blocks (or (prop-ref (car rest) 'content) ""))))
+              (if (pair? blocks)
+                (let ((code (car (reverse blocks))))
+                  (clipboard-copy! code)
+                  (set-tui-status-text! st
+                                        (format #f "COPIED CODE (~a chars)" (string-length code)))
+                  (tui-add-sys-msg! st
+                                    (format #f "Copied code block to clipboard (~a chars)." (string-length code))))
+                (loop (cdr rest)))))))
+      (else
+        (let ((txt (message-copy-text (car candidates))))
+          (if (string-null? txt)
+            (tui-add-sys-msg! st "Nothing to copy — message is empty.")
+            (begin (clipboard-copy! txt)
+                   (set-tui-status-text! st (format #f "COPIED (~a chars)" (string-length txt)))
+                   (tui-add-sys-msg! st
+                                     (format #f
+                                             "Copied ~a to clipboard (~a chars)."
+                                             (if has-sel?
+                                               "selected message"
+                                               "last reply")
+                                             (string-length txt))))))))))
+
 (define (handle-copy-cmd! st arg)
-        (let*
-            ((sub (string-downcase (string-trim-both (or arg ""))))
-             (msgs (tui-messages st))
-             (assistant-msgs
-               (filter
-                 (lambda (m)
-                   (let ((r (prop-ref m 'role ""))) (and (string? r) (string=? r "assistant"))))
-                 msgs)))
-          (cond
-            ((null? assistant-msgs)
-              (tui-add-sys-msg! st "Nothing to copy — no assistant reply yet."))
-            ((or (string=? sub "code") (string=? sub "block"))
-              (let loop
-                ((rest (reverse assistant-msgs)))
-                (if (null? rest)
-                  (tui-add-sys-msg! st "Nothing to copy — no fenced code block found.")
-                  (let
-                      ((blocks (extract-fenced-code-blocks (or (prop-ref (car rest) 'content) ""))))
-                    (if (pair? blocks)
-                      (let ((code (car (reverse blocks))))
-                        (clipboard-copy! code)
-                        (set-tui-status-text! st
-                                              (format #f "COPIED CODE (~a chars)" (string-length code)))
-                        (tui-add-sys-msg! st
-                                          (format #f "Copied code block to clipboard (~a chars)." (string-length code))))
-                      (loop (cdr rest)))))))
-            (else
-              (let*
-                  ((last-msg (car (reverse assistant-msgs)))
-                   (txt (ensure-string (or (prop-ref last-msg 'content) ""))))
-                (if (string-null? txt)
-                  (tui-add-sys-msg! st "Nothing to copy — last assistant reply is empty.")
-                  (begin (clipboard-copy! txt)
-                         (set-tui-status-text! st (format #f "COPIED (~a chars)" (string-length txt)))
-                         (tui-add-sys-msg! st
-                                           (format #f "Copied last reply to clipboard (~a chars)." (string-length txt))))))))))
+        (let
+            ((sub (string-downcase (string-trim-both (or arg "")))))
+          (tui-copy-selected-or-last-message! st
+                                              (if
+                                                  (or (string=? sub "code") (string=? sub "block"))
+                                                'code
+                                                'default))))
 
 (define (handle-fold-cmd! st arg)
         (let*

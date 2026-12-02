@@ -3210,6 +3210,38 @@
                 "selection navigation scrolls msg 0 into view"
                 (> (tui-scroll-offset st) 0))))
 
+(test-group "copy-selected-message"
+            (let
+                ((st
+                   (make-tui-state #:nref
+                                   (lambda _
+                                     (lambda _
+                                       -1))))
+                 (action-key (@@ (geasa surfaces-tui events) handle-idle-action-key)))
+              (tui-add-msg! st "user" "first user prompt")
+              (tui-add-msg! st "assistant" "assistant answer")
+              (set-tui-msgsel-index! st 0)
+              (parameterize ((%clipboard-fallback-enabled? #f))
+                            (action-key st
+                                        25
+                                        (lambda _
+                                          -1)
+                                        (lambda ()
+                                          #f)
+                                        (lambda ()
+                                          '())
+                                        '()))
+              (test-equal "Ctrl+Y copies selected user message"
+                          "COPIED (17 chars)"
+                          (tui-status-text st))
+              (set-tui-msgsel-index! st #f)
+              (parameterize ((%clipboard-fallback-enabled? #f))
+                            (tui-copy-selected-or-last-message! st))
+              (test-equal
+                "without selection, copies last assistant reply"
+                "COPIED (16 chars)"
+                (tui-status-text st))))
+
 (spec-end)
 
 (spec-exit)

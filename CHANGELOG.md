@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.02.6] - 2026-12-02
+## [2026.12.02.7] - 2026-12-02
 
 ### Bug Fixes
 
@@ -50,6 +50,7 @@ All notable changes to `badb` will be documented in this file.
 - *(providers-model)* Escape raw ASCII control chars in JSON request payloads
 - *(runtimes-react)* Auto-recover empty, truncated, reasoning-only, and stalled turns
 - *(surfaces-tui)* Allow free scrolling when a message is selected
+- *(surfaces-tui)* Clean up steering bar, keymap hints, and tab title
 
 ### CI
 

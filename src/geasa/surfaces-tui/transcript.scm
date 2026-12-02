@@ -301,7 +301,7 @@ MODE (a symbol: chat, shell, scheme, selector, menu or steering)."
           ((menu) "↑↓:move · enter:apply · esc:close")
           ((steering) "enter:steer · /:commands · esc:stop · ^c:abort")
           (else
-            "! shell · ( scheme · / cmds · ↑↓ history · PgUp/PgDn scroll · ^↑/^↓ select · ^e collapse")))
+            "! shell · ( scheme · / cmds · ↑↓ history · PgUp/PgDn scroll · ^↑/^↓ select · ^y copy · ^e collapse")))
 
 ;;;
 ;;; Agent Steering Helpers
@@ -1070,12 +1070,15 @@ streaming messages are formatted directly without caching."
              (not (getenv "SSH_CONNECTION"))
              (cond
                ((getenv "WAYLAND_DISPLAY")
-                 (or (%try-local-clipboard-cmd! "wl-copy" '() text)
-                     (%try-local-clipboard-cmd! "xclip" '("-selection" "clipboard") text)))
+                 (or
+                   (%try-local-clipboard-cmd! "wl-copy" '() text)
+                   (%try-local-clipboard-cmd! "xclip" '("-selection" "clipboard") text)
+                   (%try-local-clipboard-cmd! "xsel" '("-b") text)))
                ((getenv "DISPLAY")
-                 (%try-local-clipboard-cmd! "xclip" '("-selection" "clipboard") text))
-               (else
-                 (%try-local-clipboard-cmd! "pbcopy" '() text)))))
+                 (or
+                   (%try-local-clipboard-cmd! "xclip" '("-selection" "clipboard") text)
+                   (%try-local-clipboard-cmd! "xsel" '("-b") text)))
+               (else (%try-local-clipboard-cmd! "pbcopy" '() text)))))
 
 (define (%emit-copied-toast! char-count)
         (catch #t

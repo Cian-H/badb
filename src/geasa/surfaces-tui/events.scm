@@ -1088,6 +1088,7 @@
       ((or (eqv? ch KEY_ENTER) (eqv? ch 10) (eqv? ch 13))
         (handle-idle-enter! st ch input-pending? drain-input-burst! hooks))
       ((eqv? ch 9) (handle-idle-tab! st))
+      ((eqv? ch 25) (tui-copy-selected-or-last-message! st) 'render)
       ((eqv? ch 27) (handle-idle-escape! st))
       ((eqv? ch 15) (handle-idle-fold-all! st))
       ((eqv? ch 5) (handle-idle-expand-latest! st))
