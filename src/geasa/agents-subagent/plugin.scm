@@ -2219,7 +2219,8 @@ runs inside an ephemeral Git worktree sandbox. When REMOTE is provided (a
                           (allowed-tools %default-investigate-tools)
                           (max-iterations #f)
                           (system-prompt #f)
-                          (journal-dir ".badb/journal/subagents"))
+                          (journal-dir ".badb/journal/subagents")
+                          (remote #f))
   "Execute multiple subagents in parallel across QUERIES and collect formatted findings."
   (let
       ((results
@@ -2239,7 +2240,9 @@ runs inside an ephemeral Git worktree sandbox. When REMOTE is provided (a
                                   #:system-prompt
                                   system-prompt
                                   #:journal-dir
-                                  journal-dir)))
+                                  journal-dir
+                                  #:remote
+                                  remote)))
                (format #f "### Query: ~a\n~a" q ans)))
            queries)))
     (string-join results "\n\n")))

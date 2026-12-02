@@ -1516,6 +1516,16 @@ management only: providers, endpoints, and associated models)."
                  (config-available-geasa))))
           (delete-duplicates (append custom builtins) string=?)))
 
+(define (agent-external-command cfg aname)
+        "Return the external command string for agent ANAME in CFG when ANAME
+is configured as a non-badb agent, or #f when it uses badb."
+        (let*
+            ((entry (and cfg aname (badb-config-get-agent cfg aname)))
+             (cmd (and entry (get-prop entry 'command #f))))
+          (and (string? cmd)
+               (let ((trimmed (string-trim-both cmd)))
+                 (and (not (string-null? trimmed)) (not (string=? trimmed "badb")) trimmed)))))
+
 (define
   (config-modal-agent-entries cfg cur-ep cur-model)
   "Build Agents tab entries for the /config modal (including the parent
@@ -1555,6 +1565,7 @@ harness agent, defaulting to 'badb', pinned at the top with a ★ active indicat
               (let*
                   ((entry (and cfg (badb-config-get-agent cfg aname)))
                    (parent? (string=? aname harness-name))
+                   (ext-cmd (and cfg (agent-external-command cfg aname)))
                    (prov (or (and entry (get-prop entry 'provider #f)) "inherit"))
                    (mdl
                      (or (and entry (get-prop entry 'model #f))
@@ -1569,7 +1580,11 @@ harness agent, defaulting to 'badb', pinned at the top with a ★ active indicat
                          (and
                            (equal? (ensure-string (get-prop (cdr t) 'agent "")) aname)
                            (ensure-string (car t))))
-                       tools)))
+                       tools))
+                   (used-str
+                     (if (pair? used-by)
+                       (format #f " | Used by: ~a" (string-join used-by ", "))
+                       "")))
                 `((key . ,aname)
                   (label .
                          ,(if parent?
@@ -1578,19 +1593,26 @@ harness agent, defaulting to 'badb', pinned at the top with a ★ active indicat
                   (active? . ,parent?)
                   (agent-name . ,aname)
                   (action . config-agent-actions)
-                  (value . ,(format #f "~a / ~a" prov mdl))
+                  (value .
+                         ,(if ext-cmd
+                            (format #f "external: ~a" ext-cmd)
+                            (format #f "~a / ~a" prov mdl)))
                   (description .
-                               ,(format #f
-                                        "Agent '~a'~a | Provider: ~a | Model: ~a~a (Space/Enter to manage)"
-                                        aname
-                                        (if parent?
-                                          " [active parent harness]"
-                                          "")
-                                        prov
-                                        mdl
-                                        (if (pair? used-by)
-                                          (format #f " | Used by: ~a" (string-join used-by ", "))
-                                          ""))))))
+                               ,(if ext-cmd
+                                  (format #f
+                                          "External agent '~a' | Command: ~a (geis disabled)~a (Space/Enter to manage)"
+                                          aname
+                                          ext-cmd
+                                          used-str)
+                                  (format #f
+                                          "Agent '~a'~a | Provider: ~a | Model: ~a~a (Space/Enter to manage)"
+                                          aname
+                                          (if parent?
+                                            " [active parent harness]"
+                                            "")
+                                          prov
+                                          mdl
+                                          used-str))))))
             names))))
 
 (define (config-modal-persona-entries cfg)
@@ -1691,11 +1713,13 @@ harness agent, defaulting to 'badb', pinned at the top with a ★ active indicat
                          (ag (or (get-prop entry 'agent #f) "badb"))
                          (pers (or (get-prop entry 'persona #f) "none"))
                          (geasa (get-prop entry 'geasa #f))
+                         (ext-cmd (and cfg (agent-external-command cfg ag)))
                          (enabled? (not (eq? (get-prop entry 'enabled #t) #f)))
                          (geasa-str
-                           (if (list? geasa)
-                             (format #f "~a geasa" (length geasa))
-                             "inherit parent")))
+                           (cond
+                             (ext-cmd "geis disabled (external)")
+                             ((list? geasa) (format #f "~a geasa" (length geasa)))
+                             (else "inherit parent"))))
                       `((key . ,tname)
                         (label .
                                ,(if enabled?
@@ -1920,7 +1944,8 @@ with an optional manual write-in entry."
                    ((key . set-provider) (label . "Set Provider") (value . "")))
                  (if (string=? aname harness-name)
                    '()
-                   '(((key . delete) (label . "Delete Agent") (value . "")))))))
+                   '(((key . set-command) (label . "Set Agent Command / Type") (value . ""))
+                     ((key . delete) (label . "Delete Agent") (value . "")))))))
           (tui-open-picker-modal! st
                                   (format #f "Agent: ~a" aname)
                                   actions
@@ -1947,6 +1972,24 @@ with an optional manual write-in entry."
                                                                   'agents))
                                         ((set-model)
                                           (config-pick-agent-model! st cfg aname (get-prop fresh 'provider #f)))
+                                        ((set-command)
+                                          (tui-open-text-prompt-modal! st
+                                                                       (format #f "Command for '~a' (empty or 'badb' = badb)" aname)
+                                                                       (or (agent-external-command cfg aname) "")
+                                                                       (lambda (txt)
+                                                                         (let*
+                                                                             ((trimmed (string-trim-both (or txt "")))
+                                                                              (upd
+                                                                                (if
+                                                                                    (or (string-null? trimmed) (string=? trimmed "badb"))
+                                                                                  (filter
+                                                                                    (lambda (x)
+                                                                                      (not (and (pair? x) (eq? (car x) 'command))))
+                                                                                    fresh)
+                                                                                  (%set-prop-in-alist fresh 'command trimmed))))
+                                                                           (badb-config-set-agent! cfg aname upd)
+                                                                           (tui-try-save-config! st)
+                                                                           (tui-open-config-modal! st 'agents)))))
                                         ((delete) (badb-config-delete-agent! cfg aname)
                                                   (tui-try-save-config! st)
                                                   (tui-open-config-modal! st 'agents)))))
@@ -2011,10 +2054,17 @@ with an optional manual write-in entry."
         "Handle CRUD actions for an agentic tool in the /config Agentic Tools tab."
         (let*
             ((tname (or (assq-ref item 'tool-name) (assq-ref item 'key)))
+             (cur0 (or (badb-config-get-agentic-tool cfg tname) '()))
+             (ag0 (or (get-prop cur0 'agent #f) "badb"))
+             (ext-cmd (and cfg (agent-external-command cfg ag0)))
              (actions
-               '(((key . link-agent) (label . "Link Agent") (value . ""))
+               `(((key . link-agent) (label . "Link Agent") (value . ""))
                  ((key . link-persona) (label . "Link Persona") (value . ""))
-                 ((key . configure-geasa) (label . "Configure Geasa") (value . ""))
+                 ,(if ext-cmd
+                    `((key . geasa-disabled)
+                      (label . "Geasa: disabled (external agent)")
+                      (value . ,ext-cmd))
+                    '((key . configure-geasa) (label . "Configure Geasa") (value . "")))
                  ((key . toggle-enabled) (label . "Toggle Enabled") (value . ""))
                  ((key . delete) (label . "Delete Agentic Tool") (value . "")))))
           (tui-open-picker-modal! st
@@ -2069,6 +2119,7 @@ with an optional manual write-in entry."
                                                                       (tui-open-config-modal! st 'agentic-tools))
                                                                     'agentic-tools)))
                                         ((configure-geasa) (tui-open-geasa-toggle-modal! st tname cfg))
+                                        ((geasa-disabled) (tui-open-config-modal! st 'agentic-tools))
                                         ((toggle-enabled)
                                           (let
                                               ((en? (not (eq? (get-prop cur 'enabled #t) #f))))

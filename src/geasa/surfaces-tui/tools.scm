@@ -81,6 +81,7 @@
                                          register-spec-tools!
                                          build-geis-add-prompt
                                          exec-shell-tool-impl
+                                         geis-tui-enabled?
                                          register-builtin-tui-tools!
                                          auto-start-mcp-servers!))
 

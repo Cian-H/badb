@@ -12,6 +12,8 @@
                #:use-module
                (srfi srfi-9)
                #:use-module
+               (srfi srfi-13)
+               #:use-module
                (badb kernel registry)
                #:use-module
                (geasa foundation-config plugin)
@@ -34,6 +36,7 @@
                                agentic-tool-resolve-binding
                                agentic-tool-resolve-persona
                                agentic-tool-geasa
+                               agentic-tool-external?
                                agentic-tool-client
                                register-agentic-tool!
                                make-subagent-tool
@@ -70,8 +73,9 @@ bundle, tool metadata SCHEMA, and RUNNER (lambda (persona client args) ...)."
   "Resolve TOOL's agent, persona, and optional geasa list from CONFIG.
 Reads (agentic-tools <tool-name> ...) first, falling back to TOOL's
 persona-name and default-persona-id.  Returns an alist with persona-base
-fields plus (agent . name) and (geasa . list-or-#f), where #f means
-inherit the parent harness's enabled geasa."
+fields plus (agent . name), (geasa . list-or-#f), (command . str-or-#f),
+and (external? . bool).  When the linked agent has an external non-badb
+command, external? is #t and geasa is forced to '() (geis disabled)."
   (let*
       ((tool-entry
          (and config (badb-config-get-agentic-tool config (agentic-tool-name tool))))
@@ -79,12 +83,23 @@ inherit the parent harness's enabled geasa."
          (or
            (and tool-entry (get-prop tool-entry 'agent #f))
            (agentic-tool-persona-name tool)))
+       (agent-entry (and config agent-name (badb-config-get-agent config agent-name)))
+       (cmd-raw (and agent-entry (get-prop agent-entry 'command #f)))
+       (cmd
+         (and (string? cmd-raw)
+              (let ((trimmed (string-trim-both cmd-raw)))
+                (and (not (string-null? trimmed)) (not (string=? trimmed "badb")) trimmed))))
+       (external?
+         (if cmd
+           #t
+           #f))
        (persona-override (and tool-entry (get-prop tool-entry 'persona #f)))
        (geasa-raw (and tool-entry (get-prop tool-entry 'geasa #f)))
        (geasa
-         (if (list? geasa-raw)
-           geasa-raw
-           #f))
+         (cond
+           (external? '())
+           ((list? geasa-raw) geasa-raw)
+           (else #f)))
        (base
          (resolve-persona config
                           agent-name
@@ -109,7 +124,9 @@ inherit the parent harness's enabled geasa."
                            (assoc-ref custom 'persona-text)
                            (alist-delete 'persona-id (alist-delete 'persona-text base)))))
            base)))
-    (acons 'agent agent-name (acons 'geasa geasa resolved))))
+    (acons 'agent
+           agent-name
+           (acons 'geasa geasa (acons 'command cmd (acons 'external? external? resolved))))))
 
 (define
   (agentic-tool-resolve-persona tool config)
@@ -117,8 +134,16 @@ inherit the parent harness's enabled geasa."
   (agentic-tool-resolve-binding tool config))
 
 (define (agentic-tool-geasa resolved)
-        "Return the explicit geasa list from RESOLVED, or #f when inheriting parent geasa."
-        (and resolved (assoc-ref resolved 'geasa)))
+        "Return the explicit geasa list from RESOLVED, '() when external? is #t
+(geis disabled), or #f when inheriting parent geasa."
+        (if
+            (and resolved (assoc-ref resolved 'external?))
+          '()
+          (and resolved (assoc-ref resolved 'geasa))))
+
+(define (agentic-tool-external? resolved)
+        "Return #t when RESOLVED binds to a non-badb external agent command."
+        (and resolved (eq? (assoc-ref resolved 'external?) #t)))
 
 (define* (agentic-tool-client resolved-persona #:key (fallback-client #f))
          "Return a <model-client> for RESOLVED-PERSONA.  When RESOLVED-PERSONA
@@ -166,39 +191,59 @@ client before calling TOOL's runner."
                     #:metadata
                     (agentic-tool-schema tool)))
 
-(define* (make-subagent-tool #:key
-                             name
-                             (persona-name name)
-                             (default-persona-id #f)
-                             (schema '())
-                             (parent-reg #f)
-                             (default-allowed-tools %default-investigate-tools)
-                             (journal-dir ".badb/journal/subagents"))
-         "Construct an <agentic-tool> backed by run-subagent from agents-subagent."
-         (make-agentic-tool
-           #:name name
-           #:persona-name persona-name
-           #:default-persona-id default-persona-id
-           #:schema schema
-           #:runner
-           (lambda (persona client args)
-             (with-tool-args args
-                             ((prompt prompt "")
-                              (tools-raw allowed_tools #f)
-                              (isolated-raw isolated #f)
-                              (max-iter max_iterations #f))
-                             (let ((tools (cond
-                                            ((vector? tools-raw) (vector->list tools-raw))
-                                            ((list? tools-raw) tools-raw)
-                                            (else default-allowed-tools))))
-                               (run-subagent prompt
-                                             #:client client
-                                             #:parent-reg parent-reg
-                                             #:allowed-tools tools
-                                             #:max-iterations max-iter
-                                             #:worktree-isolated? (eq? isolated-raw #t)
-                                             #:system-prompt (and persona (assoc-ref persona 'persona-text))
-                                             #:journal-dir journal-dir))))))
+(define*
+  (make-subagent-tool #:key
+                      name
+                      (persona-name name)
+                      (default-persona-id #f)
+                      (schema '())
+                      (parent-reg #f)
+                      (default-allowed-tools %default-investigate-tools)
+                      (journal-dir ".badb/journal/subagents"))
+  "Construct an <agentic-tool> backed by run-subagent from agents-subagent."
+  (make-agentic-tool #:name
+                     name
+                     #:persona-name
+                     persona-name
+                     #:default-persona-id
+                     default-persona-id
+                     #:schema
+                     schema
+                     #:runner
+                     (lambda (persona client args)
+                       (with-tool-args args
+                                       ((prompt prompt "") (tools-raw allowed_tools #f)
+                                        (isolated-raw isolated #f)
+                                        (max-iter max_iterations #f))
+                                       (let*
+                                           ((ext? (agentic-tool-external? persona))
+                                            (cmd-str (and ext? (assoc-ref persona 'command)))
+                                            (argv (and (string? cmd-str) (string-tokenize cmd-str)))
+                                            (remote (and ext? (pair? argv) `((transport . spawn) (command . ,argv))))
+                                            (tools
+                                              (if ext?
+                                                '()
+                                                (cond
+                                                  ((vector? tools-raw) (vector->list tools-raw))
+                                                  ((list? tools-raw) tools-raw)
+                                                  (else default-allowed-tools)))))
+                                         (run-subagent prompt
+                                                       #:client
+                                                       client
+                                                       #:parent-reg
+                                                       parent-reg
+                                                       #:allowed-tools
+                                                       tools
+                                                       #:max-iterations
+                                                       max-iter
+                                                       #:worktree-isolated?
+                                                       (eq? isolated-raw #t)
+                                                       #:system-prompt
+                                                       (and persona (assoc-ref persona 'persona-text))
+                                                       #:journal-dir
+                                                       journal-dir
+                                                       #:remote
+                                                       remote))))))
 
 (define* (make-investigate-tool #:key
                                 (parent-reg #f)
@@ -214,33 +259,54 @@ client before calling TOOL's runner."
            #:default-allowed-tools default-allowed-tools
            #:journal-dir journal-dir))
 
-(define* (make-investigate-parallel-tool #:key
-                                         (parent-reg #f)
-                                         (default-allowed-tools %default-investigate-tools)
-                                         (journal-dir ".badb/journal/subagents"))
-         "Construct the 'investigate_parallel' <agentic-tool> bound to persona-investigator."
-         (make-agentic-tool
-           #:name "investigate_parallel"
-           #:persona-name "investigate"
-           #:default-persona-id "persona-investigator"
-           #:schema %investigate-parallel-tool-schema
-           #:runner
-           (lambda (persona client args)
-             (with-tool-args args
-                             ((queries-raw queries '())
-                              (max-iter max_iterations #f))
-                             (let ((queries (cond
-                                              ((vector? queries-raw) (vector->list queries-raw))
-                                              ((list? queries-raw) queries-raw)
-                                              ((string? queries-raw) (list queries-raw))
-                                              (else '()))))
-                               (run-subagents-parallel queries
-                                                       #:client client
-                                                       #:parent-reg parent-reg
-                                                       #:allowed-tools default-allowed-tools
-                                                       #:max-iterations max-iter
-                                                       #:system-prompt (and persona (assoc-ref persona 'persona-text))
-                                                       #:journal-dir journal-dir))))))
+(define*
+  (make-investigate-parallel-tool #:key
+                                  (parent-reg #f)
+                                  (default-allowed-tools %default-investigate-tools)
+                                  (journal-dir ".badb/journal/subagents"))
+  "Construct the 'investigate_parallel' <agentic-tool> bound to persona-investigator."
+  (make-agentic-tool #:name
+                     "investigate_parallel"
+                     #:persona-name
+                     "investigate"
+                     #:default-persona-id
+                     "persona-investigator"
+                     #:schema
+                     %investigate-parallel-tool-schema
+                     #:runner
+                     (lambda (persona client args)
+                       (with-tool-args args
+                                       ((queries-raw queries '()) (max-iter max_iterations #f))
+                                       (let*
+                                           ((ext? (agentic-tool-external? persona))
+                                            (cmd-str (and ext? (assoc-ref persona 'command)))
+                                            (argv (and (string? cmd-str) (string-tokenize cmd-str)))
+                                            (remote (and ext? (pair? argv) `((transport . spawn) (command . ,argv))))
+                                            (tools
+                                              (if ext?
+                                                '()
+                                                default-allowed-tools))
+                                            (queries
+                                              (cond
+                                                ((vector? queries-raw) (vector->list queries-raw))
+                                                ((list? queries-raw) queries-raw)
+                                                ((string? queries-raw) (list queries-raw))
+                                                (else '()))))
+                                         (run-subagents-parallel queries
+                                                                 #:client
+                                                                 client
+                                                                 #:parent-reg
+                                                                 parent-reg
+                                                                 #:allowed-tools
+                                                                 tools
+                                                                 #:max-iterations
+                                                                 max-iter
+                                                                 #:system-prompt
+                                                                 (and persona (assoc-ref persona 'persona-text))
+                                                                 #:journal-dir
+                                                                 journal-dir
+                                                                 #:remote
+                                                                 remote))))))
 
 (define* (register-investigate-tools! reg
                                       #:key

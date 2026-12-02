@@ -185,5 +185,53 @@
       #f
       (agentic-tool-geasa res-inh))))
 
+(test-group
+  "agentic-tool-external-agent-disables-geasa"
+  (let*
+      ((cfg
+         (make-badb-config #:options
+                           '((agents (agy-agent (command "agy --acp")) (badb-agent (command "badb")))
+                             (agentic-tools
+                              (ext_tool (agent "agy-agent")
+                               (persona "persona-investigator")
+                               (geasa ("capabilities-git" "agents-subagent")))
+                              (badb_tool (agent "badb-agent")
+                               (persona "persona-investigator")
+                               (geasa ("capabilities-git")))))))
+       (ext-tool
+         (make-agentic-tool #:name
+                            "ext_tool"
+                            #:default-persona-id
+                            "persona-investigator"
+                            #:runner
+                            (lambda (p c a)
+                              p)))
+       (badb-tool
+         (make-agentic-tool #:name
+                            "badb_tool"
+                            #:default-persona-id
+                            "persona-investigator"
+                            #:runner
+                            (lambda (p c a)
+                              p)))
+       (res-ext (agentic-tool-resolve-binding ext-tool cfg))
+       (res-badb (agentic-tool-resolve-binding badb-tool cfg)))
+    (test-assert
+      "external? is #t for non-badb command"
+      (agentic-tool-external? res-ext))
+    (test-equal
+      "command preserved on external binding"
+      "agy --acp"
+      (assoc-ref res-ext 'command))
+    (test-equal
+      "geasa forced to '() (disabled) for external agent"
+      '()
+      (agentic-tool-geasa res-ext))
+    (test-assert "external? is #f for command 'badb'"
+                 (not (agentic-tool-external? res-badb)))
+    (test-equal "geasa preserved for 'badb' agent"
+                '("capabilities-git")
+                (agentic-tool-geasa res-badb))))
+
 (spec-end)
 (spec-exit)
