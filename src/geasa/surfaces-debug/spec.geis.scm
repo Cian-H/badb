@@ -136,5 +136,65 @@
                     (test-assert "tail has line3" (string-contains tail "line3"))
                     (test-assert "tail omits line1" (not (string-contains tail "line1"))))))))
 
+(test-group "secret-redaction"
+            (let ((secret "mstrl_spec_secret_0123"))
+              (test-equal "plain strings untouched"
+                          "hello"
+                          (redact-known-secrets "hello" (list secret)))
+              (test-equal "secret replaced in strings"
+                          "key=***REDACTED***"
+                          (redact-known-secrets (string-append "key=" secret) (list secret)))
+              (test-equal "vectors walked"
+                          #("***REDACTED***")
+                          (redact-known-secrets (vector secret) (list secret)))
+              (test-equal "alist pairs walked"
+                          '((api-key . "***REDACTED***"))
+                          (redact-known-secrets `((api-key . ,secret)) (list secret)))
+              (test-equal
+                "empty and non-string secrets ignored"
+                "keep"
+                (redact-known-secrets "keep" '("" #f 42))))
+            (with-temp-dir
+              (lambda (dir)
+                (let*
+                    ((secret "mstrl_traj_secret_456")
+                     (hist
+                       `(((role . "system") (content . "sys"))
+                         ((role . "tool") (tool_call_id . "c1")
+                          (name . "read_file")
+                          (content . ,(string-append "(api-key . \"" secret "\")")))))
+                     (out (string-append dir "/traj.scm"))
+                     (res (dump-raw-trajectory! hist out #:secrets (list secret))))
+                  (test-equal "redacted trajectory dump succeeds" 'ok (car res))
+                  (let
+                      ((text
+                         (call-with-output-string
+                           (lambda (p)
+                             (write (call-with-input-file out read) p)))))
+                    (test-assert
+                      "secret scrubbed from trajectory file"
+                      (not (string-contains text secret)))
+                    (test-assert "redaction marker written" (string-contains text "***REDACTED***"))))))
+            (let*
+                ((secret "mstrl_state_secret_789")
+                 (hist `(((role . "user") (content . ,(string-append "k " secret)))))
+                 (msgs `(((role . "user") (content . ,(string-append "k " secret)))))
+                 (snap
+                   (build-full-state-snapshot #:llm-history
+                                              hist
+                                              #:messages
+                                              msgs
+                                              #:secrets
+                                              (list secret)))
+                 (rendered
+                   (call-with-output-string
+                     (lambda (p)
+                       (write snap p)))))
+              (test-assert "secret scrubbed from llm-history"
+                           (not (string-contains rendered secret)))
+              (test-assert "secret scrubbed from messages"
+                           (not (string-contains rendered "mstrl_state_secret")))
+              (test-equal "llm-history count preserved" 1 (assoc-ref snap 'llm-history-count))))
+
 (spec-end)
 (spec-exit)

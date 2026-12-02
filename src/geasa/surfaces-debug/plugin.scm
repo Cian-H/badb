@@ -1,26 +1,36 @@
 ;;; (geasa surfaces-debug plugin) — /debug Menu, State Dumps & Guile Runtime Hooks
 
 (define-module (geasa surfaces-debug plugin)
-               #:use-module (geasa foundation-log plugin)
-               #:use-module (badb kernel registry)
-               #:use-module (badb kernel journal)
-               #:use-module (ice-9 format)
-               #:use-module (ice-9 pretty-print)
-               #:use-module (ice-9 rdelim)
-               #:use-module (ice-9 threads)
-               #:use-module (srfi srfi-1)
-               #:use-module (srfi srfi-19)
-               #:export (debug-menu-items
-                          debug-help-text
-                          default-debug-dump-path
-                          dump-chat-transcript!
-                          dump-raw-trajectory!
-                          build-full-state-snapshot
-                          dump-full-state!
-                          format-guile-runtime-info
-                          run-guile-gc!
-                          toggle-debug-logging!
-                          read-error-log-tail))
+               #:use-module
+               (geasa foundation-log plugin)
+               #:use-module
+               (badb kernel registry)
+               #:use-module
+               (badb kernel journal)
+               #:use-module
+               (ice-9 format)
+               #:use-module
+               (ice-9 pretty-print)
+               #:use-module
+               (ice-9 rdelim)
+               #:use-module
+               (ice-9 threads)
+               #:use-module
+               (srfi srfi-1)
+               #:use-module
+               (srfi srfi-19)
+               #:export
+               (debug-menu-items debug-help-text
+                                 default-debug-dump-path
+                                 dump-chat-transcript!
+                                 dump-raw-trajectory!
+                                 build-full-state-snapshot
+                                 dump-full-state!
+                                 format-guile-runtime-info
+                                 run-guile-gc!
+                                 toggle-debug-logging!
+                                 read-error-log-tail
+                                 redact-known-secrets))
 
 (define (debug-menu-items)
         "Return menu items for the interactive /debug menu."
@@ -86,29 +96,81 @@ Returns (ok . PATH) on success or (err . MESSAGE) on failure."
           (lambda (key . args)
             (cons 'err (format #f "Dump failed (~a): ~s" key args)))))
 
-(define* (dump-chat-transcript! messages format-fn #:optional path)
-         "Dump formatted conversation MESSAGES using FORMAT-FN to PATH.
-Defaults to .badb/conversation-<timestamp>.txt."
-         (safe-write-file (resolve-dump-target path "conversation" "txt")
-                          (lambda (port)
-                            (display (format-fn messages) port))))
+(define (string-replace-all s needle replacement)
+        "Return S with every occurrence of NEEDLE replaced by REPLACEMENT."
+        (let ((idx (string-contains s needle)))
+          (if idx
+            (string-append (substring s 0 idx)
+                           replacement
+                           (string-replace-all
+                             (substring s (+ idx (string-length needle)))
+                             needle
+                             replacement))
+            s)))
 
-(define* (dump-raw-trajectory! llm-history #:optional path #:key (metadata '()))
-         "Dump raw LLM-HISTORY (as stored internally) to PATH using pretty-print.
-Defaults to .badb/trajectory-<timestamp>.scm."
-         (safe-write-file
-           (resolve-dump-target path "trajectory" "scm")
-           (lambda (port)
-             (format port ";;; badb raw LLM trajectory dump~%")
-             (format port ";;; timestamp: ~a~%" (current-iso8601-timestamp))
-             (format port ";;; entries: ~a~%" (if (list? llm-history) (length llm-history) 0))
-             (for-each
-               (lambda (kv)
-                 (when (pair? kv)
-                   (format port ";;; ~a: ~a~%" (car kv) (cdr kv))))
-               metadata)
-             (newline port)
-             (pretty-print llm-history port))))
+(define (redact-known-secrets obj secrets)
+        "Return a copy of OBJ with every occurrence of each string in SECRETS
+replaced by \"***REDACTED***\". Walks pairs and vectors recursively so message
+histories embedding raw tool output (e.g. file reads containing api-keys)
+are scrubbed before being written to disk. Non-string leaves (symbols,
+numbers, booleans, records) are returned unchanged."
+        (let
+            ((active
+               (filter
+                 (lambda (s)
+                   (and (string? s) (not (string-null? s))))
+                 secrets)))
+          (let scrub
+            ((obj obj))
+            (cond
+              ((string? obj)
+                (fold
+                  (lambda (secret s)
+                    (string-replace-all s secret "***REDACTED***"))
+                  obj
+                  active))
+              ((pair? obj) (cons (scrub (car obj)) (scrub (cdr obj))))
+              ((vector? obj) (list->vector (map scrub (vector->list obj))))
+              (else obj)))))
+
+(define*
+  (dump-chat-transcript! messages format-fn #:optional path #:key (secrets '()))
+  "Dump formatted conversation MESSAGES using FORMAT-FN to PATH.
+Defaults to .badb/conversation-<timestamp>.txt. SECRETS are redacted from
+MESSAGES before formatting, since rendered tool output can embed raw key
+material."
+  (safe-write-file
+    (resolve-dump-target path "conversation" "txt")
+    (lambda (port)
+      (display (format-fn (redact-known-secrets messages secrets)) port))))
+
+(define*
+  (dump-raw-trajectory! llm-history
+                        #:optional
+                        path
+                        #:key
+                        (metadata '())
+                        (secrets '()))
+  "Dump raw LLM-HISTORY (as stored internally) to PATH using pretty-print.
+Defaults to .badb/trajectory-<timestamp>.scm. SECRETS are redacted from the
+history before it is written: tool results can embed raw key material (e.g.
+api-keys read from config or state files)."
+  (safe-write-file
+    (resolve-dump-target path "trajectory" "scm")
+    (lambda (port)
+      (format port ";;; badb raw LLM trajectory dump~%")
+      (format port ";;; timestamp: ~a~%" (current-iso8601-timestamp))
+      (format port
+              ";;; entries: ~a~%"
+              (if (list? llm-history)
+                (length llm-history)
+                0))
+      (for-each
+        (lambda (kv)
+          (when (pair? kv) (format port ";;; ~a: ~a~%" (car kv) (cdr kv))))
+        metadata)
+      (newline port)
+      (pretty-print (redact-known-secrets llm-history secrets) port))))
 
 (define (safe-registry-snapshot reg)
         (if (registry? reg)
@@ -130,30 +192,45 @@ Defaults to .badb/trajectory-<timestamp>.scm."
                (recent-entries . ,recent)))
            #f))
 
-(define* (build-full-state-snapshot #:key (state-alist '())
-                                    (config-alist '())
-                                    (registry #f)
-                                    (journal #f)
-                                    (llm-history '())
-                                    (messages '()))
-         "Build a serializable alist capturing the full application & Guile state."
-         `((timestamp . ,(current-iso8601-timestamp))
-           (guile-version . ,(version))
-           (pid . ,(getpid))
-           (cwd . ,(getcwd))
-           (debug-logging? . ,(let ((v (getenv "BADB_DEBUG")))
-                                (and (string? v) (not (string-null? v)))))
-           (tui-state . ,state-alist)
-           (config . ,config-alist)
-           (registry . ,(safe-registry-snapshot registry))
-           (journal . ,(safe-journal-snapshot journal))
-           (llm-history-count . ,(if (list? llm-history) (length llm-history) 0))
-           (llm-history . ,llm-history)
-           (messages-count . ,(if (list? messages) (length messages) 0))
-           (messages . ,messages)
-           (guile-runtime . ((gc-stats . ,(gc-stats))
-                             (thread-count . ,(length (all-threads)))
-                             (load-path-count . ,(length %load-path))))))
+(define*
+  (build-full-state-snapshot #:key
+                             (state-alist '())
+                             (config-alist '())
+                             (registry #f)
+                             (journal #f)
+                             (llm-history '())
+                             (messages '())
+                             (secrets '()))
+  "Build a serializable alist capturing the full application & Guile state.
+SECRETS are redacted from LLM-HISTORY and MESSAGES, whose tool results can
+embed raw key material (e.g. api-keys read from config files)."
+  (let
+      ((hist (redact-known-secrets llm-history secrets))
+       (msgs (redact-known-secrets messages secrets)))
+    `((timestamp . ,(current-iso8601-timestamp))
+      (guile-version . ,(version))
+      (pid . ,(getpid))
+      (cwd . ,(getcwd))
+      (debug-logging? .
+                      ,(let ((v (getenv "BADB_DEBUG"))) (and (string? v) (not (string-null? v)))))
+      (tui-state . ,state-alist)
+      (config . ,config-alist)
+      (registry . ,(safe-registry-snapshot registry))
+      (journal . ,(safe-journal-snapshot journal))
+      (llm-history-count .
+                         ,(if (list? hist)
+                            (length hist)
+                            0))
+      (llm-history . ,hist)
+      (messages-count .
+                      ,(if (list? msgs)
+                         (length msgs)
+                         0))
+      (messages . ,msgs)
+      (guile-runtime .
+                     ((gc-stats . ,(gc-stats))
+                      (thread-count . ,(length (all-threads)))
+                      (load-path-count . ,(length %load-path)))))))
 
 (define* (dump-full-state! snapshot #:optional path)
          "Write full application SNAPSHOT alist to PATH using pretty-print.

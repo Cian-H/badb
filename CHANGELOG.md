@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.02.40] - 2026-12-02
+## [2026.12.02.41] - 2026-12-02
 
 ### Bug Fixes
 
@@ -69,6 +69,7 @@ All notable changes to `badb` will be documented in this file.
 - *(surfaces-tui)* Simplify redact-api-keys and add contract tests
 - *(capabilities-context-index)* Enforce max-chars on first chunk and ctx-search-batch
 - *(runtimes-react)* Add structural-editing mutators to %mutation-tool-names
+- *(runtimes-react)* Avoid Exploration checkpoint misfire on git/test/commit bash calls
 
 ### CI
 
