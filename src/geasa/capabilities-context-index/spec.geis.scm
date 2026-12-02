@@ -216,7 +216,41 @@
         ((dup-res (ctx-search-batch idx '("alpha" "alpha") #:top-k 1)))
       (test-assert
         "exhausted query notes already returned chunks"
-        (string-contains dup-res "already returned in earlier queries")))))
+        (string-contains dup-res "already returned in earlier queries"))))
+  ;; Oversized first chunks must still obey max-chars in both ctx-search and ctx-search-batch
+  (let ((idx (make-bm25-index)))
+    (bm25-add-chunk! idx
+                     "big.scm"
+                     "c1"
+                     1
+                     35
+                     (string-append "kw_one " (make-string 5000 #\a)))
+    (bm25-add-chunk! idx
+                     "big.scm"
+                     "c2"
+                     36
+                     70
+                     (string-append "kw_two " (make-string 5000 #\b)))
+    (bm25-add-chunk! idx
+                     "big.scm"
+                     "c3"
+                     71
+                     105
+                     (string-append "kw_three " (make-string 5000 #\c)))
+    (let
+        ((single-res (ctx-search idx "kw_one" #:max-chars 800)))
+      (test-assert
+        "single ctx-search caps oversized first chunk to max-chars"
+        (<= (string-length single-res) 800))
+      (test-assert
+        "single ctx-search includes truncation marker"
+        (string-contains single-res "[chunk truncated for token budget]")))
+    (let
+        ((batch-res
+           (ctx-search-batch idx '("kw_one" "kw_two" "kw_three") #:max-chars 2400)))
+      (test-assert
+        "ctx-search-batch caps combined output to max-chars"
+        (<= (string-length batch-res) 2400)))))
 
 (spec-end)
 (spec-exit)

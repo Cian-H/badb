@@ -92,6 +92,49 @@ Returns the number of chunks added."
             (list (chunk-source-id c) (chunk-start-line c) (chunk-end-line c))))
 
 (define*
+  (truncate-ctx-entry entry max-chars #:key (query #f))
+  "Truncate ENTRY to at most MAX-CHARS, appending a truncation marker.
+When QUERY is provided and a query token appears past the head window,
+centers the retained slice around the first match while keeping the header."
+  (let*
+      ((marker "\n... [chunk truncated for token budget]")
+       (mlen (string-length marker)))
+    (cond
+      ((<= (string-length entry) max-chars) entry)
+      ((< max-chars mlen) (substring marker 0 max-chars))
+      (else
+        (let*
+            ((keep (- max-chars mlen))
+             (nl (string-index entry #\newline))
+             (hdr-end
+               (if (and nl (< (+ nl 1) keep))
+                 (+ nl 1)
+                 0))
+             (tokens
+               (if (string? query)
+                 (filter
+                   (lambda (t)
+                     (>= (string-length t) 2))
+                   (string-tokenize query))
+                 '()))
+             (hit
+               (let loop
+                 ((ts tokens))
+                 (if (null? ts)
+                   #f
+                   (or (string-contains-ci entry (car ts) hdr-end) (loop (cdr ts)))))))
+          (if
+              (or (not hit) (< (+ hit (string-length (car tokens))) keep))
+            (string-append (substring entry 0 keep) marker)
+            (let*
+                ((hdr (substring entry 0 hdr-end))
+                 (prefix "...\n")
+                 (avail (max 0 (- keep hdr-end (string-length prefix))))
+                 (start (max hdr-end (- hit (quotient avail 2))))
+                 (end (min (string-length entry) (+ start avail))))
+              (string-append hdr prefix (substring entry start end) marker))))))))
+
+(define*
   (format-ctx-matches idx
                       query
                       matches
@@ -146,17 +189,24 @@ Returns the number of chunks added."
                            sec-part
                            (chunk-text c)))
                  (entry-len (string-length entry)))
-              (if
-                  (and (> total-len 0) (> (+ total-len entry-len) max-chars))
-                (let
-                    ((result
-                       (string-append
-                         (string-join (reverse acc) "\n---\n")
-                         "\n... [Remaining results truncated for token budget]")))
-                  (set-index-returned-bytes! idx
-                                             (+ (index-returned-bytes idx) (string-length result)))
-                  result)
-                (begin
+              (cond
+                ((and (= total-len 0) (> entry-len max-chars))
+                  (when seen-chunks (hash-set! seen-chunks (chunk-dedup-key c) #t))
+                  (let
+                      ((result (truncate-ctx-entry entry max-chars #:query query)))
+                    (set-index-returned-bytes! idx
+                                               (+ (index-returned-bytes idx) (string-length result)))
+                    result))
+                ((and (> total-len 0) (> (+ total-len entry-len) max-chars))
+                  (let
+                      ((result
+                         (string-append
+                           (string-join (reverse acc) "\n---\n")
+                           "\n... [Remaining results truncated for token budget]")))
+                    (set-index-returned-bytes! idx
+                                               (+ (index-returned-bytes idx) (string-length result)))
+                    result))
+                (else
                   (when seen-chunks (hash-set! seen-chunks (chunk-dedup-key c) #t))
                   (loop (cdr rem) (cons entry acc) (+ total-len entry-len)))))))))))
 
@@ -237,7 +287,7 @@ Returns the number of chunks added."
                                            #:seen-chunks
                                            seen-chunks))))
            queries)))
-    (string-join parts "\n\n")))
+    (truncate-ctx-entry (string-join parts "\n\n") max-chars)))
 
 ;;;
 ;;; Command Execution & Virtualization
