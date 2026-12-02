@@ -242,5 +242,16 @@
                 #f
                 (find-in-path "badb-nonexistent-binary-xyz-999"))))
 
+(test-group "util-alist-dedup"
+            (test-equal "alist-dedup empty list" '() (alist-dedup '()))
+            (test-equal
+              "alist-dedup keeps first occurrence across key types"
+              '((foo . 1) ("bar" . 2))
+              (alist-dedup '((foo . 1) ("bar" . 2) ("foo" . 9) (#:bar . 8) (foo . 3))))
+            (test-equal
+              "alist-dedup preserves non-pair elements"
+              '((a . 1) orphan (b . 2))
+              (alist-dedup '((a . 1) orphan (a . 9) (b . 2) (b . 3)))))
+
 (spec-end)
 (spec-exit)
