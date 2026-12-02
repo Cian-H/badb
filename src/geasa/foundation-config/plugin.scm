@@ -69,6 +69,7 @@
                  badb-config-get-agent
                  badb-config-synthesis-model
                  badb-config-set-synthesis-model!
+                 badb-config-resolve-provider
                  badb-config-switch-provider!
                  badb-config-chat-providers
                  parse-config-sexp
@@ -465,26 +466,38 @@ Providers without an explicit *kind* field are treated as \"chat\"."
             all-provs)))
 
 (define
+  (badb-config-resolve-provider config name)
+  "Resolve provider preset NAME in CONFIG to an alist
+((endpoint . url) (api-key . key) (model . name)) without mutating
+CONFIG, or #f when NAME is not a known preset.  MODEL is the preset's
+primary model (first entry of its models list) and may be #f.  Pure:
+callers decide whether to apply the result to live session state or to
+the persisted configuration."
+  (let
+      ((prov (badb-config-get-provider config name)))
+    (and prov
+         (let ((models (focus (prop-lens 'models) prov)))
+           `((endpoint . ,(focus (prop-lens 'endpoint) prov))
+             (api-key . ,(focus (prop-lens 'api-key) prov))
+             (model .
+                    ,(cond
+                       ((string? models) models)
+                       ((and (pair? models) (string? (car models))) (car models))
+                       ((and (pair? models) (pair? (car models)) (string? (caar models)))
+                         (caar models))
+                       (else #f))))))))
+
+(define
   (badb-config-switch-provider! config name)
   "Switch active model configuration in CONFIG to match named provider preset.
 Returns #t on success, or #f if provider NAME was not found."
   (let
-      ((prov (badb-config-get-provider config name))
-       (endpoint-lens (prop-lens 'endpoint))
-       (api-key-lens (prop-lens 'api-key))
-       (models-lens (prop-lens 'models)))
-    (if prov
-      (let*
-          ((ep (focus endpoint-lens prov))
-           (key (focus api-key-lens prov))
-           (models (focus models-lens prov))
-           (m
-             (cond
-               ((string? models) models)
-               ((and (pair? models) (string? (car models))) (car models))
-               ((and (pair? models) (pair? (car models)) (string? (caar models)))
-                 (caar models))
-               (else #f))))
+      ((preset (badb-config-resolve-provider config name)))
+    (if preset
+      (let
+          ((ep (assoc-ref preset 'endpoint))
+           (key (assoc-ref preset 'api-key))
+           (m (assoc-ref preset 'model)))
         (when ep (set-badb-config-model-endpoint! config ep))
         (set-badb-config-model-api-key! config key)
         (when m (set-badb-config-model-name! config m))

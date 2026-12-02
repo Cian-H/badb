@@ -33,7 +33,7 @@
                #:use-module
                ((geasa surfaces-overlay plugin) #:hide (make-menu-overlay))
                #:use-module
-               ((geasa surfaces-tui menus) #:select (make-menu-overlay))
+               ((geasa surfaces-tui menus) #:select (make-menu-overlay build-default-model-menu-items default-provider-menu-items default-synth-model-menu-items default-synth-provider-menu-items))
                #:use-module
                (geasa surfaces-tui state)
                #:use-module
@@ -1641,6 +1641,98 @@
               (test-equal "menu labels come from the ids"
                           "qwen3-1.7b"
                           (menu-item-label (menu-selected-item m)))))
+
+(test-group "tui-parse-default-flag-arg"
+            (call-with-values
+              (lambda () (parse-default-flag-arg "claude-4-opus"))
+              (lambda (persist? rest)
+                (test-assert "plain arg does not persist" (not persist?))
+                (test-equal "plain arg passes through" "claude-4-opus" rest)))
+            (call-with-values
+              (lambda () (parse-default-flag-arg "--default claude-4-opus"))
+              (lambda (persist? rest)
+                (test-assert "--default flag persists" persist?)
+                (test-equal "--default flag strips the flag" "claude-4-opus" rest)))
+            (call-with-values
+              (lambda () (parse-default-flag-arg ""))
+              (lambda (persist? rest)
+                (test-assert "empty arg does not persist" (not persist?))
+                (test-equal "empty arg stays empty" "" rest))))
+
+(test-group "tui-default-model-menu-items"
+            (let* ((ids '("qwen3-1.7b" "llama-3.2-3b-instruct"))
+                   (items (build-default-model-menu-items ids "llama-3.2-3b-instruct")))
+              (test-equal "one item per id" 2 (length items))
+              (test-equal "every item carries a set-default-model action"
+                          (map (lambda (id) (cons 'set-default-model id)) ids)
+                          (map menu-item-action items))
+              (test-equal "current default is marked"
+                          "current default"
+                          (menu-item-description (cadr items)))
+              (test-equal "other models offer to become the default"
+                          "set as default"
+                          (menu-item-description (car items))))
+            (let ((items (build-default-model-menu-items '() "qwen3-1.7b")))
+              (test-equal "empty id list yields no items" 0 (length items))))
+
+(test-group "tui-default-provider-menu-items"
+            (let* ((sexp
+                     '(badb-config
+                       (model (name "default-model") (endpoint "http://127.0.0.1:1234/v1"))
+                       (options
+                        (providers
+                         (lmstudio (endpoint "http://127.0.0.1:1234/v1")
+                          (api-key "lm-studio")
+                          (models ("meta-llama-3.1-8b-instruct")))))))
+                   (cfg (parse-config-sexp sexp))
+                   (items (default-provider-menu-items cfg)))
+              (test-equal "one item per chat preset" 1 (length items))
+              (test-equal "items carry set-default-provider actions"
+                          '((set-default-provider . "lmstudio"))
+                          (map menu-item-action items))
+              (test-assert "preset matching the configured endpoint is marked"
+                           (string-contains
+                             (menu-item-description (car items))
+                             "[current default]"))))
+
+(test-group "tui-default-synth-menu-items"
+            (let* ((sexp
+                     '(badb-config
+                       (model (name "default-model") (endpoint "http://localhost:8000"))
+                       (options
+                        (agents
+                         (synthesis (model "qwen3.6-35b-a3b")))
+                        (providers
+                         (lmstudio (endpoint "http://127.0.0.1:1234/v1")
+                          (api-key "lm-studio")
+                          (models ("meta-llama-3.1-8b-instruct")))))))
+                   (cfg (parse-config-sexp sexp))
+                   (model-items (default-synth-model-menu-items cfg))
+                   (provider-items (default-synth-provider-menu-items cfg)))
+              (test-assert "synth model items exist"
+                           (pair? model-items))
+              (test-assert "every synth model item carries set-default-synth-model"
+                           (every (lambda (item)
+                                    (and (pair? (menu-item-action item))
+                                         (eq? (car (menu-item-action item))
+                                              'set-default-synth-model)))
+                                  model-items))
+              (test-assert "configured synthesis model is marked as current default"
+                           (find (lambda (item)
+                                   (string-contains (menu-item-description item)
+                                                    "[current default]"))
+                                 model-items))
+              (test-assert "provider items carry set-default-synth-provider actions"
+                           (every (lambda (item)
+                                    (and (pair? (menu-item-action item))
+                                         (eq? (car (menu-item-action item))
+                                              'set-default-synth-provider)))
+                                  provider-items))
+              (test-assert "inherit entry is present"
+                           (find (lambda (item)
+                                   (string-contains (menu-item-label item)
+                                                    "Inherit chat provider"))
+                                 provider-items))))
 
 ;;;
 ;;; Agent Steering: Pure Keyboard & Presentation Helpers

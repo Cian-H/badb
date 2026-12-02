@@ -208,6 +208,12 @@
                             set-tui-jrn-count-time!
                             tui-jrn-count-refreshing?
                             set-tui-jrn-count-refreshing?!
+                            tui-cur-model-override?
+                            set-tui-cur-model-override?!
+                            tui-cur-synthesis-model
+                            set-tui-cur-synthesis-model!
+                            tui-cur-synthesis-provider
+                            set-tui-cur-synthesis-provider!
                             tui-jrn-count-mutex
                             ;; Core state helpers
                             tui-agent-running?
@@ -326,7 +332,10 @@
                                      jrn-count-cache
                                      jrn-count-time
                                      jrn-count-refreshing?
-                                     jrn-count-mutex)
+                                     jrn-count-mutex
+                                     cur-model-override?
+                                     cur-synthesis-model
+                                     cur-synthesis-provider)
                     tui-state?
                     (nref tui-nref)
                     (stdscr tui-stdscr set-tui-stdscr!)
@@ -436,7 +445,10 @@
                     (jrn-count-cache tui-jrn-count-cache set-tui-jrn-count-cache!)
                     (jrn-count-time tui-jrn-count-time set-tui-jrn-count-time!)
                     (jrn-count-refreshing? tui-jrn-count-refreshing? set-tui-jrn-count-refreshing?!)
-                    (jrn-count-mutex tui-jrn-count-mutex))
+                    (jrn-count-mutex tui-jrn-count-mutex)
+                    (cur-model-override? tui-cur-model-override? set-tui-cur-model-override?!)
+                    (cur-synthesis-model tui-cur-synthesis-model set-tui-cur-synthesis-model!)
+                    (cur-synthesis-provider tui-cur-synthesis-provider set-tui-cur-synthesis-provider!))
 
 (define*
   (make-tui-state #:key
@@ -555,7 +567,10 @@
                    -1
                    0
                    #f
-                   (make-mutex)))
+                   (make-mutex)
+                   #f
+                   #f
+                   #f))
 
 (define (tui-agent-running? st)
         "Return #t when the background agent thread in ST is active."

@@ -66,6 +66,10 @@
                                   synthesizer-config-menu-items
                                   synthesizer-provider-menu-items
                                   synthesizer-model-menu-items
+                                  build-default-model-menu-items
+                                  default-provider-menu-items
+                                  default-synth-model-menu-items
+                                  default-synth-provider-menu-items
                                   apply-synthesis-provider-config!
                                   session-resurrection-menu-items
                                   theme-menu-items
@@ -334,6 +338,22 @@ order, each carrying a (set-model . id) action."
           (list (cons (cons "Set model..." "Type a model name manually")
                       'prefill-model))))
 
+(define (build-default-model-menu-items model-ids default-model)
+        "Pure construction of default-model menu items: one (set-default-model
+. id) item per MODEL-ID, descriptions marking the CURRENT DEFAULT; the
+selection persists the default to configuration rather than switching
+the session model."
+        (append
+          (map
+            (lambda (id)
+              (cons (cons id
+                          (if (and (string? default-model)
+                                   (string=? id default-model))
+                            "current default"
+                            "set as default"))
+                    (cons 'set-default-model id)))
+            (if (list? model-ids) model-ids '()))))
+
 (define (config-recorded-models cfg)
         "Collect the model names recorded in CFG: the models of every provider
 preset, deduplicated in declaration order."
@@ -377,9 +397,16 @@ the trailing manual entry item."
           (lambda () (fetch-live-models client))
           (lambda (live-ids _live-err)
             (if live-ids
-              (build-model-menu-items live-ids cur-model)
+              (append
+                (list (cons (cons "Set default model..."
+                                  "Persist the default model to config (survives restart)")
+                            'open-default-model-menu))
+                (build-model-menu-items live-ids cur-model))
               (let ((known (delete-duplicates (cons cur-model (config-recorded-models cfg)) equal?)))
                 (append
+                  (list (cons (cons "Set default model..."
+                                    "Persist the default model to config (survives restart)")
+                              'open-default-model-menu))
                   (map (lambda (m)
                          (cons (cons m (if (string=? m cur-model)
                                          "current model"
@@ -437,8 +464,30 @@ preset matching CUR-ENDPOINT (or CFG's model endpoint)."
                       (cons (cons name desc)
                             (cons 'switch-provider name))))
                   provs)
-             (list (cons (cons "Set endpoint..." "Type an endpoint URL manually")
-                         'prefill-endpoint)))))
+             (append
+               (list (cons (cons "Set default provider..."
+                                 "Persist the default provider preset to config")
+                           'open-default-provider-menu))
+               (list (cons (cons "Set endpoint..." "Type an endpoint URL manually")
+                           'prefill-endpoint))))))
+
+(define (default-provider-menu-items cfg)
+        "Build menu items for persisting the DEFAULT provider preset: one
+(set-default-provider . name) item per chat preset, descriptions marking
+the preset matching CFG's configured endpoint."
+        (let ((active-ep (badb-config-model-endpoint cfg))
+              (provs (%chat-providers-from-config cfg)))
+          (append
+            (map (lambda (p)
+                   (let* ((name (ensure-string (car p)))
+                          (props (cdr p))
+                          (ep (or (get-prop props 'endpoint #f) "(no endpoint)"))
+                          (active? (and (string? active-ep) (string=? ep active-ep)))
+                          (badge (if active? "[current default] " ""))
+                          (desc (format #f "~a~a" badge ep)))
+                     (cons (cons name desc)
+                           (cons 'set-default-provider name))))
+                 provs))))
 
 (define (%synthesis-agent-provider cfg)
         "Return the configured synthesis agent provider name from CFG, or #f."
@@ -500,11 +549,38 @@ provider and model."
                      (cons (cons name desc)
                            (cons 'set-synth-provider name))))
                  provs)
+            (append
+              (list (cons (cons "Set default synthesis provider..."
+                                "Persist the default synthesis provider to config")
+                          'open-default-synth-provider-menu))
+              (list (cons (cons "Inherit chat provider"
+                                (if cur-prov
+                                  "Clear synthesis provider override"
+                                  "[active] Uses active chat provider"))
+                          (cons 'set-synth-provider #f)))))))
+
+(define (default-synth-provider-menu-items cfg)
+        "Build menu items for persisting the DEFAULT synthesis provider: one
+(set-default-synth-provider . name) item per preset plus an inherit
+entry carrying #f, descriptions marking CFG's configured provider."
+        (let ((cur-prov (%synthesis-agent-provider cfg))
+              (provs (badb-config-providers cfg)))
+          (append
+            (map (lambda (p)
+                   (let* ((name (ensure-string (car p)))
+                          (ep (or (get-prop (cdr p) 'endpoint #f) "provider preset"))
+                          (active? (and cur-prov (string=? (ensure-string cur-prov) name)))
+                          (desc (if active?
+                                  (format #f "[current default] ~a" ep)
+                                  ep)))
+                     (cons (cons name desc)
+                           (cons 'set-default-synth-provider name))))
+                 provs)
             (list (cons (cons "Inherit chat provider"
                               (if cur-prov
-                                "Clear synthesis provider override"
-                                "[active] Uses active chat provider"))
-                        (cons 'set-synth-provider #f))))))
+                                "Clear the configured synthesis provider"
+                                "[current default] Uses active chat provider"))
+                        (cons 'set-default-synth-provider #f))))))
 
 (define* (synthesizer-model-menu-items cfg #:optional (live-ids #f))
          "Build menu items for choosing the default synthesiser model from
@@ -522,9 +598,30 @@ LIVE-IDS (when available) and models recorded in CFG."
                                     "available model"))
                           (cons 'set-synth-model m)))
                   known)
-             (list (cons (cons "Set synthesis model..."
-                               "Type a synthesis model name manually")
-                         'prefill-synth-model)))))
+             (append
+               (list (cons (cons "Set default synthesis model..."
+                                 "Persist the default synthesis model to config")
+                           'open-default-synth-model-menu))
+               (list (cons (cons "Set synthesis model..."
+                                 "Type a synthesis model name manually")
+                           'prefill-synth-model))))))
+
+(define (default-synth-model-menu-items cfg)
+        "Build menu items for persisting the DEFAULT synthesis model: one
+(set-default-synth-model . m) item per recorded model, descriptions
+marking CFG's configured synthesis model."
+        (let* ((cur-synth (badb-config-synthesis-model cfg))
+               (known (delete-duplicates
+                        (cons cur-synth (config-recorded-models cfg))
+                        equal?)))
+          (append
+            (map (lambda (m)
+                   (cons (cons m
+                               (if (and (string? cur-synth) (string=? m cur-synth))
+                                 "[current default] synthesis model"
+                                 "set as default synthesis model"))
+                         (cons 'set-default-synth-model m)))
+                 known))))
 
 (define (%session-first-user-snippet turns)
         "Extract a single-line preview of the first user turn in TURNS, or #f."
@@ -629,10 +726,11 @@ menu-pop restores CURRENT-THEME-NAME and invokes ON-CANCEL if provided."
   "Build the top-level config menu items with live state woven into descriptions."
   (list
     (cons
-      (cons "Model" (format #f "Switch active model (~a)" cur-model))
+      (cons "Model"
+            (format #f "Session model ~a (default ~a)" cur-model (badb-config-model-name cfg)))
       'open-model-menu)
     (cons
-      (cons "Provider" (format #f "Switch provider preset (~a)" cur-endpoint))
+      (cons "Provider" (format #f "Session provider preset (~a)" cur-endpoint))
       'open-provider-menu)
     (cons
       (cons "Endpoint" (format #f "Switch endpoint (~a)" cur-endpoint))

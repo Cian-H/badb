@@ -231,6 +231,58 @@
                 "switch to unknown provider returns #f"
                 (not (badb-config-switch-provider! cfg "unknown")))))
 
+(test-group "config-resolve-provider-pure"
+            (let*
+                ((sexp
+                   '(badb-config
+                     (model (name "default-model") (endpoint "http://localhost:8000"))
+                     (options
+                      (providers
+                       (lmstudio (endpoint "http://127.0.0.1:1234/v1")
+                        (api-key "lm-studio")
+                        (models ("meta-llama-3.1-8b-instruct" "qwen2.5-coder")))
+                       (ollama (endpoint "http://127.0.0.1:11434/v1")
+                        (api-key "ollama")
+                        (models "llama3.2"))))))
+                 (cfg (parse-config-sexp sexp)))
+              (call-with-values
+                (lambda ()
+                  (badb-config-resolve-provider cfg "lmstudio"))
+                (lambda (preset)
+                  (test-assert "resolver finds lmstudio preset" (pair? preset))
+                  (test-equal
+                    "resolver endpoint is preset endpoint"
+                    "http://127.0.0.1:1234/v1"
+                    (assoc-ref preset 'endpoint))
+                  (test-equal "resolver api-key is preset api-key"
+                              "lm-studio"
+                              (assoc-ref preset 'api-key))
+                  (test-equal
+                    "resolver model is first listed model"
+                    "meta-llama-3.1-8b-instruct"
+                    (assoc-ref preset 'model))))
+              (call-with-values
+                (lambda ()
+                  (badb-config-resolve-provider cfg 'ollama))
+                (lambda (preset)
+                  (test-equal "resolver accepts symbol names"
+                              "llama3.2"
+                              (assoc-ref preset 'model))))
+              (test-assert
+                "resolver returns #f for unknown provider"
+                (not (badb-config-resolve-provider cfg "unknown")))
+              (test-equal
+                "resolver does not mutate config model name"
+                "default-model"
+                (badb-config-model-name cfg))
+              (test-equal
+                "resolver does not mutate config endpoint"
+                "http://localhost:8000"
+                (badb-config-model-endpoint cfg))
+              (test-assert
+                "resolver does not mutate config api-key"
+                (not (badb-config-model-api-key cfg)))))
+
 (test-group "config-provider-endpoint-lookup"
             (let*
                 ((sexp

@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.01.10] - 2026-12-01
+## [2026.12.02] - 2026-12-02
 
 ### Bug Fixes
 
@@ -95,6 +95,7 @@ All notable changes to `badb` will be documented in this file.
 - *(surfaces-acp)* Add session/steer notification to inject steering messages
 - *(agents-subagent)* Add live subagent registry with id-based steer and cancel
 - *(surfaces-tui)* Wire agent monitor steer and force-stop to live subagents
+- *(surfaces-debug)* Add /debug menu, state dumps, and Guile runtime hooks
 
 ### Miscellaneous Tasks
 

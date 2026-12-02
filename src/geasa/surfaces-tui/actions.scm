@@ -106,8 +106,10 @@
                #:export
                (tui-prompt-password-modal tui-execute-shell!
                                           tui-execute-scheme!
+                                          parse-default-flag-arg
                                           tui-set-endpoint-url!
                                           tui-switch-provider-preset!
+                                          tui-apply-provider-preset-session!
                                           tui-apply-live-theme!
                                           tui-open-theme-picker!
                                           tui-apply-menu-selection!
@@ -209,9 +211,11 @@
         (set-tui-status-text! st "READY")
         (tui-render! st))
 
-(define
-  (tui-set-endpoint-url! st raw-url success-fmt)
-  "Validate RAW-URL as an HTTP(S) URI, apply to ST, save config, and log."
+(define*
+  (tui-set-endpoint-url! st raw-url success-fmt #:key (persist? #f))
+  "Validate RAW-URL as an HTTP(S) URI and apply it to ST's session; with
+#:persist? also write the endpoint (and matched api-key) to the
+configuration and save."
   (let
       ((trimmed (string-trim-both raw-url)) (cfg (tui-cfg st)))
     (if (valid-endpoint-uri? trimmed)
@@ -219,14 +223,19 @@
           ((endpoint-changed? (not (equal? trimmed (tui-cur-endpoint st))))
            (matched-prov (badb-config-provider-for-endpoint cfg trimmed)))
         (set-tui-cur-endpoint! st trimmed)
-        (badb-config-set-model-endpoint! cfg trimmed)
+        (set-tui-cur-model-override?! st (not persist?))
         (when endpoint-changed?
           (let
               ((new-key (and matched-prov (get-prop matched-prov 'api-key #f))))
-            (set-tui-cur-api-key! st new-key)
-            (badb-config-set-model-api-key! cfg new-key)))
+            (set-tui-cur-api-key! st new-key)))
+        (when persist?
+          (badb-config-set-model-endpoint! cfg trimmed)
+          (when endpoint-changed?
+            (let
+                ((new-key (and matched-prov (get-prop matched-prov 'api-key #f))))
+              (badb-config-set-model-api-key! cfg new-key)))
+          (tui-try-save-config! st))
         (tui-refresh-client! st)
-        (tui-try-save-config! st)
         (tui-add-sys-msg! st (format #f success-fmt (tui-cur-endpoint st))))
       (if
           (find
@@ -244,19 +253,45 @@
                                   "Invalid endpoint URL '~a' (expected http://... or https://...)."
                                   trimmed))))))
 
+(define (tui-apply-provider-preset-session! st name)
+        "Switch ST's SESSION model/endpoint/api-key to provider preset NAME
+without touching the persisted configuration.  Returns #t on success."
+        (let* ((cfg (tui-cfg st))
+               (preset (badb-config-resolve-provider cfg name)))
+          (if preset
+            (let ((ep (assoc-ref preset 'endpoint))
+                  (key (assoc-ref preset 'api-key))
+                  (m (assoc-ref preset 'model)))
+              (when ep (set-tui-cur-endpoint! st ep))
+              (set-tui-cur-api-key! st key)
+              (when m (set-tui-cur-model! st m))
+              (set-tui-cur-model-override?! st #t)
+              (tui-refresh-client! st)
+              (tui-add-sys-msg! st
+                                (format #f
+                                        "Switched to provider '~a': model ~a at ~a (session only; 'Set default provider' persists)"
+                                        name
+                                        (tui-cur-model st)
+                                        (tui-cur-endpoint st)))
+              #t)
+            (tui-add-err-msg! st
+                              (format #f "Unknown provider preset '~a'. Use /provider to list presets." name)))))
+
 (define (tui-switch-provider-preset! st name)
-        "Switch ST's active model configuration to provider preset NAME."
+        "Switch ST's active model configuration to provider preset NAME and
+persist it as the default."
         (let ((cfg (tui-cfg st)))
           (if (badb-config-switch-provider! cfg name)
             (begin
               (set-tui-cur-model! st (badb-config-model-name cfg))
               (set-tui-cur-endpoint! st (badb-config-model-endpoint cfg))
               (set-tui-cur-api-key! st (badb-config-model-api-key cfg))
+              (set-tui-cur-model-override?! st #f)
               (tui-refresh-client! st)
               (tui-try-save-config! st)
               (tui-add-sys-msg! st
                                 (format #f
-                                        "Switched to provider '~a': model ~a at ~a (saved to config)"
+                                        "Default provider set to '~a': model ~a at ~a (saved to config)"
                                         name
                                         (tui-cur-model st)
                                         (tui-cur-endpoint st))))
@@ -322,8 +357,9 @@
                (lambda ()
                  (let ((new-cfg (load-config)))
                    (set-tui-cfg! st new-cfg)
-                   (set-tui-cur-model! st (badb-config-model-name new-cfg))
-                   (set-tui-cur-endpoint! st (badb-config-model-endpoint new-cfg))
+                   (unless (tui-cur-model-override? st)
+                     (set-tui-cur-model! st (badb-config-model-name new-cfg))
+                     (set-tui-cur-endpoint! st (badb-config-model-endpoint new-cfg)))
                    (set-tui-cur-api-key! st
                                          (or (tui-initial-api-key st)
                                              (getenv "BADB_API_KEY")
@@ -351,11 +387,12 @@
                (let ((prop (car rest)) (val (cadr rest)))
                  (string-case prop
                               ("model" (set-tui-cur-model! st val)
+                               (set-tui-cur-model-override?! st #f)
                                (badb-config-set-model-name! cfg val)
                                (tui-refresh-client! st)
                                (tui-try-save-config! st)
-                               (tui-add-sys-msg! st (format #f "Model set to '~a' and saved." val)))
-                              ("endpoint" (tui-set-endpoint-url! st val "Endpoint set to '~a' and saved."))
+                               (tui-add-sys-msg! st (format #f "Default model set to '~a' and saved." val)))
+                              ("endpoint" (tui-set-endpoint-url! st val "Default endpoint set to '~a' and saved." #:persist? #t))
                               ("temperature"
                                (let ((temp (string->number val)))
                                  (if (and temp (number? temp))
@@ -765,22 +802,41 @@
                                                  (set-tui-status-text! st "READY")
                                                  (tui-render! st)))))))))
             ((string=? sub "model")
-              (if (string-null? rest-arg)
-                (let
-                    ((synth-model (badb-config-synthesis-model cfg #f)))
-                  (tui-add-sys-msg! st
-                                    (if synth-model
-                                      (format #f
-                                              "Geis synthesis model: ~a (configured in .badb/config.scm)\nUsage: /geis model [NAME]"
-                                              synth-model)
-                                      (format #f
-                                              "Geis synthesis model: ~a (default)\nUsage: /geis model [NAME]"
-                                              (badb-config-synthesis-model cfg)))))
-                (let ((new-model (string-trim-both rest-arg)))
-                  (badb-config-set-synthesis-model! cfg new-model)
-                  (tui-try-save-config! st)
-                  (tui-add-sys-msg! st
-                                    (format #f "Geis synthesis model set to: ~a (saved to config)" new-model)))))
+              (call-with-values
+                (lambda () (parse-default-flag-arg rest-arg))
+                (lambda (persist? new-model)
+                  (if (string-null? new-model)
+                    (let
+                        ((session-model (tui-cur-synthesis-model st))
+                         (configured (badb-config-synthesis-model cfg #f)))
+                      (tui-add-sys-msg! st
+                                        (cond
+                                          (session-model
+                                            (format #f
+                                                    "Geis synthesis model: ~a (session override; default ~a)\nUsage: /geis model [--default] [NAME]"
+                                                    session-model
+                                                    (or configured "auto")))
+                                          (configured
+                                            (format #f
+                                                    "Geis synthesis model: ~a (configured in .badb/config.scm)\nUsage: /geis model [--default] [NAME]"
+                                                    configured))
+                                          (else
+                                            (format #f
+                                                    "Geis synthesis model: ~a (default)\nUsage: /geis model [--default] [NAME]"
+                                                    (badb-config-synthesis-model cfg))))))
+                    (if persist?
+                      (begin
+                        (badb-config-set-synthesis-model! cfg new-model)
+                        (set-tui-cur-synthesis-model! st #f)
+                        (tui-try-save-config! st)
+                        (tui-add-sys-msg! st
+                                          (format #f "Default Geis synthesis model set to: ~a (saved to config)" new-model)))
+                      (begin
+                        (set-tui-cur-synthesis-model! st new-model)
+                        (tui-add-sys-msg! st
+                                          (format #f
+                                                  "Geis synthesis model set to: ~a (session only; /geis model --default NAME persists)"
+                                                  new-model))))))))
             ((string=? sub "list") (tui-add-sys-msg! st (spec-tool-status)))
             ((string=? sub "status")
               (tui-add-sys-msg! st
@@ -813,11 +869,46 @@
                   (catch #t
                     (lambda ()
                       (let*
-                          ((synth-fn
-                             (module-ref
-                               (false-if-exception (resolve-module '(geasa runtimes-synthesis plugin)))
-                               'run-synthesis-workflow))
-                           (res (synth-fn fid #:target-path target-p #:spec-path spec-p))
+                          ((synth-mod
+                             (false-if-exception (resolve-module '(geasa runtimes-synthesis plugin))))
+                           (synth-fn
+                             (and synth-mod (module-ref synth-mod 'run-synthesis-workflow #f)))
+                           (resolve-role
+                             (and synth-mod (module-ref synth-mod 'resolve-synthesis-role #f)))
+                           (env-alist
+                             (and synth-mod (module-ref synth-mod 'synthesis-env-alist #f)))
+                           (role
+                             (and resolve-role
+                                  (catch #t
+                                    (lambda () (resolve-role cfg))
+                                    (lambda _ #f))))
+                           (eff-provider
+                             (or (tui-cur-synthesis-provider st)
+                                 (and role (assoc-ref role 'provider))))
+                           (preset
+                             (and eff-provider (badb-config-get-provider cfg eff-provider)))
+                           (eff-model
+                             (or (tui-cur-synthesis-model st)
+                                 (and role (assoc-ref role 'model))))
+                           (eff-endpoint
+                             (or (and preset (get-prop preset 'endpoint #f))
+                                 (and role (assoc-ref role 'endpoint))))
+                           (eff-key
+                             (or (and preset (get-prop preset 'api-key #f))
+                                 (and role (assoc-ref role 'api-key))))
+                           (eff-env
+                             (if (and env-alist role)
+                               (env-alist
+                                 `((endpoint . ,eff-endpoint) (api-key . ,eff-key)))
+                               '()))
+                           (res (synth-fn fid
+                                          #:target-path target-p
+                                          #:spec-path spec-p
+                                          #:model eff-model
+                                          #:persona (and role (assoc-ref role 'persona-text))
+                                          #:llm-endpoint eff-endpoint
+                                          #:llm-api-key eff-key
+                                          #:env eff-env))
                            (status (assoc-ref res 'status))
                            (wf-result (assoc-ref res 'result)))
                         (if (eq? status 'passed)
@@ -904,6 +995,19 @@
                 ((open-model-menu)
                   (push-sub! "Model"
                              (build-live-or-recorded-model-menu-items (tui-client st) cfg (tui-cur-model st))))
+                ((open-default-model-menu)
+                  (push-sub! "Default Model"
+                             (append
+                               (build-default-model-menu-items
+                                 (delete-duplicates
+                                   (cons (tui-cur-model st) (config-recorded-models cfg))
+                                   equal?)
+                                 (badb-config-model-name cfg))
+                               (list (cons (cons "Type a model name manually"
+                                                 "Enter the default model name")
+                                           'prefill-default-model)))))
+                ((open-default-provider-menu)
+                  (push-sub! "Default Provider" (default-provider-menu-items cfg)))
                 ((open-endpoint-menu)
                   (push-sub! "Endpoint" (endpoint-menu-items-for-config cfg)))
                 ((open-provider-menu)
@@ -913,13 +1017,23 @@
                 ((open-synth-provider-menu)
                   (push-sub! "Synthesis Provider" (synthesizer-provider-menu-items cfg)))
                 ((open-synth-model-menu)
-                  (push-sub! "Synthesis Model" (synthesizer-model-menu-items cfg)))
+                  (push-sub! "Synthesis Model"
+                             (synthesizer-model-menu-items
+                               cfg
+                               #f
+                               (or (tui-cur-synthesis-model st)
+                                   (badb-config-synthesis-model cfg)))))
+                ((open-default-synth-model-menu)
+                  (push-sub! "Default Synthesis Model" (default-synth-model-menu-items cfg)))
+                ((open-default-synth-provider-menu)
+                  (push-sub! "Default Synthesis Provider" (default-synth-provider-menu-items cfg)))
                 ((open-theme-menu) (tui-open-theme-picker! st prev-menu))
                 ((open-guardrail-menu) (push-sub! "Guardrail" (guardrail-menu-items)))
                 ((open-keymap-menu)
                   (push-sub! "Keybindings" (keymap->menu-items (tui-active-keymap st))))
                 ((open-resume-menu) (handle-resume-cmd! st "" prev-menu))
                 ((prefill-model) (tui-prefill-input! st "/model "))
+                ((prefill-default-model) (tui-prefill-input! st "/model --default "))
                 ((prefill-endpoint) (tui-prefill-input! st "/endpoint "))
                 ((prefill-temperature) (tui-prefill-input! st "/config set temperature "))
                 ((prefill-synth-model) (tui-prefill-input! st "/geis model "))
@@ -929,26 +1043,51 @@
             ((and (pair? action) (eq? (car action) 'set-model))
               (let ((m (cdr action)))
                 (set-tui-cur-model! st m)
+                (set-tui-cur-model-override?! st #t)
+                (tui-refresh-client! st)
+                (tui-add-sys-msg! st
+                                  (format #f
+                                          "Model switched to: ~a (session only; use 'Set default model' to persist)"
+                                          m))))
+            ((and (pair? action) (eq? (car action) 'set-default-model))
+              (let ((m (cdr action)))
+                (set-tui-cur-model! st m)
+                (set-tui-cur-model-override?! st #f)
                 (badb-config-set-model-name! cfg m)
                 (tui-refresh-client! st)
                 (tui-try-save-config! st)
-                (tui-add-sys-msg! st (format #f "Model switched to: ~a (saved to config)" m))))
+                (tui-add-sys-msg! st (format #f "Default model set to: ~a (saved to config)" m))))
             ((and (pair? action) (eq? (car action) 'switch-provider))
+              (tui-apply-provider-preset-session! st (cdr action)))
+            ((and (pair? action) (eq? (car action) 'set-default-provider))
               (tui-switch-provider-preset! st (cdr action)))
             ((and (pair? action) (eq? (car action) 'set-synth-provider))
               (let ((prov (cdr action)))
+                (set-tui-cur-synthesis-provider! st prov)
+                (tui-add-sys-msg! st
+                                  (if prov
+                                    (format #f "Synthesis provider set to '~a' (session only; 'Set default synthesis provider' persists)." prov)
+                                    "Synthesis provider reset to inherit chat provider (session only)."))))
+            ((and (pair? action) (eq? (car action) 'set-default-synth-provider))
+              (let ((prov (cdr action)))
                 (apply-synthesis-provider-config! cfg prov)
+                (set-tui-cur-synthesis-provider! st #f)
                 (tui-try-save-config! st)
                 (tui-add-sys-msg! st
                                   (if prov
-                                    (format #f "Synthesis provider set to '~a' (saved to config)." prov)
-                                    "Synthesis provider reset to inherit chat provider (saved to config)."))))
+                                    (format #f "Default synthesis provider set to '~a' (saved to config)." prov)
+                                    "Default synthesis provider reset to inherit chat provider (saved to config)."))))
             ((and (pair? action) (eq? (car action) 'set-synth-model))
               (let ((m (cdr action)))
-                (badb-config-set-synthesis-model! cfg m)
-                (tui-try-save-config! st)
+                (set-tui-cur-synthesis-model! st m)
                 (tui-add-sys-msg! st
-                                  (format #f "Geis synthesis model set to: ~a (saved to config)" m))))
+                                  (format #f "Geis synthesis model set to: ~a (session only; 'Set default synthesis model' persists)" m))))
+            ((and (pair? action) (eq? (car action) 'set-default-synth-model))
+              (let ((m (cdr action)))
+                (badb-config-set-synthesis-model! cfg m)
+                (set-tui-cur-synthesis-model! st #f)
+                (tui-try-save-config! st)
+                (tui-add-sys-msg! st (format #f "Default Geis synthesis model set to: ~a (saved to config)" m))))
             ((and (pair? action) (eq? (car action) 'set-theme))
               (let ((name (cdr action)))
                 (badb-config-set-ui-theme! cfg name)
@@ -1380,7 +1519,10 @@
     (when (and pol (string? lvl-str))
       (set-guardrail-policy-level! pol (string->symbol lvl-str)))
     (when (and cfg (string? synth-val))
-      (badb-config-set-synthesis-model! cfg synth-val))
+      (badb-config-set-synthesis-model! cfg synth-val)
+      ;; The modal edits the default; drop any session override so the new
+      ;; default takes effect immediately.
+      (set-tui-cur-synthesis-model! st #f))
     (unless (equal? (getenv "BADB_CLEAN") "1")
       (if (eq? scope 'user)
         (catch #t
@@ -1402,7 +1544,9 @@
              (cur-ep (tui-cur-endpoint st))
              (cur-model (ensure-string (or (tui-cur-model st) "")))
              (allow-missing? (and cfg (badb-config-allow-missing-thinking? cfg cur-ep)))
-             (synth-model (or (and cfg (badb-config-synthesis-model cfg)) "auto")))
+             (synth-model (or (tui-cur-synthesis-model st)
+                              (and cfg (badb-config-synthesis-model cfg))
+                              "auto")))
           (tui-push-modal-overlay! st
                                    (make-config-modal-overlay #:providers
                                                               (config-modal-provider-entries cfg cur-ep cur-model)
@@ -1622,6 +1766,14 @@
                                                    #:ctx-idx
                                                    (tui-ctx-idx st))))))
 
+(define (parse-default-flag-arg arg)
+        "Split an optional leading --default flag off ARG: (values persist?
+rest).  Pure helper shared by /model, /endpoint and /geis model."
+        (let ((trimmed (string-trim-both (or arg ""))))
+          (if (string-prefix? "--default " trimmed)
+            (values #t (string-trim-both (substring trimmed 10)))
+            (values #f trimmed))))
+
 (define (handle-model-cmd! st arg cfg)
         (if (string-null? arg)
           (tui-set-active-menu! st
@@ -1629,11 +1781,21 @@
                                            (build-live-or-recorded-model-menu-items (tui-client st) cfg (tui-cur-model st))
                                            #:back-action
                                            'back-to-slash))
-          (begin (set-tui-cur-model! st arg)
-                 (badb-config-set-model-name! cfg arg)
-                 (tui-refresh-client! st)
-                 (tui-try-save-config! st)
-                 (tui-add-sys-msg! st (format #f "Model switched to: ~a (saved to config)" arg)))))
+          (call-with-values
+            (lambda () (parse-default-flag-arg arg))
+            (lambda (persist? name)
+              (set-tui-cur-model! st name)
+              (set-tui-cur-model-override?! st (not persist?))
+              (tui-refresh-client! st)
+              (if persist?
+                (begin
+                  (badb-config-set-model-name! cfg name)
+                  (tui-try-save-config! st)
+                  (tui-add-sys-msg! st (format #f "Default model set to: ~a (saved to config)" name)))
+                (tui-add-sys-msg! st
+                                  (format #f
+                                          "Model switched to: ~a (session only; /model --default NAME persists)"
+                                          name)))))))
 
 (define (handle-steer-cmd! st arg)
         (call-with-values
@@ -1835,7 +1997,12 @@
                                                  (endpoint-menu-items-for-config (tui-cfg st))
                                                  #:back-action
                                                  'back-to-slash))
-                (tui-set-endpoint-url! st arg "Endpoint updated to: ~a (saved to config)"))))
+                (call-with-values
+                  (lambda () (parse-default-flag-arg arg))
+                  (lambda (persist? url)
+                    (if persist?
+                      (tui-set-endpoint-url! st url "Default endpoint set to: ~a (saved to config)" #:persist? #t)
+                      (tui-set-endpoint-url! st url "Endpoint set to: ~a (session only; /endpoint --default URL persists)")))))))
           ("provider" .
            ,(lambda (st arg _hooks)
               (handle-provider-cmd! st arg)))

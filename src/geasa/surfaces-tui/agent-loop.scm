@@ -329,7 +329,7 @@ and set urgent-steer-requested?."
                  #:options gate-options
                  #:check (lambda (s) (systemone-gate-check gate-client s))
                  #:journal jrn
-                 #:model (badb-config-model-name cfg)
+                 #:model (tui-cur-model st)
                  #:active-geasa
                  (map (lambda (entry) (ensure-string (assoc-ref entry 'id)))
                       (registry-list reg))
