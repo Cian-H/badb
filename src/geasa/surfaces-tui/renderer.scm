@@ -1125,7 +1125,7 @@ cannot restore the screen; initscr must run again."
       (tui-draw-role! st 'dim #f))
     (call-with-values
       (lambda ()
-        (get-prompt-indicator buf status pm))
+        (get-prompt-indicator buf status pm (nerd-fonts-enabled?)))
       (lambda (glyph theme-role _bold?)
         (when
             (or (string=? status "STREAMING...") (agent-run-active? status))
@@ -1209,7 +1209,7 @@ cannot restore the screen; initscr must run again."
        (todo-pair (todo-counts (tui-active-todo-list st)))
        (todo-sum
          (and (> (cdr todo-pair) 0)
-              (format #f "✓ ~a/~a" (car todo-pair) (cdr todo-pair))))
+              (format #f "~a ~a/~a" (nerd-icon 'check) (car todo-pair) (cdr todo-pair))))
        (sub-cnt
          (length
            (filter
@@ -1289,7 +1289,9 @@ cannot restore the screen; initscr must run again."
                                   #:notify-count
                                   (length (notify-active))))
       (when (pair? pill-spans)
-        (hashq-set! (tui-click-targets st) (- maxy 1) (cons 'status-bar-pills (reverse pill-spans)))))))
+        (hashq-set! (tui-click-targets st)
+                    (- maxy 1)
+                    (cons 'status-bar-pills (reverse pill-spans)))))))
 
 (define (update-tab-title! st)
         (let

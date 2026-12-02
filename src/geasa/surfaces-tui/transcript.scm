@@ -174,39 +174,52 @@ time so the prompt indicator animates on every streaming redraw."
              (i (modulo (quotient ms 80) (vector-length %spinner-frames))))
           (vector-ref %spinner-frames i)))
 
-(define* (get-prompt-indicator input-buffer status-text #:optional (prompt-mode 'chat))
-         "Return (values glyph-char theme-role bold?) for the prompt indicator
+(define*
+  (get-prompt-indicator input-buffer
+                        status-text
+                        #:optional
+                        (prompt-mode 'chat)
+                        (nerd? (nerd-fonts-enabled?)))
+  "Return (values glyph-char theme-role bold?) for the prompt indicator
 based on current input mode, execution status, and active prompt mode."
-         (let ((st (or status-text "")))
-           (cond
-             ((string=? st "STREAMING...")
-               (values "⟳" 'status #t))
-             ((string=? st "EXEC...")
-               (values "◆" 'shell #t))
-             ((or (string-prefix? "TOOL" st)
-                  (string-prefix? "CALLING" st)
-                  (string-prefix? "REACT" st)
-                  (string-prefix? "THINKING" st)
-                  (string-prefix? "SYSTEMONE" st)
-                  (string-prefix? "RATE LIMITED" st)
-                  (string-prefix? "WORKING" st))
-               (values "◆" 'tool-call #t))
-             ((string=? st "EVAL...")
-               (values "λ" 'scheme #t))
-             ((string=? st "TESTING...")
-               (values "◆" 'warning #t))
-             ((eq? prompt-mode 'shell)
-               (values "$" 'shell #t))
-             ((eq? prompt-mode 'scheme)
-               (values "λ" 'scheme #t))
-             ((eq? prompt-mode 'slash)
-               (values "/" 'accent #t))
-             ((string-prefix? "!" input-buffer)
-               (values "$" 'shell #t))
-             ((string-prefix? "(" input-buffer)
-               (values "λ" 'scheme #t))
-             (else
-               (values "❯" 'accent #t)))))
+  (let ((st (or status-text "")))
+    (cond
+      ((string=? st "STREAMING...") (values (nerd-icon 'sync nerd?) 'status #t))
+      ((string=? st "EXEC...")
+        (values
+          (if nerd?
+            (nerd-icon 'shell #t)
+            "◆")
+          'shell
+          #t))
+      ((or (string-prefix? "TOOL" st)
+           (string-prefix? "CALLING" st)
+           (string-prefix? "REACT" st)
+           (string-prefix? "THINKING" st)
+           (string-prefix? "SYSTEMONE" st)
+           (string-prefix? "RATE LIMITED" st)
+           (string-prefix? "WORKING" st))
+        (values
+          (if nerd?
+            (nerd-icon 'tool #t)
+            "◆")
+          'tool-call
+          #t))
+      ((string=? st "EVAL...") (values (nerd-icon 'scheme nerd?) 'scheme #t))
+      ((string=? st "TESTING...")
+        (values
+          (if nerd?
+            (nerd-icon 'tool #t)
+            "◆")
+          'warning
+          #t))
+      ((eq? prompt-mode 'shell) (values (nerd-icon 'shell nerd?) 'shell #t))
+      ((eq? prompt-mode 'scheme) (values (nerd-icon 'scheme nerd?) 'scheme #t))
+      ((eq? prompt-mode 'slash) (values "/" 'accent #t))
+      ((string-prefix? "!" input-buffer) (values (nerd-icon 'shell nerd?) 'shell #t))
+      ((string-prefix? "(" input-buffer)
+        (values (nerd-icon 'scheme nerd?) 'scheme #t))
+      (else (values (nerd-icon 'prompt nerd?) 'accent #t)))))
 
 ;;;
 ;;; Slim Header, Rule & Keymap Layout Formatters
