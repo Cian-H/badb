@@ -7,6 +7,8 @@
 
 (define-module (geasa surfaces-tui widgets)
                #:use-module
+               (geasa surfaces-tui markdown)
+               #:use-module
                (badb version)
                #:use-module
                (geasa foundation-util plugin)
@@ -60,46 +62,45 @@
                        vstack-widget
                        hstack-widget)
                #:export
-               (format-input-box-frame
-                 input-box-widget
-                 format-bottom-status-bar
-                 status-bar-widget
-                 %crow-banner-frames
-                 crow-banner-frame-count
-                 crow-banner-frame
-                 format-startup-banner
-                 format-startup-banner-text
-                 startup-banner-widget
-                 parse-git-diff-lines
-                 format-git-diff-view
-                 git-diff-widget
-                 <todo-item>
-                 todo-item?
-                 todo-item-id
-                 todo-item-text
-                 todo-item-done?
-                 todo-item-source
-                 todo-item-priority
-                 <todo-list>
-                 todo-list?
-                 todo-list-title
-                 todo-list-items
-                 make-todo-list
-                 todo-add
-                 todo-toggle
-                 todo-remove
-                 todo-clear-done
-                 todo-counts
-                 todo-list->alist
-                 alist->todo-list
-                 format-todo-widget
-                 todo-widget
-                 safe-eval-widget-datum
-                 extract-response-widgets
-                 render-scheme-response-widget
-                 span-rows->text
-                 handle-todo-command!
-                 format-response-widgets-notice))
+               (format-input-box-frame input-box-widget
+                                       format-bottom-status-bar
+                                       status-bar-widget
+                                       %crow-banner-frames
+                                       crow-banner-frame-count
+                                       crow-banner-frame
+                                       format-startup-banner
+                                       format-startup-banner-text
+                                       startup-banner-widget
+                                       parse-git-diff-lines
+                                       format-git-diff-view
+                                       git-diff-widget
+                                       <todo-item>
+                                       todo-item?
+                                       todo-item-id
+                                       todo-item-text
+                                       todo-item-done?
+                                       todo-item-source
+                                       todo-item-priority
+                                       <todo-list>
+                                       todo-list?
+                                       todo-list-title
+                                       todo-list-items
+                                       make-todo-list
+                                       todo-add
+                                       todo-toggle
+                                       todo-remove
+                                       todo-clear-done
+                                       todo-counts
+                                       todo-list->alist
+                                       alist->todo-list
+                                       format-todo-widget
+                                       todo-widget
+                                       safe-eval-widget-datum
+                                       extract-response-widgets
+                                       render-scheme-response-widget
+                                       span-rows->text
+                                       handle-todo-command!
+                                       format-response-widgets-notice))
 
 (define (effective-demarcation-style style width)
         "Resolve effective input box demarcation STYLE for WIDTH."
@@ -341,113 +342,130 @@
               'accent)
             (else 'status))))
 
-(define* (format-bottom-status-bar maxx
-                                   #:key (mode 'chat)
-                                   (model "")
-                                   (status "READY")
-                                   (cwd "")
-                                   (git-branch #f)
-                                   (tokens-used 0)
-                                   (tokens-limit 0)
-                                   (keymap-hint #f)
-                                   (subagent-count 0)
-                                   (todo-summary #f)
-                                   (feat-count 0)
-                                   (journal-count 0)
-                                   (mcp-info #f)
-                                   (notify-count 0))
-         "Build a single-line bottom status bar as positioned segments
+(define*
+  (format-bottom-status-bar maxx
+                            #:key
+                            (mode 'chat)
+                            (model "")
+                            (status "READY")
+                            (cwd "")
+                            (git-branch #f)
+                            (tokens-used 0)
+                            (tokens-limit 0)
+                            (keymap-hint #f)
+                            (subagent-count 0)
+                            (todo-summary #f)
+                            (feat-count 0)
+                            (journal-count 0)
+                            (mcp-info #f)
+                            (notify-count 0)
+                            (nerd-fonts? (nerd-fonts-enabled?)))
+  "Build a single-line bottom status bar as positioned segments
 ((x text role bold? dim?) ...) fitting within MAXX columns. Drops lower-priority
 middle items gracefully on narrow terminals."
-         (let* ((w (max 1 maxx))
-                (mode-pair (mode->status-pill mode))
-                (mode-text (format #f " ~a " (car mode-pair)))
-                (mode-role (cdr mode-pair))
-                (left-base (list (list mode-text mode-role #t #f)))
-                (left-opt
-                  (filter-map
-                    identity
-                    (list
-                      (and (string? model) (not (string-null? model))
-                           (list (clip-str model 24) 'default #f #f))
-                      (and (string? git-branch) (not (string-null? git-branch))
-                           (list (format #f "⎇ ~a" (clip-str git-branch 16)) 'accent #f #f))
-                      (and (string? cwd) (not (string-null? cwd))
-                           (list (shorten-cwd cwd 22) 'dim #f #t))
-                      (and (string? keymap-hint) (not (string-null? keymap-hint))
-                           (list keymap-hint 'dim #f #t)))))
-                (tok-str
-                  (cond
-                    ((and (> tokens-limit 0) (>= tokens-used 0))
-                      (let ((pct (min 100 (inexact->exact (round (* 100 (/ tokens-used tokens-limit)))))))
-                        (format #f "ctx ~a/~a (~a%)"
-                                (format-token-kilo tokens-used)
-                                (format-token-kilo tokens-limit)
-                                pct)))
-                    ((> tokens-used 0)
-                      (format #f "~a tok" (format-token-kilo tokens-used)))
-                    (else #f)))
-                (right-items
-                  (filter-map
-                    identity
-                    (list
-                      (and (string? todo-summary) (not (string-null? todo-summary))
-                           (list todo-summary 'status #f #f))
-                      (and (> subagent-count 0)
-                           (list (format #f "⑂ ~a" subagent-count) 'accent #f #f))
-                      (and (string? mcp-info) (not (string-null? mcp-info))
-                           (list (format #f "mcp ~a" mcp-info) 'dim #f #t))
-                      (and (> feat-count 0)
-                           (list (format #f "~a feats" feat-count) 'dim #f #t))
-                      (and (> journal-count 0)
-                           (list (format #f "~a chkpts" journal-count) 'dim #f #t))
-                      (and tok-str
-                           (list tok-str 'dim #f #t))
-                      (if (> notify-count 0)
-                        (list (format #f "🔔 ~a" notify-count) 'accent #t #f)
-                        (list "🔔" 'dim #f #t))
-                      (and (string? status) (not (string-null? status))
-                           (list status (status-word->role status) #t #f)))))
-                (items-width
-                  (lambda (items sep-w)
-                    (if (null? items)
-                      0
-                      (+ (* sep-w (- (length items) 1))
-                         (fold (lambda (it acc) (+ acc (string-length (car it)))) 0 items)))))
-                (place-left
-                  (lambda (items)
-                    (let loop ((rest items) (x 0) (acc '()))
-                              (if (null? rest)
-                                (reverse acc)
-                                (let ((it (car rest)))
-                                  (loop (cdr rest)
-                                        (+ x (string-length (car it)) 1)
-                                        (cons (cons x it) acc)))))))
-                (place-right
-                  (lambda (items)
-                    (let* ((rw (items-width items 2))
-                           (start-x (max 0 (- w rw))))
-                      (let loop ((rest items) (x start-x) (acc '()))
-                                (if (null? rest)
-                                  (reverse acc)
-                                  (let ((it (car rest)))
-                                    (loop (cdr rest)
-                                          (+ x (string-length (car it)) 2)
-                                          (cons (cons x it) acc)))))))))
-           (let fit ((l-opts left-opt) (r-items right-items))
-                    (let* ((l-all (append left-base l-opts))
-                           (lw (items-width l-all 1))
-                           (rw (items-width r-items 2)))
-                      (cond
-                        ((<= (+ lw (if (null? r-items) 0 2) rw) w)
-                          (append (place-left l-all) (place-right r-items)))
-                        ((pair? l-opts)
-                          (fit (drop-right l-opts 1) r-items))
-                        ((> (length r-items) 1)
-                          (fit '() (cdr r-items)))
-                        (else
-                          (let ((clipped-mode (clip-str mode-text w)))
-                            (list (list 0 clipped-mode mode-role #t #f)))))))))
+  (let*
+      ((w (max 1 maxx))
+       (mode-pair (mode->status-pill mode))
+       (mode-text (format #f " ~a " (car mode-pair)))
+       (mode-role (cdr mode-pair))
+       (left-base (list (list mode-text mode-role #t #f)))
+       (left-opt
+         (filter-map identity
+                     (list
+                       (and (string? model)
+                            (not (string-null? model))
+                            (list (clip-str model 24) 'default #f #f))
+                       (and (string? git-branch)
+                            (not (string-null? git-branch))
+                            (list (format #f "⎇ ~a" (clip-str git-branch 16)) 'accent #f #f))
+                       (and (string? cwd)
+                            (not (string-null? cwd))
+                            (list (shorten-cwd cwd 22) 'dim #f #t))
+                       (and (string? keymap-hint)
+                            (not (string-null? keymap-hint))
+                            (list keymap-hint 'dim #f #t)))))
+       (tok-str
+         (cond
+           ((and (> tokens-limit 0) (>= tokens-used 0))
+             (let
+                 ((pct (min 100 (inexact->exact (round (* 100 (/ tokens-used tokens-limit)))))))
+               (format #f
+                       "ctx ~a/~a (~a%)"
+                       (format-token-kilo tokens-used)
+                       (format-token-kilo tokens-limit)
+                       pct)))
+           ((> tokens-used 0) (format #f "~a tok" (format-token-kilo tokens-used)))
+           (else #f)))
+       (right-items
+         (filter-map identity
+                     (list
+                       (and (string? todo-summary)
+                            (not (string-null? todo-summary))
+                            (list todo-summary 'status #f #f))
+                       (and (> subagent-count 0)
+                            (list (format #f "⑂ ~a" subagent-count) 'accent #f #f))
+                       (and (string? mcp-info)
+                            (not (string-null? mcp-info))
+                            (list (format #f "mcp ~a" mcp-info) 'dim #f #t))
+                       (and (> feat-count 0) (list (format #f "~a feats" feat-count) 'dim #f #t))
+                       (and (> journal-count 0)
+                            (list (format #f "~a chkpts" journal-count) 'dim #f #t))
+                       (and tok-str (list tok-str 'dim #f #t))
+                       (let ((bell (nerd-icon 'bell nerd-fonts?)))
+                         (if (> notify-count 0)
+                           (list (format #f "~a ~a" bell notify-count) 'accent #t #f)
+                           (list bell 'dim #f #t)))
+                       (and (string? status)
+                            (not (string-null? status))
+                            (list status (status-word->role status) #t #f)))))
+       (items-width
+         (lambda (items sep-w)
+           (if (null? items)
+             0
+             (+ (* sep-w (- (length items) 1))
+                (fold
+                  (lambda (it acc)
+                    (+ acc (string-length (car it))))
+                  0
+                  items)))))
+       (place-left
+         (lambda (items)
+           (let loop
+             ((rest items) (x 0) (acc '()))
+             (if (null? rest)
+               (reverse acc)
+               (let ((it (car rest)))
+                 (loop (cdr rest) (+ x (string-length (car it)) 1) (cons (cons x it) acc)))))))
+       (place-right
+         (lambda (items)
+           (let*
+               ((rw (items-width items 2)) (start-x (max 0 (- w rw))))
+             (let loop
+               ((rest items) (x start-x) (acc '()))
+               (if (null? rest)
+                 (reverse acc)
+                 (let ((it (car rest)))
+                   (loop (cdr rest) (+ x (string-length (car it)) 2) (cons (cons x it) acc)))))))))
+    (let fit
+      ((l-opts left-opt) (r-items right-items))
+      (let*
+          ((l-all (append left-base l-opts))
+           (lw (items-width l-all 1))
+           (rw (items-width r-items 2)))
+        (cond
+          ((<=
+             (+ lw
+                (if (null? r-items)
+                  0
+                  2)
+                rw)
+             w)
+            (append (place-left l-all) (place-right r-items)))
+          ((pair? l-opts) (fit (drop-right l-opts 1) r-items))
+          ((> (length r-items) 1) (fit '() (cdr r-items)))
+          (else
+            (let ((clipped-mode (clip-str mode-text w)))
+              (list (list 0 clipped-mode mode-role #t #f)))))))))
 
 (define* (status-bar-widget #:key (mode 'chat)
                             (model "")

@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.02.12] - 2026-12-02
+## [2026.12.02.13] - 2026-12-02
 
 ### Bug Fixes
 
@@ -108,6 +108,7 @@ All notable changes to `badb` will be documented in this file.
 - *(surfaces-tui)* Support copying selected or any message via Ctrl+Y and /copy
 - *(surfaces-tui)* Format tool calls cleanly instead of raw Lisp
 - *(surfaces-tui)* Add auto-derived and /rename chat titles
+- *(surfaces-tui)* Extend Nerd Font icons to TUI chrome
 
 ### Miscellaneous Tasks
 

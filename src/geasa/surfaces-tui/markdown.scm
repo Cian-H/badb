@@ -1203,7 +1203,8 @@ Returns a list of link alists sorted by start column."
           (crow "󰆄" . "❖")
           (prompt "" . "❯")
           (sync "" . "⟳")
-          (angle "" . "▸")))
+          (angle "" . "▸")
+          (bell "" . "🔔")))
 
 (define* (nerd-icon name #:optional (nerd? (nerd-fonts-enabled?)))
          "Return the icon glyph for symbol NAME using Nerd Fonts when NERD? is true,

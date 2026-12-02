@@ -1263,7 +1263,7 @@ cannot restore the screen; initscr must run again."
                 (set! pill-spans (cons (list x x1 'geasa) pill-spans)))
               ((string-prefix? "⑂ " txt)
                 (set! pill-spans (cons (list x x1 'agents) pill-spans)))
-              ((string-prefix? "🔔" txt)
+              ((or (string-prefix? (nerd-icon 'bell) txt) (string-prefix? "🔔" txt))
                 (set! pill-spans (cons (list x x1 'notifications) pill-spans))))
             (tui-draw-role! st role #t)
             (when b? (attr-on! stdscr A_BOLD))

@@ -3108,9 +3108,28 @@
               (tui-toggle-drawer! st)
               (test-assert "drawer toggled open" (not (not (tui-drawer-state st)))))
             (let*
-                ((bar (format-bottom-status-bar 120 #:model "gpt-4o" #:notify-count 2))
-                 (texts (map cadr bar)))
-              (test-assert "status bar includes notify bell count" (member "🔔 2" texts)))
+                ((bar
+                   (format-bottom-status-bar 120
+                                             #:model
+                                             "gpt-4o"
+                                             #:notify-count
+                                             2
+                                             #:nerd-fonts?
+                                             #f))
+                 (texts (map cadr bar))
+                 (nerd-bar
+                   (format-bottom-status-bar 120
+                                             #:model
+                                             "gpt-4o"
+                                             #:notify-count
+                                             2
+                                             #:nerd-fonts?
+                                             #t))
+                 (nerd-texts (map cadr nerd-bar)))
+              (test-assert "status bar includes notify bell count" (member "🔔 2" texts))
+              (test-assert
+                "status bar with nerd-fonts uses nerd bell icon"
+                (member (format #f "~a 2" (nerd-icon 'bell #t)) nerd-texts)))
             (let*
                 ((banner (format-startup-banner 100 #:model "gpt-4o"))
                  (last-row (apply string-append (map car (car (reverse banner))))))
