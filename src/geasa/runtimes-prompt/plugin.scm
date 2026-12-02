@@ -502,11 +502,12 @@ rules, skill/memory catalogs and XML tool instructions are dynamic."
       ((code)
         (add-static-sec! "Operational Directives"
                          "Maintain code integrity. Inspect files before editing. Run tests after changes.
+Keep internal reasoning concise and action-oriented so output tokens remain for tool calls and responses.
 Never commit untracked roadmap files or temporary scratch files."))
       ((plan)
         (add-static-sec! "Operational Directives"
                          "Analyze the problem statement, identify dependencies, and outline a step-by-step
-execution plan. Do not perform write operations."))
+execution plan. Keep internal reasoning concise so output tokens remain for the plan. Do not perform write operations."))
       ((fast)
         (add-static-sec! "Operational Directives"
                          "Provide direct, concise assessments with minimal preamble.")))

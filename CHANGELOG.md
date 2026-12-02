@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.02.18] - 2026-12-02
+## [2026.12.02.19] - 2026-12-02
 
 ### Bug Fixes
 
@@ -57,6 +57,8 @@ All notable changes to `badb` will be documented in this file.
 - *(capabilities-structural-editing)* Diff-check lint findings in isolated session (ui-jru)
 - *(agents-subagent)* Clean up investigate output and raise offload threshold
 - *(ui-9pz)* Raise offload threshold to 8KB for search/eval tools and deduplicate multi-query ctx_search
+- *(guardrails)* Scope exploration checkpoint and fix bash guardrail false positives
+- *(capabilities-structural-editing)* Hydrate deferred semcp tools, auto-sync disk edits, and filter define-module bindings
 
 ### CI
 

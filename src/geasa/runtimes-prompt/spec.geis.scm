@@ -303,5 +303,16 @@
                     (build-tool-routing-rules '(((name . "ctx_search"))))
                     "ctx_search")))))
 
+(test-group "concise-reasoning-directives"
+            (let
+                ((code-prompt (compile-system-prompt #:mode 'code #:workspace-dir "/tmp"))
+                 (plan-prompt (compile-system-prompt #:mode 'plan #:workspace-dir "/tmp")))
+              (test-assert
+                "code mode includes concise reasoning directive"
+                (string-contains code-prompt "Keep internal reasoning concise"))
+              (test-assert
+                "plan mode includes concise reasoning directive"
+                (string-contains plan-prompt "Keep internal reasoning concise"))))
+
 (spec-end)
 (spec-exit)

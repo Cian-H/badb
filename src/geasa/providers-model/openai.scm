@@ -178,7 +178,8 @@ so guile-json output conforms to RFC 8259."
                        (max-tokens #f)
                        (as-alist #f)
                        (allow-missing-thinking #t)
-                       (cache-markers? #f))
+                       (cache-markers? #f)
+                       (reasoning-effort (current-reasoning-effort)))
   "Format a chat completion request payload.
 MESSAGES can be a string prompt, a list of message alists, a single message alist,
 a list of (role . text) pairs, or a vector of messages.
@@ -192,18 +193,28 @@ Optional keyword arguments:
   #:as-alist    - When true, returns the Scheme alist instead of JSON string.
   #:cache-markers? - Annotate the stable leading system-message prefix with
     an explicit ephemeral cache_control breakpoint (see (geasa
-    providers-model cache)); no markers are attached when #f (default)."
+    providers-model cache)); no markers are attached when #f (default).
+  #:reasoning-effort - Optional reasoning budget string/symbol (e.g. \"low\",
+    \"medium\", \"high\"); defaults to (current-reasoning-effort)."
   (let*
       ((msgs
          (if cache-markers?
            (apply-cache-breakpoints (normalize-messages messages))
            (normalize-messages messages)))
+       (effort-str
+         (cond
+           ((and (string? reasoning-effort)
+                 (not (string-null? (string-trim-both reasoning-effort))))
+             (string-trim-both reasoning-effort))
+           ((symbol? reasoning-effort) (symbol->string reasoning-effort))
+           (else #f)))
        (alist
          (filter pair?
                  (list (cons "messages" msgs)
                        (and model (cons "model" model))
                        (and (number? temperature) (cons "temperature" temperature))
                        (and (number? max-tokens) (cons "max_tokens" max-tokens))
+                       (and effort-str (cons "reasoning_effort" effort-str))
                        (and
                          (and tools (or (pair? tools) (vector? tools)))
                          (cons "tools"
@@ -888,7 +899,8 @@ billing/balance exhaustion. Returns (values response body) on 2xx."
                   (raw? #f)
                   (http-poster #f)
                   (max-retries #f)
-                  (retry-delay-sec #f))
+                  (retry-delay-sec #f)
+                  (reasoning-effort (current-reasoning-effort)))
   "Perform a non-streaming chat completion request.
 Returns the response content text string, or parsed JSON alist if raw? is #t."
   (let*
@@ -919,7 +931,9 @@ Returns the response content text string, or parsed JSON alist if raw? is #t."
                                 #:allow-missing-thinking
                                 allow-thinking?
                                 #:cache-markers?
-                                (model-client-cache-markers? client))))
+                                (model-client-cache-markers? client)
+                                #:reasoning-effort
+                                reasoning-effort)))
        (headers (build-headers api-key #f))
        (poster (or http-poster (current-http-post)))
        (retries
@@ -967,7 +981,8 @@ Returns the response content text string, or parsed JSON alist if raw? is #t."
                 (tool-choice #f)
                 (http-poster #f)
                 (max-retries #f)
-                (retry-delay-sec #f))
+                (retry-delay-sec #f)
+                (reasoning-effort (current-reasoning-effort)))
   "Initiate a streaming chat request, calling (CHUNK-CALLBACK payload type)
 as SSE chunks arrive. PAYLOAD is a text delta string with TYPE 'content or
 'thought, a raw streamed tool-call fragment alist with TYPE 'tool-call
@@ -1004,7 +1019,9 @@ Returns 'done or 'eof."
                                 #:allow-missing-thinking
                                 allow-thinking?
                                 #:cache-markers?
-                                (model-client-cache-markers? client))))
+                                (model-client-cache-markers? client)
+                                #:reasoning-effort
+                                reasoning-effort)))
        (headers (build-headers api-key #t))
        (poster (or http-poster (current-http-post)))
        (retries

@@ -1740,60 +1740,92 @@ observations for calls that never ran. Return #t when a turn was appended."
           (when (procedure? on-step-fn) (on-step-fn step-n 'tools-executed))
           (values 'continue results))))))
 
-(define (%react-step-execute!
-          session iter client reg mcp-mgr max-tokens compactor hooks
-          on-step-fn on-delta-fn steering-q
-          step-progress stream-acc set-step-state! mark-committed!)
-        (let*
-            ((compacted-msgs (compact-step-messages! session compactor))
-             (msgs (repair-conversation-messages compacted-msgs))
-             (outbound-msgs
-               (if (react-session-recitation? session)
-                 (append msgs
-                         (list `((role . "user") (content . ,(react-recitation-text session)))))
-                 msgs))
-             (completion-delta-fn (make-completion-delta-fn on-delta-fn stream-acc))
-             (interruptible-sleep (make-interruptible-sleep steering-q))
-             (retry-notifier (make-retry-notifier (+ iter 1) on-step-fn))
-             (base-completion
-               (make-model-completion-fn client
-                                         max-tokens
-                                         steering-q
-                                         interruptible-sleep
-                                         retry-notifier
-                                         completion-delta-fn))
-             (completion-fn
-               (or (assoc-ref hooks 'completion)
-                   (lambda (base eff-msgs eff-tools)
-                     (call-with-values
-                       (lambda ()
-                         (base eff-msgs eff-tools))
-                       (lambda (c r t)
-                         (values c r t '())))))))
-          (let-values*
-            (((tools deferred-tools)
-              (partition-tools-for-step
-                (collect-available-tools reg mcp-mgr)
-                (react-session-core-tool-names session)
-                (react-session-active-tools session)
-                (react-session-deferred-tools? session)))
-             ((content reasoning tool-calls pre-turns)
-              (completion-fn base-completion outbound-msgs tools)))
-            (set-step-state! content reasoning tool-calls pre-turns)
-            (if (null? tool-calls)
-              (begin (mark-committed!)
-                     (commit-completed-step! session msgs pre-turns content reasoning))
-              (receive (results executed-tcs)
-                       (execute-step-tools! session
-                                            msgs
-                                            pre-turns
-                                            tool-calls
-                                            content
-                                            reasoning
-                                            deferred-tools
-                                            step-progress)
-                       (mark-committed!)
-                       (resolve-step-outcome! session executed-tcs results))))))
+(define (approaching-token-limit? msgs compactor)
+        "Return #t when MSGS are at or above 85% of COMPACTOR's effective token ceiling."
+        (and (context-compactor? compactor)
+             (let*
+                 ((ceiling (context-compactor-effective-ceiling compactor))
+                  (threshold (inexact->exact (floor (* 0.85 ceiling))))
+                  (used
+                    (estimate-conversation-tokens msgs (context-compactor-estimator compactor))))
+               (>= used threshold))))
+
+(define
+  (%react-step-execute! session
+                        iter
+                        client
+                        reg
+                        mcp-mgr
+                        max-tokens
+                        compactor
+                        hooks
+                        on-step-fn
+                        on-delta-fn
+                        steering-q
+                        step-progress
+                        stream-acc
+                        set-step-state!
+                        mark-committed!)
+  (let*
+      ((compacted-msgs (compact-step-messages! session compactor))
+       (msgs (repair-conversation-messages compacted-msgs))
+       (advisories
+         (append
+           (if (react-session-recitation? session)
+             (list `((role . "user") (content . ,(react-recitation-text session))))
+             '())
+           (if (approaching-token-limit? msgs compactor)
+             (list
+               '((role . "user")
+                 (content .
+                  "[Budget notice: context/output tokens are tight. Keep internal reasoning minimal and emit your next tool call or final response directly.]")))
+             '())))
+       (outbound-msgs
+         (if (null? advisories)
+           msgs
+           (append msgs advisories)))
+       (completion-delta-fn (make-completion-delta-fn on-delta-fn stream-acc))
+       (interruptible-sleep (make-interruptible-sleep steering-q))
+       (retry-notifier (make-retry-notifier (+ iter 1) on-step-fn))
+       (base-completion
+         (make-model-completion-fn client
+                                   max-tokens
+                                   steering-q
+                                   interruptible-sleep
+                                   retry-notifier
+                                   completion-delta-fn))
+       (completion-fn
+         (or (assoc-ref hooks 'completion)
+             (lambda (base eff-msgs eff-tools)
+               (call-with-values
+                 (lambda ()
+                   (base eff-msgs eff-tools))
+                 (lambda (c r t)
+                   (values c r t '())))))))
+    (let-values*
+      (((tools deferred-tools)
+        (partition-tools-for-step
+          (collect-available-tools reg mcp-mgr)
+          (react-session-core-tool-names session)
+          (react-session-active-tools session)
+          (react-session-deferred-tools? session)))
+       ((content reasoning tool-calls pre-turns)
+        (completion-fn base-completion outbound-msgs tools)))
+      (set-step-state! content reasoning tool-calls pre-turns)
+      (if (null? tool-calls)
+        (begin (mark-committed!)
+               (commit-completed-step! session msgs pre-turns content reasoning))
+        (receive (results executed-tcs)
+                 (execute-step-tools! session
+                                      msgs
+                                      pre-turns
+                                      tool-calls
+                                      content
+                                      reasoning
+                                      deferred-tools
+                                      step-progress)
+                 (mark-committed!)
+                 (resolve-step-outcome! session executed-tcs results))))))
 
 (define (react-step! session)
         "Execute a single turn of the ReAct cycle.
@@ -1894,7 +1926,7 @@ the symbol 'interrupt halts the loop. Returns 'interrupted or #f."
 
 (define (classify-incomplete-completion payload)
         "Classify a tool-free completion PAYLOAD that indicates an incomplete turn:
-returns 'empty, 'truncated, 'reasoning-only, 'trailing-colon, or #f."
+returns 'empty, 'truncated-reasoning, 'truncated, 'reasoning-only, 'trailing-colon, or #f."
         (let
             ((trimmed
                (if (string? payload)
@@ -1902,6 +1934,13 @@ returns 'empty, 'truncated, 'reasoning-only, 'trailing-colon, or #f."
                  "")))
           (cond
             ((string-null? trimmed) 'empty)
+            ((and
+               (string-contains trimmed "[Response truncated by the endpoint (finish_reason:")
+               (or
+                 (string-contains trimmed "(Response provided in model reasoning trace)")
+                 (and (string-contains trimmed "<think>")
+                      (not (string-contains trimmed "</think>")))))
+              'truncated-reasoning)
             ((string-contains trimmed "[Response truncated by the endpoint (finish_reason:")
               'truncated)
             ((string-contains trimmed "(Response provided in model reasoning trace)")
@@ -1914,6 +1953,8 @@ returns 'empty, 'truncated, 'reasoning-only, 'trailing-colon, or #f."
 (define (incomplete-completion-nudge kind)
         "Return the user continuation prompt for an incomplete completion KIND."
         (case kind
+          ((truncated-reasoning)
+            "Your previous response hit the endpoint token limit while still inside internal reasoning (<think>) without emitting a tool call or final answer. Keep internal reasoning brief (a few sentences at most) and immediately emit your next tool call or final response.")
           ((truncated)
             "Your previous response was truncated by the endpoint token limit. Continue directly from where you left off.")
           ((reasoning-only)

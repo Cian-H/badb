@@ -20,6 +20,7 @@
                (extract-anthropic-delta-item
                  extract-anthropic-content
                  current-send-reasoning?
+                 current-reasoning-effort
                  <model-client>
                  make-model-client
                  model-client?

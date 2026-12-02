@@ -1937,5 +1937,30 @@ data: [DONE]
                   raw-esc
                   (assoc-ref msg0 "content")))))
 
+(test-group "reasoning-effort-budget"
+            (let*
+                ((default-json
+                   (parameterize ((current-reasoning-effort #f))
+                                 (format-chat-request "hi" #:model "m")))
+                 (default-parsed (json-string->scm default-json))
+                 (explicit-json (format-chat-request "hi" #:model "m" #:reasoning-effort "low"))
+                 (explicit-parsed (json-string->scm explicit-json))
+                 (param-json
+                   (parameterize
+                     ((current-reasoning-effort 'medium))
+                     (format-chat-request "hi" #:model "m")))
+                 (param-parsed (json-string->scm param-json)))
+              (test-assert
+                "reasoning_effort omitted when unset"
+                (not (assoc-ref default-parsed "reasoning_effort")))
+              (test-equal
+                "explicit reasoning_effort string serialized"
+                "low"
+                (assoc-ref explicit-parsed "reasoning_effort"))
+              (test-equal
+                "parameterized symbol reasoning_effort serialized"
+                "medium"
+                (assoc-ref param-parsed "reasoning_effort"))))
+
 (spec-end)
 (spec-exit)

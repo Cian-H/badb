@@ -17,7 +17,8 @@
                #:use-module
                (srfi srfi-158)
                #:export
-               (current-send-reasoning? <model-client>
+               (current-send-reasoning? current-reasoning-effort
+                                        <model-client>
                                         make-model-client
                                         model-client?
                                         model-client-endpoint
@@ -118,6 +119,15 @@ or with positional arguments:
         ;; model-complete/model-stream bind this to the client's
         ;; allow-missing-thinking? flag: the strict-OpenAI profile.
         (make-parameter #t))
+
+(define current-reasoning-effort
+        ;; Optional reasoning effort budget ("low", "medium", "high") sent as
+        ;; reasoning_effort on chat completion requests when non-#f.
+        ;; Defaults to BADB_REASONING_EFFORT if set, otherwise #f so strict
+        ;; endpoints without reasoning_effort support are unaffected.
+        (make-parameter
+          (let ((env (getenv "BADB_REASONING_EFFORT")))
+            (and env (not (string-null? (string-trim-both env))) (string-trim-both env)))))
 
 (define (message-alist? x) (and (pair? x) (pair? (car x))))
 (define (role-content-pair? x) (and (pair? x) (not (pair? (car x)))))

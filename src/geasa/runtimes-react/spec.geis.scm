@@ -3,23 +3,40 @@
 ;;; Verifies tool schema conversion, tool call parsing, guardrail enforcement,
 ;;; tool dispatch (registry and MCP), provenance logging, and multi-turn ReAct loops.
 
-(define-module (test test-react)
-               #:use-module (srfi srfi-64)
-               #:use-module (badb spec)
-               #:use-module (srfi srfi-1)
-               #:use-module (json)
-               #:use-module (web response)
-               #:use-module (geasa providers-model common)
-               #:use-module (geasa providers-model openai)
-               #:use-module (geasa providers-model mock)
-               #:use-module (geasa foundation-config plugin)
-               #:use-module (geasa foundation-util plugin)
-               #:use-module (badb kernel registry)
-               #:use-module (badb kernel journal)
-               #:use-module (badb kernel transaction)
-               #:use-module (geasa capabilities-mcp plugin)
-               #:use-module (geasa runtimes-react plugin)
-               #:use-module (ice-9 optargs))
+(define-module (test test-react) #:use-module
+               (srfi srfi-64)
+               #:use-module
+               (badb spec)
+               #:use-module
+               (srfi srfi-1)
+               #:use-module
+               (json)
+               #:use-module
+               (web response)
+               #:use-module
+               (geasa providers-model common)
+               #:use-module
+               (geasa providers-model openai)
+               #:use-module
+               (geasa providers-model mock)
+               #:use-module
+               (geasa foundation-config plugin)
+               #:use-module
+               (geasa foundation-util plugin)
+               #:use-module
+               (badb kernel registry)
+               #:use-module
+               (badb kernel journal)
+               #:use-module
+               (badb kernel transaction)
+               #:use-module
+               (geasa capabilities-mcp plugin)
+               #:use-module
+               (geasa runtimes-context plugin)
+               #:use-module
+               (geasa runtimes-react plugin)
+               #:use-module
+               (ice-9 optargs))
 
 (spec-begin "runtimes-react")
 
@@ -1744,6 +1761,81 @@ data: [DONE]
                   (offload-tool-result! tmp-dir "bash" summary-5500 2000)
                   "Full output offloaded"))
               (system* "rm" "-rf" tmp-dir)))
+
+(test-group
+  "react-truncated-reasoning-mitigation"
+  (let*
+      ((client (make-model-client #:endpoint "http://127.0.0.1:10105" #:model "m"))
+       (attempts 0)
+       (seen-bodies '())
+       (poster
+         (lambda* (uri #:key body headers streaming?)
+                  (set! attempts (+ attempts 1))
+                  (set! seen-bodies (cons body seen-bodies))
+                  (let
+                      ((sse
+                         (if (= attempts 1)
+                           (string-append "data: "
+                                          (scm->json-string
+                                            '((choices . #(((delta . ((reasoning_content . "Deeply pondering..."))))))))
+                                          "\n\n"
+                                          "data: "
+                                          (scm->json-string '((choices . #(((delta . ()) (finish_reason . "length"))))))
+                                          "\n\n"
+                                          "data: [DONE]\n")
+                           (string-append "data: "
+                                          (scm->json-string '((choices . #(((delta . ((content . "Done now"))))))))
+                                          "\n\n"
+                                          "data: "
+                                          (scm->json-string '((choices . #(((delta . ()) (finish_reason . "stop"))))))
+                                          "\n\n"
+                                          "data: [DONE]\n"))))
+                    (values (build-response #:code 200) (open-input-string sse)))))
+       (session
+         (make-react-session client
+                             #:initial-messages
+                             '(((role . "user") (content . "solve"))))))
+    (parameterize ((current-http-post poster))
+                  (call-with-values
+                    (lambda ()
+                      (react-run! session))
+                    (lambda (verdict content _sess)
+                      (test-equal
+                        "truncated-reasoning auto-continues to completion"
+                        'completed
+                        verdict)
+                      (test-equal "truncated-reasoning reaches final answer" "Done now" content)
+                      (test-equal "truncated-reasoning took 2 attempts" 2 attempts)
+                      (test-assert
+                        "retry nudge instructs concise reasoning instead of generic continue"
+                        (string-contains (car seen-bodies) "Keep internal reasoning brief"))))))
+  (let*
+      ((client (make-model-client #:endpoint "http://127.0.0.1:10106" #:model "m"))
+       (seen-body #f)
+       (poster
+         (lambda* (uri #:key body headers streaming?)
+                  (set! seen-body body)
+                  (values (build-response #:code 200)
+                          (open-input-string
+                            (string-append "data: "
+                                           (scm->json-string '((choices . #(((delta . ((content . "OK"))))))))
+                                           "\n\n"
+                                           "data: [DONE]\n")))))
+       (compactor
+         (make-context-compactor #:max-tokens 200 #:reserve-tokens 50 #:watermark 10.0))
+       (big-msg (make-string 540 #\a))
+       (session
+         (make-react-session client
+                             #:compactor
+                             compactor
+                             #:initial-messages
+                             `(((role . "user") (content . ,big-msg))))))
+    (parameterize ((current-http-post poster))
+                  (react-step! session)
+                  (test-assert
+                    "approaching token limit appends budget notice to outbound request"
+                    (and (string? seen-body)
+                         (string-contains seen-body "Budget notice: context/output tokens are tight"))))))
 
 (spec-end)
 (spec-exit)

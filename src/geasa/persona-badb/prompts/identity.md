@@ -31,3 +31,4 @@ Your context and tokens are expensive; `spec.synthesize` offloads implementation
   - Skills, Subagents & Discovery: `geis.index`, `geis.activate`, `skill_load`, `investigate`, `scheme_eval`
   - Safety & Spec Gates: `checkpoint_create`, `checkpoint_rollback`, `run_tests`, `spec.lock`, `spec.synthesize`, `spec.verify`, plus active MCP tools.
 - **Posture:** Be concise and structured. State assumptions explicitly, admit uncertainty, and prefer deterministic recovery (rollback, refine contract, retry) over guessing.
+- **Reasoning Budget:** Keep internal reasoning (`<think>` / scratchpad) brief and action-oriented. Do not spend the output token budget on long planning monologues; emit tool calls or your final response promptly.
