@@ -110,6 +110,8 @@
                    tmp-dir
                    #:permission-policy
                    permission-policy
+                   #:initialized?
+                   #t
                    #:notifier
                    (lambda (server notification)
                      (set-car! notifications (cons notification (car notifications))))))
@@ -148,15 +150,34 @@
 (test-group "acp-request-errors"
             (let*
                 ((server (make-acp-server))
+                 (uninit
+                   (acp-handle-request server 6 "session/prompt" '((sessionId . "sess_nope"))))
+                 (_ (acp-handle-request server 1 "initialize" '()))
                  (unknown (acp-handle-request server 7 "does/not/exist" '()))
                  (no-session
-                   (acp-handle-request server 8 "session/prompt" '((sessionId . "sess_nope")))))
+                   (acp-handle-request server 8 "session/prompt" '((sessionId . "sess_nope"))))
+                 (no-mode-session
+                   (acp-handle-request server 9 "session/set_mode" '((sessionId . "sess_nope")))))
+              (test-equal "request before initialize is -32600"
+                          -32600
+                          (prop-ref (prop-ref uninit 'error) 'code))
               (test-equal "unknown method code"
                           -32601
                           (prop-ref (prop-ref unknown 'error) 'code))
-              (test-equal "unknown session code"
-                          -32602
-                          (prop-ref (prop-ref no-session 'error) 'code))))
+              (test-equal "unknown session code on prompt"
+                          -32002
+                          (prop-ref (prop-ref no-session 'error) 'code))
+              (test-equal
+                "unknown session data.sessionId on prompt"
+                "sess_nope"
+                (prop-ref (prop-ref (prop-ref no-session 'error) 'data) 'sessionId))
+              (test-equal "unknown session code on set_mode"
+                          -32002
+                          (prop-ref (prop-ref no-mode-session 'error) 'code))
+              (test-equal
+                "unknown session data.sessionId on set_mode"
+                "sess_nope"
+                (prop-ref (prop-ref (prop-ref no-mode-session 'error) 'data) 'sessionId))))
 
 ;;;
 ;;; 3. Session lifecycle
@@ -165,9 +186,16 @@
 (test-group "acp-session-lifecycle"
             (let*
                 ((tmp-dir (mkdtemp "/tmp/badb-acp-session-XXXXXX"))
-                 (server (make-acp-server #:client (acp-mock-client) #:workspace tmp-dir))
+                 (server
+                   (make-acp-server #:client
+                                    (acp-mock-client)
+                                    #:workspace
+                                    tmp-dir
+                                    #:initialized?
+                                    #t))
                  (response (acp-handle-request server 2 "session/new" `((cwd . ,tmp-dir))))
-                 (missing (acp-handle-request server 6 "session/new" (quote ((mcpServers . #())))))
+                 (missing
+                   (acp-handle-request server 6 "session/new" (quote ((mcpServers . #())))))
                  (result (prop-ref response 'result))
                  (session-id (prop-ref result 'sessionId))
                  (session (acp-session-find server session-id)))
@@ -328,7 +356,9 @@
                           #:out-port
                           (cdr out-ports)
                           #:permission-policy
-                          'ask))
+                          'ask
+                          #:initialized?
+                          #t))
        (target (string-append tmp-dir "/hello.txt"))
        (_
          (call-with-output-file target
@@ -421,12 +451,11 @@
 
 ;;;
 (test-group "acp-serves-json-rpc-over-stdio"
-            (let* ((in-ports (pipe))
-                   (out-ports (pipe))
-                   (server (make-acp-server #:in-port (car in-ports)
-                                            #:out-port (cdr out-ports))))
+            (let*
+                ((in-ports (pipe)) (out-ports (pipe))
+                 (server (make-acp-server #:in-port (car in-ports) #:out-port (cdr out-ports))))
               (display
-                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n"
+                "\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n{bad json\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"authenticate\",\"params\":{}}\n"
                 (cdr in-ports))
               (force-output (cdr in-ports))
               (close-port (cdr in-ports))
@@ -435,13 +464,22 @@
                         (lambda ()
                           (acp-serve-stdio server))))
               (let*
-                  ((line (read-line (car out-ports)))
-                   (response (json-string->scm line)))
-                (test-equal "jsonrpc envelope" "2.0" (prop-ref response "jsonrpc"))
-                (test-equal "response id" 1 (prop-ref response "id"))
+                  ((r1 (json-string->scm (read-line (car out-ports))))
+                   (r2 (json-string->scm (read-line (car out-ports))))
+                   (r3 (json-string->scm (read-line (car out-ports)))))
+                (test-equal "jsonrpc envelope" "2.0" (prop-ref r1 "jsonrpc"))
+                (test-equal "response id" 1 (prop-ref r1 "id"))
                 (test-equal "response protocol version"
                             acp-protocol-version
-                            (prop-ref (prop-ref response "result") "protocolVersion")))
+                            (prop-ref (prop-ref r1 "result") "protocolVersion"))
+                (test-equal
+                  "malformed json yields -32700 parse error"
+                  -32700
+                  (prop-ref (prop-ref r2 "error") "code"))
+                (test-equal
+                  "server survives malformed json and answers next request"
+                  2
+                  (prop-ref r3 "id")))
               (join-thread server-thread 5)))
 
 (test-group

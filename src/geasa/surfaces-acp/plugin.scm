@@ -151,9 +151,20 @@
 ;;; Records
 ;;;
 (define-record-type <acp-server>
-                    (%make-acp-server sessions notifier in-port out-port lock pending cv
-                                      next-session-id next-client-id client workspace
-                                      permission-policy client-capabilities)
+                    (%make-acp-server sessions
+                                      notifier
+                                      in-port
+                                      out-port
+                                      lock
+                                      pending
+                                      cv
+                                      next-session-id
+                                      next-client-id
+                                      client
+                                      workspace
+                                      permission-policy
+                                      client-capabilities
+                                      initialized?)
                     acp-server?
                     (sessions acp-server-sessions)
                     (notifier acp-server-notifier set-acp-server-notifier!)
@@ -167,7 +178,10 @@
                     (client acp-server-client)
                     (workspace acp-server-workspace)
                     (permission-policy acp-server-permission-policy)
-                    (client-capabilities acp-server-client-capabilities set-acp-server-client-capabilities!))
+                    (client-capabilities
+                      acp-server-client-capabilities
+                      set-acp-server-client-capabilities!)
+                    (initialized? acp-server-initialized? set-acp-server-initialized?!))
 
 (define-record-type <acp-session>
                     (%make-acp-session id cwd client reg react steering cancel? streamed?)
@@ -192,9 +206,15 @@
         "Build a JSON-RPC 2.0 response frame carrying RESULT for request ID."
         `((jsonrpc . "2.0") (id . ,id) (result . ,result)))
 
-(define (acp-error-frame id code message)
-        "Build a JSON-RPC 2.0 error response frame for request ID."
-        `((jsonrpc . "2.0") (id . ,id) (error . ((code . ,code) (message . ,message)))))
+(define*
+  (acp-error-frame id code message #:optional data)
+  "Build a JSON-RPC 2.0 error response frame for request ID."
+  `((jsonrpc . "2.0") (id . ,id)
+    (error .
+           ((code . ,code) (message . ,message)
+            ,@(if data
+                `((data . ,data))
+                '())))))
 
 (define (acp-write-frame! server frame)
         "Write FRAME to the server output port as one JSON line. Never raises."
@@ -315,33 +335,38 @@ BLOCKS is a list or vector of content blocks, each with a text or content field.
 ;;;
 ;;; Server construction
 ;;;
-(define* (make-acp-server #:key
-                          (in-port (current-input-port))
-                          (out-port (current-output-port))
-                          (client #f)
-                          (workspace (getcwd))
-                          (permission-policy 'allow)
-                          (notifier #f)
-                          (client-capabilities '()))
-         "Create an ACP server bound to IN-PORT and OUT-PORT.
+(define*
+  (make-acp-server #:key
+                   (in-port (current-input-port))
+                   (out-port (current-output-port))
+                   (client #f)
+                   (workspace (getcwd))
+                   (permission-policy 'allow)
+                   (notifier #f)
+                   (client-capabilities '())
+                   (initialized? #f))
+  "Create an ACP server bound to IN-PORT and OUT-PORT.
 CLIENT is the model client used by new sessions, PERMISSION-POLICY is 'allow
 or 'ask, and NOTIFIER receives every session/update notification."
-         (let* ((server (%make-acp-server (make-hash-table 31)
-                                          notifier
-                                          in-port
-                                          out-port
-                                          (make-mutex)
-                                          (make-hash-table 31)
-                                          (make-condition-variable)
-                                          0
-                                          0
-                                          client
-                                          workspace
-                                          permission-policy
-                                          client-capabilities)))
-           (unless (procedure? notifier)
-             (set-acp-server-notifier! server acp-default-notifier))
-           server))
+  (let*
+      ((server
+         (%make-acp-server (make-hash-table 31)
+                           notifier
+                           in-port
+                           out-port
+                           (make-mutex)
+                           (make-hash-table 31)
+                           (make-condition-variable)
+                           0
+                           0
+                           client
+                           workspace
+                           permission-policy
+                           client-capabilities
+                           initialized?)))
+    (unless (procedure? notifier)
+      (set-acp-server-notifier! server acp-default-notifier))
+    server))
 
 (define (acp-session-find server session-id)
         "Return the ACP session named SESSION-ID, or #f when there is none."
@@ -762,6 +787,7 @@ A missing or unanswered request denies the call: the gate fails closed."
 ;;;
 (define (acp-initialize-result server params)
         "Build the initialize result, recording the client's capabilities."
+        (set-acp-server-initialized?! server #t)
         (set-acp-server-client-capabilities! server
                                              (or (prop-ref params "clientCapabilities") '()))
         `((protocolVersion . ,acp-protocol-version)
@@ -812,17 +838,23 @@ A missing or unanswered request denies the call: the gate fails closed."
                 (acp-error-frame id -32603 "could not create a session for this workspace")))
             (acp-error-frame id -32602 "session/new requires a non-empty cwd string"))))
 
+(define (acp-unknown-session-frame id session-id)
+        "Build a JSON-RPC -32002 error frame for an unknown SESSION-ID."
+        (acp-error-frame id
+                         -32002
+                         (format #f "unknown session: ~a" session-id)
+                         (and (string? session-id) `((sessionId . ,session-id)))))
+
 (define (acp-prompt-frame server id params)
         "Build the session/prompt response frame for request ID."
-        (let
-            ((session (acp-session-find server (prop-ref params "sessionId"))))
+        (let*
+            ((session-id (prop-ref params "sessionId"))
+             (session (acp-session-find server session-id)))
           (if session
             (acp-result-frame id
                               `((stopReason .
                                             ,(acp-run-prompt server session (or (prop-ref params "prompt") '())))))
-            (acp-error-frame id
-                             -32602
-                             (format #f "unknown session: ~a" (prop-ref params "sessionId"))))))
+            (acp-unknown-session-frame id session-id))))
 
 (define (acp-set-mode-frame server id params)
         "Build the session/set_mode response frame for request ID."
@@ -835,7 +867,7 @@ A missing or unanswered request denies the call: the gate fails closed."
               (if (string=? mode "default")
                 (acp-result-frame id '())
                 (acp-error-frame id -32602 (format #f "unknown mode: ~a" mode))))
-            (acp-error-frame id -32602 (format #f "unknown session: ~a" session-id)))))
+            (acp-unknown-session-frame id session-id))))
 
 (define
   (acp-steer-session! server session message)
@@ -849,33 +881,29 @@ A missing or unanswered request denies the call: the gate fails closed."
 
 (define (acp-cancel-frame server id params)
         "Build the session/cancel response frame for request ID."
-        (let* ((session-id (prop-ref params "sessionId"))
-               (session (acp-session-find server session-id)))
+        (let*
+            ((session-id (prop-ref params "sessionId"))
+             (session (acp-session-find server session-id)))
           (if session
-            (begin
-              (acp-cancel-session! server session)
-              (acp-result-frame id '()))
-            (acp-error-frame id -32602 (format #f "unknown session: ~a" session-id)))))
+            (begin (acp-cancel-session! server session) (acp-result-frame id '()))
+            (acp-unknown-session-frame id session-id))))
 
-(define (acp-handle-request server id method params)
-        "Handle a client request METHOD; return the JSON-RPC response frame."
-        (cond
-          ((string=? method "initialize")
-            (acp-result-frame id (acp-initialize-result server params)))
-          ((string=? method "authenticate")
-            (acp-result-frame id '()))
-          ((string=? method "session/new")
-            (acp-new-session-frame server id params))
-          ((string=? method "session/prompt")
-            (acp-prompt-frame server id params))
-          ((string=? method "session/set_mode")
-            (acp-set-mode-frame server id params))
-          ((string=? method "session/cancel")
-            (acp-cancel-frame server id params))
-          ((string=? method "session/load")
-            (acp-error-frame id -32601 "session/load is not supported by this agent"))
-          (else
-            (acp-error-frame id -32601 (format #f "unknown method: ~a" method)))))
+(define
+  (acp-handle-request server id method params)
+  "Handle a client request METHOD; return the JSON-RPC response frame."
+  (cond
+    ((string=? method "initialize")
+      (acp-result-frame id (acp-initialize-result server params)))
+    ((not (acp-server-initialized? server))
+      (acp-error-frame id -32600 "server not initialized; call initialize first"))
+    ((string=? method "authenticate") (acp-result-frame id '()))
+    ((string=? method "session/new") (acp-new-session-frame server id params))
+    ((string=? method "session/prompt") (acp-prompt-frame server id params))
+    ((string=? method "session/set_mode") (acp-set-mode-frame server id params))
+    ((string=? method "session/cancel") (acp-cancel-frame server id params))
+    ((string=? method "session/load")
+      (acp-error-frame id -32601 "session/load is not supported by this agent"))
+    (else (acp-error-frame id -32601 (format #f "unknown method: ~a" method)))))
 
 (define
   (acp-handle-notification server method params)
@@ -918,22 +946,26 @@ A missing or unanswered request denies the call: the gate fails closed."
             (acp-write-frame! server response))))
 
 (define (acp-read-message in)
-        "Read and decode the next JSON-RPC message from IN; #f at end of input."
-        (let
-            ((line
-               (catch #t
-                 (lambda ()
-                   (read-line in))
-                 (lambda _
-                   #f))))
-          (and line
-               (not (eof-object? line))
-               (not (string-null? (string-trim-both line)))
-               (catch #t
-                 (lambda ()
-                   (json-string->scm (string-trim-both line)))
-                 (lambda _
-                   #f)))))
+        "Read and decode the next JSON-RPC message from IN; #f at end of input,
+or 'parse-error on malformed JSON."
+        (let loop
+          ()
+          (let
+              ((line
+                 (catch #t
+                   (lambda ()
+                     (read-line in))
+                   (lambda _
+                     #f))))
+            (cond
+              ((or (not line) (eof-object? line)) #f)
+              ((string-null? (string-trim-both line)) (loop))
+              (else
+                (catch #t
+                  (lambda ()
+                    (json-string->scm (string-trim-both line)))
+                  (lambda _
+                    'parse-error)))))))
 
 (define (acp-serve-incoming! server message)
         "Route MESSAGE: client responses wake the waiting agent, prompts run in
@@ -956,9 +988,12 @@ answering session/cancel while a turn is in flight."
           (let loop
             ()
             (let ((message (acp-read-message in)))
-              (if message
-                (begin (acp-serve-incoming! server message) (loop))
-                #t)))))
+              (cond
+                ((not message) #t)
+                ((eq? message 'parse-error)
+                  (acp-write-frame! server (acp-error-frame 'null -32700 "parse error"))
+                  (loop))
+                (else (acp-serve-incoming! server message) (loop)))))))
 
 ;;;
 ;;; Entry point

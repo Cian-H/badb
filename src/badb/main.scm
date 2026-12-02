@@ -619,6 +619,7 @@
                           "badb acp listening on tcp://~a:~a~%"
                           host
                           (remote-superagent-port sup))
+                  (force-output (current-error-port))
                   (remote-superagent-wait sup)))
               ((and listen-addr (string-prefix? "unix://" listen-addr))
                 (let*
@@ -637,6 +638,7 @@
                   (format (current-error-port)
                           "badb acp listening on unix://~a~%"
                           (remote-superagent-socket-path sup))
+                  (force-output (current-error-port))
                   (remote-superagent-wait sup)))
               (listen-addr
                 (format (current-error-port)
