@@ -211,5 +211,42 @@
               "returns #f when neither push-modal! nor overlay-stack is present"
               (not (overlay-push-child-modal! '() (make-overlay #:kind 'child)))))
 
+(test-group "modal-shift-tab-reverse-cycling"
+            (let*
+                ((tabs '((first . "First") (second . "Second") (third . "Third")))
+                 (changed '())
+                 (ov
+                   (make-modal-overlay #:title
+                                       "Tab Cycle Test"
+                                       #:tabs
+                                       tabs
+                                       #:active-tab
+                                       'first
+                                       #:on-tab-change
+                                       (lambda (_ov st tab-id)
+                                         (set! changed (cons tab-id changed))
+                                         st)))
+                 (ctx '((key-tab . 9) (key-btab . 353))))
+              ((overlay-on-key ov) ov 9 ctx)
+              (test-equal "tab cycles forward first -> second" 'second (modal-active-tab ov))
+              ((overlay-on-key ov) ov 353 ctx)
+              (test-equal
+                "shift-tab (353) cycles backward second -> first"
+                'first
+                (modal-active-tab ov))
+              ((overlay-on-key ov) ov 353 ctx)
+              (test-equal
+                "shift-tab wraps backward first -> third"
+                'third
+                (modal-active-tab ov))
+              ((overlay-on-key ov) ov 9 (cons '(shift? . #t) ctx))
+              (test-equal
+                "shift? + tab cycles backward third -> second"
+                'second
+                (modal-active-tab ov))
+              (test-equal "on-tab-change fired for each cycle"
+                          '(second third first second)
+                          changed)))
+
 (spec-end)
 (spec-exit)

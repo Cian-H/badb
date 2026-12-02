@@ -369,7 +369,11 @@ WIDTH and HEIGHT may be integers or fractions in (0, 1]. ANCHOR may be 'center,
 
 (define (key-matches? spec ch key-ctx)
         (cond
-          ((list? spec) (any (lambda (s) (key-matches? s ch key-ctx)) spec))
+          ((list? spec)
+            (any
+              (lambda (s)
+                (key-matches? s ch key-ctx))
+              spec))
           ((char? spec) (eqv? ch (char->integer spec)))
           ((integer? spec) (eqv? ch spec))
           ((symbol? spec)
@@ -378,13 +382,18 @@ WIDTH and HEIGHT may be integers or fractions in (0, 1]. ANCHOR may be 'center,
               ((down) (eqv? ch (assq-ref key-ctx 'key-down)))
               ((left) (eqv? ch (assq-ref key-ctx 'key-left)))
               ((right) (eqv? ch (assq-ref key-ctx 'key-right)))
-              ((backspace) (or (eqv? ch (assq-ref key-ctx 'key-backspace))
-                               (eqv? ch 8)
-                               (eqv? ch 127)))
-              ((enter) (or (eqv? ch (assq-ref key-ctx 'key-enter))
-                           (eqv? ch 10)
-                           (eqv? ch 13)))
-              ((tab) (or (eqv? ch (assq-ref key-ctx 'key-tab)) (eqv? ch 9)))
+              ((backspace)
+                (or (eqv? ch (assq-ref key-ctx 'key-backspace)) (eqv? ch 8) (eqv? ch 127)))
+              ((enter) (or (eqv? ch (assq-ref key-ctx 'key-enter)) (eqv? ch 10) (eqv? ch 13)))
+              ((tab)
+                (and (not (assq-ref key-ctx 'shift?))
+                     (or (eqv? ch (assq-ref key-ctx 'key-tab)) (eqv? ch 9))))
+              ((shift-tab)
+                (or
+                  (eqv? ch (or (assq-ref key-ctx 'key-btab) 353))
+                  (eqv? ch 353)
+                  (and (assq-ref key-ctx 'shift?)
+                       (or (eqv? ch (assq-ref key-ctx 'key-tab)) (eqv? ch 9)))))
               ((esc) (eqv? ch 27))
               (else #f)))
           (else #f)))
@@ -500,122 +509,168 @@ WIDTH and HEIGHT may be integers or fractions in (0, 1]. ANCHOR may be 'center,
        (children (append top-children spacer footer-w)))
     (box-widget (vstack-widget children) #:title (resolve-value title ustate))))
 
-(define* (make-modal-overlay #:key
-                             (title "Modal")
-                             (tabs #f)
-                             (active-tab #f)
-                             (state #f)
-                             (anchor 'center)
-                             (width 0.8)
-                             (height 0.75)
-                             (body-renderer #f)
-                             (detail-renderer #f)
-                             (show-detail? #f)
-                             (key-bindings '())
-                             (footer-hints '())
-                             (extension-slots '())
-                             (filterable? #f)
-                             (filter-key-fn #f)
-                             (filter-placeholder "Type to filter...")
-                             (on-tab-change #f)
-                             (on-close #f)
-                             (on-unhandled-key #f))
-         "Create a modular modal <overlay> built over surfaces-widgets."
-         (let* ((init-tab (or active-tab (and (pair? tabs) (caar tabs))))
-                (init-slots (if filter-key-fn
-                              (cons (cons 'filter-key-fn filter-key-fn) extension-slots)
-                              extension-slots))
-                (init-filter (and filterable? (make-filter-state #:placeholder filter-placeholder)))
-                (ms (%make-modal-state state init-tab (and show-detail? #t) init-slots #f init-filter)))
-           (make-overlay
-             #:kind 'modal
-             #:data ms
-             #:render
-             (lambda (ov draw-ctx maxy maxx anchor-y)
-               (let* ((rect (compute-modal-rect maxy maxx
-                                                #:anchor anchor
-                                                #:width width
-                                                #:height height
-                                                #:anchor-y anchor-y))
-                      (_ (set-modal-state-last-rect! ms rect))
-                      (w (build-modal-widget ov ms rect title tabs body-renderer detail-renderer footer-hints))
-                      (ops (widget-render-rect w rect))
-                      (draw-ops! (assq-ref draw-ctx 'draw-ops!))
-                      (register-click! (assq-ref draw-ctx 'register-click!)))
-                 (when draw-ops!
-                   (draw-ops! ops rect))
-                 (when register-click!
-                   (let ((y0 (rect-y rect))
-                         (y1 (+ (rect-y rect) (rect-height rect))))
-                     (let loop ((y y0))
-                               (when (< y y1)
-                                 (register-click! y (cons 'modal-row (- y y0)))
-                                 (loop (+ y 1))))))
-                 #t))
-             #:on-key
-             (lambda (ov ch key-ctx)
-               (let ((on-close! (assq-ref key-ctx 'on-close!))
-                     (fs (modal-state-filter ms)))
-                 (cond
-                   ((and filterable? fs (filter-state-active? fs)
-                         (filter-handle-key fs ch #:key-ctx key-ctx))
-                     => (lambda (next-fs)
-                          (set-modal-state-filter! ms next-fs)
-                          'handled))
-                   ((and filterable? fs (not (filter-state-active? fs))
-                         (key-matches? #\/ ch key-ctx))
-                     (set-modal-state-filter!
-                       ms
-                       (make-filter-state #:query (filter-state-query fs)
-                                          #:active? #t
-                                          #:placeholder filter-placeholder))
-                     'handled)
-                   ((and filterable? fs (not (filter-state-active? fs))
-                         (not (string-null? (filter-state-query fs)))
-                         (key-matches? 'esc ch key-ctx))
-                     (set-modal-state-filter!
-                       ms
-                       (make-filter-state #:query "" #:active? #f #:placeholder filter-placeholder))
-                     'handled)
-                   (else
-                     (let loop ((bindings key-bindings))
-                               (cond
-                                 ((null? bindings)
-                                   (cond
-                                     ((key-matches? 'esc ch key-ctx)
-                                       (when on-close (on-close ov (modal-state-user ms)))
-                                       (when on-close! (on-close!))
-                                       'close)
-                                     ((and (pair? tabs) (key-matches? 'tab ch key-ctx))
-                                       (let* ((ids (map car tabs))
-                                              (cur (modal-state-active-tab ms))
-                                              (tail (memq cur ids))
-                                              (next-id (if (and tail (pair? (cdr tail)))
-                                                         (cadr tail)
-                                                         (car ids))))
-                                         (set-modal-state-active-tab! ms next-id)
-                                         (when on-tab-change
-                                           (set-modal-state-user! ms (on-tab-change ov (modal-state-user ms) next-id)))
-                                         'handled))
-                                     ((procedure? on-unhandled-key)
-                                       (let ((res (on-unhandled-key ov (modal-state-user ms) ch key-ctx)))
-                                         (when (eq? res 'close)
-                                           (when on-close (on-close ov (modal-state-user ms)))
-                                           (when on-close! (on-close!)))
-                                         (or res 'pass)))
-                                     (else 'pass)))
-                                 ((key-matches? (caar bindings) ch key-ctx)
-                                   (let ((res ((cdar bindings) ov (modal-state-user ms) key-ctx)))
-                                     (when (eq? res 'close)
-                                       (when on-close (on-close ov (modal-state-user ms)))
-                                       (when on-close! (on-close!)))
-                                     (or res 'handled)))
-                                 (else (loop (cdr bindings)))))))))
-             #:on-click
-             (lambda (ov target _click-ctx)
-               (if (and (pair? target) (eq? (car target) 'modal-row))
-                 #t
-                 #f)))))
+(define*
+  (make-modal-overlay #:key
+                      (title "Modal")
+                      (tabs #f)
+                      (active-tab #f)
+                      (state #f)
+                      (anchor 'center)
+                      (width 0.8)
+                      (height 0.75)
+                      (body-renderer #f)
+                      (detail-renderer #f)
+                      (show-detail? #f)
+                      (key-bindings '())
+                      (footer-hints '())
+                      (extension-slots '())
+                      (filterable? #f)
+                      (filter-key-fn #f)
+                      (filter-placeholder "Type to filter...")
+                      (on-tab-change #f)
+                      (on-close #f)
+                      (on-unhandled-key #f))
+  "Create a modular modal <overlay> built over surfaces-widgets."
+  (let*
+      ((init-tab (or active-tab (and (pair? tabs) (caar tabs))))
+       (init-slots
+         (if filter-key-fn
+           (cons (cons 'filter-key-fn filter-key-fn) extension-slots)
+           extension-slots))
+       (init-filter
+         (and filterable? (make-filter-state #:placeholder filter-placeholder)))
+       (ms
+         (%make-modal-state state
+                            init-tab
+                            (and show-detail? #t)
+                            init-slots
+                            #f
+                            init-filter)))
+    (make-overlay #:kind
+                  'modal
+                  #:data
+                  ms
+                  #:render
+                  (lambda (ov draw-ctx maxy maxx anchor-y)
+                    (let*
+                        ((rect
+                           (compute-modal-rect maxy
+                                               maxx
+                                               #:anchor
+                                               anchor
+                                               #:width
+                                               width
+                                               #:height
+                                               height
+                                               #:anchor-y
+                                               anchor-y))
+                         (_ (set-modal-state-last-rect! ms rect))
+                         (w
+                           (build-modal-widget ov
+                                               ms
+                                               rect
+                                               title
+                                               tabs
+                                               body-renderer
+                                               detail-renderer
+                                               footer-hints))
+                         (ops (widget-render-rect w rect))
+                         (draw-ops! (assq-ref draw-ctx 'draw-ops!))
+                         (register-click! (assq-ref draw-ctx 'register-click!)))
+                      (when draw-ops! (draw-ops! ops rect))
+                      (when register-click!
+                        (let
+                            ((y0 (rect-y rect)) (y1 (+ (rect-y rect) (rect-height rect))))
+                          (let loop
+                            ((y y0))
+                            (when (< y y1)
+                              (register-click! y (cons 'modal-row (- y y0)))
+                              (loop (+ y 1))))))
+                      #t))
+                  #:on-key
+                  (lambda (ov ch key-ctx)
+                    (let
+                        ((on-close! (assq-ref key-ctx 'on-close!)) (fs (modal-state-filter ms)))
+                      (cond
+                        ((and filterable?
+                              fs
+                              (filter-state-active? fs)
+                              (filter-handle-key fs ch #:key-ctx key-ctx))
+                          =>
+                          (lambda (next-fs)
+                            (set-modal-state-filter! ms next-fs)
+                            'handled))
+                        ((and filterable?
+                              fs
+                              (not (filter-state-active? fs))
+                              (key-matches? #\/ ch key-ctx))
+                          (set-modal-state-filter! ms
+                                                   (make-filter-state #:query
+                                                                      (filter-state-query fs)
+                                                                      #:active?
+                                                                      #t
+                                                                      #:placeholder
+                                                                      filter-placeholder))
+                          'handled)
+                        ((and filterable?
+                              fs
+                              (not (filter-state-active? fs))
+                              (not (string-null? (filter-state-query fs)))
+                              (key-matches? 'esc ch key-ctx))
+                          (set-modal-state-filter! ms
+                                                   (make-filter-state #:query "" #:active? #f #:placeholder filter-placeholder))
+                          'handled)
+                        (else
+                          (let loop
+                            ((bindings key-bindings))
+                            (cond
+                              ((null? bindings)
+                                (cond
+                                  ((key-matches? 'esc ch key-ctx)
+                                    (when on-close (on-close ov (modal-state-user ms)))
+                                    (when on-close! (on-close!))
+                                    'close)
+                                  ((and (pair? tabs)
+                                        (or (key-matches? 'tab ch key-ctx) (key-matches? 'shift-tab ch key-ctx)))
+                                    (let*
+                                        ((reverse? (key-matches? 'shift-tab ch key-ctx))
+                                         (ids (map car tabs))
+                                         (ordered
+                                           (if reverse?
+                                             (reverse ids)
+                                             ids))
+                                         (cur (modal-state-active-tab ms))
+                                         (tail (memq cur ordered))
+                                         (next-id
+                                           (if (and tail (pair? (cdr tail)))
+                                             (cadr tail)
+                                             (car ordered))))
+                                      (set-modal-state-active-tab! ms next-id)
+                                      (when on-tab-change
+                                        (set-modal-state-user! ms (on-tab-change ov (modal-state-user ms) next-id)))
+                                      'handled))
+                                  ((procedure? on-unhandled-key)
+                                    (let
+                                        ((res (on-unhandled-key ov (modal-state-user ms) ch key-ctx)))
+                                      (when (eq? res 'close)
+                                        (when on-close (on-close ov (modal-state-user ms)))
+                                        (when on-close! (on-close!)))
+                                      (or res 'pass)))
+                                  (else 'pass)))
+                              ((key-matches? (caar bindings) ch key-ctx)
+                                (let
+                                    ((res ((cdar bindings) ov (modal-state-user ms) key-ctx)))
+                                  (when (eq? res 'close)
+                                    (when on-close (on-close ov (modal-state-user ms)))
+                                    (when on-close! (on-close!)))
+                                  (or res 'handled)))
+                              (else (loop (cdr bindings)))))))))
+                  #:on-click
+                  (lambda (ov target _click-ctx)
+                    (if
+                        (and (pair? target) (eq? (car target) 'modal-row))
+                      #t
+                      #f)))))
 
 ;;;
 ;;; Layered Overlay Stack (<overlay-stack>)

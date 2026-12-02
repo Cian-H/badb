@@ -89,6 +89,8 @@
             (key-left . ,(nref 'KEY_LEFT))
             (key-right . ,(nref 'KEY_RIGHT))
             (key-tab . 9)
+            (key-btab . ,(or (false-if-exception (nref 'KEY_BTAB)) 353))
+            (shift? . ,(nc-shift-held?))
             (key-backspace . ,(nref 'KEY_BACKSPACE))
             (key-enter . ,(nref 'KEY_ENTER))
             (on-select! .

@@ -218,6 +218,7 @@
                             ;; Core state helpers
                             tui-msgsel-scroll-pending?
                             set-tui-msgsel-scroll-pending!
+                            nc-shift-held?
                             tui-agent-running?
                             tui-active-menu
                             tui-set-active-menu!
@@ -583,6 +584,26 @@
 (define (set-tui-msgsel-scroll-pending! st val)
         "Set whether selection navigation should scroll the selected message into view on the next render."
         (hashq-set! %tui-msgsel-scroll-pending st (and val #t)))
+
+(define*
+  (nc-shift-held? #:optional
+                  (ncinput
+                    (let
+                        ((m (false-if-exception (resolve-module '(notcurses compat curses) #f))))
+                      (and m (false-if-exception (module-ref m '%ncinput)))))
+                  (get-mods
+                    (let
+                        ((m (false-if-exception (resolve-module '(notcurses structs) #f))))
+                      (and m (false-if-exception (module-ref m 'ncinput-modifiers)))))
+                  (mod-shift
+                    (let
+                        ((m (false-if-exception (resolve-module '(notcurses constants) #f))))
+                      (and m (false-if-exception (module-ref m 'NCKEY_MOD_SHIFT))))))
+  "Return #t when NCINPUT reports the Shift modifier bit MOD-SHIFT."
+  (and ncinput
+       get-mods
+       mod-shift
+       (not (zero? (logand (get-mods ncinput) mod-shift)))))
 
 (define (tui-agent-running? st)
         "Return #t when the background agent thread in ST is active."
