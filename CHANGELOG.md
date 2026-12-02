@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.02.25] - 2026-12-02
+## [2026.12.02.26] - 2026-12-02
 
 ### Bug Fixes
 
@@ -123,6 +123,7 @@ All notable changes to `badb` will be documented in this file.
 - *(surfaces-acp)* Fix(surfaces-acp): harden ACP framing, error codes, and specs
 - *(agents-tool)* Separate persona, agent, and agentic-tool abstractions
 - *(surfaces-config-modal)* Add Agents, Personas, Agentic Tools tabs and surfaces-crud
+- *(agents-tool)* Support external non-badb agents and disable geis
 
 ### Miscellaneous Tasks
 
