@@ -181,5 +181,42 @@
                 (test-equal "ctx_index is deferred (_badb_defer #t)"
                             #t (assoc-ref index-meta '_badb_defer)))))
 
+(test-group
+  "multi-query-ctx-search-deduplication"
+  (let ((idx (make-bm25-index)))
+    ;; Chunk 1 (L1-L35): matches both "alpha" and "beta" strongly
+    (bm25-add-chunk! idx
+                     "src.scm"
+                     "header"
+                     1
+                     35
+                     (string-append "alpha alpha alpha beta beta " (make-string 700 #\x)))
+    ;; Chunk 2 (L31-L65): matches "beta" (and "gamma")
+    (bm25-add-chunk! idx
+                     "src.scm"
+                     "details"
+                     31
+                     65
+                     "beta unique_detail_marker gamma")
+    (let
+        ((batch-res (ctx-search-batch idx '("alpha" "beta") #:top-k 1 #:max-chars 1200)))
+      (test-assert "query 1 returns chunk 1 (L1-L35)"
+                   (string-contains batch-res "[src.scm:L1-L35"))
+      (test-assert
+        "query 2 returns distinct chunk 2 (L31-L65)"
+        (string-contains batch-res "unique_detail_marker"))
+      ;; L1-L35 should appear only once in the combined batch output
+      (let*
+          ((first-pos (string-contains batch-res "[src.scm:L1-L35"))
+           (second-pos
+             (and first-pos (string-contains batch-res "[src.scm:L1-L35" (+ first-pos 1)))))
+        (test-equal "chunk L1-L35 is not repeated across queries" #f second-pos)))
+    ;; Query whose only match was already returned in earlier query
+    (let
+        ((dup-res (ctx-search-batch idx '("alpha" "alpha") #:top-k 1)))
+      (test-assert
+        "exhausted query notes already returned chunks"
+        (string-contains dup-res "already returned in earlier queries")))))
+
 (spec-end)
 (spec-exit)

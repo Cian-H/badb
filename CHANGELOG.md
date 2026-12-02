@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.02.15] - 2026-12-02
+## [2026.12.02.16] - 2026-12-02
 
 ### Bug Fixes
 
@@ -53,6 +53,7 @@ All notable changes to `badb` will be documented in this file.
 - *(surfaces-tui)* Clean up steering bar, keymap hints, and tab title
 - *(surfaces-tui)* Visually separate thought thread from assistant response
 - *(surfaces-tui)* Restore reset-osc-tab-title and update tab-title tests
+- *(test)* Disable Nerd Font auto-detection in UI and TUI E2E tests
 
 ### CI
 

@@ -917,7 +917,40 @@
               (test-equal
                 "already-virtualized offload pointer is not offloaded again"
                 ptr-virt
-                res-ptr)))
+                res-ptr))
+            (let*
+                ((medium-content (make-string 3000 #\e))
+                 (boundary-content (make-string 8192 #\f))
+                 (over-content (make-string 8500 #\g)))
+              (for-each
+                (lambda (tool-name)
+                  (test-equal
+                    (string-append tool-name " 3KB output is not offloaded")
+                    medium-content
+                    (offload-tool-result!
+                      "/tmp/badb-react-offload-test"
+                      tool-name
+                      medium-content
+                      2000))
+                  (test-equal
+                    (string-append tool-name " 8KB boundary output is not offloaded")
+                    boundary-content
+                    (offload-tool-result!
+                      "/tmp/badb-react-offload-test"
+                      tool-name
+                      boundary-content
+                      2000)))
+                '("file_search" "investigate" "investigate_parallel" "scheme_eval"))
+              (let
+                  ((over-res
+                     (offload-tool-result!
+                       "/tmp/badb-react-offload-test"
+                       "file_search"
+                       over-content
+                       2000)))
+                (test-assert
+                  "file_search >8KB output is offloaded"
+                  (string-contains over-res "offloaded to")))))
 
 (test-group "react-recitation"
             (let*

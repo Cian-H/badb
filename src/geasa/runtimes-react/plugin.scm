@@ -755,6 +755,20 @@ repeated COUNT times within WINDOW observed calls."
 
 (define %ctx-offload-pointer-marker "[Output virtualized to ")
 
+(define %high-threshold-offload-tools
+        '("file_search" "investigate" "investigate_parallel" "scheme_eval"))
+
+(define %high-offload-threshold-chars 8192)
+
+(define
+  (effective-offload-threshold tc-name threshold)
+  "Return the effective offload threshold for TC-NAME, enforcing at least
+%high-offload-threshold-chars (8KB) for search, eval, and investigation tools."
+  (if
+      (member tc-name %high-threshold-offload-tools)
+    (max threshold %high-offload-threshold-chars)
+    threshold))
+
 (define*
   (offload-tool-result! dir tc-name content-str threshold #:key (offload-hook #f))
   "When content-str length exceeds threshold and dir is non-#f:
@@ -771,7 +785,7 @@ return content-str unchanged (fail-open). If OFFLOAD-HOOK is given, invoke
            (not (string-null? dir))
            content-str
            (string? content-str)
-           (> (string-length content-str) threshold)
+           (> (string-length content-str) (effective-offload-threshold tc-name threshold))
            (not (member tc-name %offload-exempt-tools))
            (not (string-contains content-str %ctx-virtualized-marker))
            (not (string-contains content-str %ctx-offload-pointer-marker)))
