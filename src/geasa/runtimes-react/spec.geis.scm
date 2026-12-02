@@ -891,6 +891,36 @@
                         (string-contains (or (assoc-ref m 'content) "") "[Exploration checkpoint]"))
                       (react-session-messages session)))))))
 
+(test-group "react-mutation-tool-names-ast"
+            (let*
+                ((client
+                   (make-model-client #:endpoint "http://127.0.0.1:10100" #:model "mock-model"))
+                 (make-sess
+                   (lambda ()
+                     (make-react-session client
+                                         #:messages
+                                         '(((role . "user") (content . "edit scheme")))
+                                         #:loop-detector
+                                         (make-loop-detector)))))
+              (for-each
+                (lambda (tool-name)
+                  (let ((sess (make-sess)))
+                    (detect-step-loops! sess (list `((name . "read_node") (arguments . ()))))
+                    (detect-step-loops! sess (list `((name . ,tool-name) (arguments . ()))))
+                    (detect-step-loops! sess (list `((name . "read_node") (arguments . ()))))
+                    (test-assert
+                      (format #f "~a suppresses exploration checkpoint" tool-name)
+                      (not
+                        (any
+                          (lambda (m)
+                            (string-contains (or (assoc-ref m 'content) "") "[Exploration checkpoint]"))
+                          (react-session-messages sess))))))
+                '("ast_modify" "ast_remove"
+                  "ast_relocate"
+                  "ast_rename"
+                  "ast_replace_pattern"
+                  "commit_workspace"))))
+
 (test-group "react-result-offloading"
             (let*
                 ((large-content (make-string 2500 #\a))

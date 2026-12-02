@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.02.38] - 2026-12-02
+## [2026.12.02.39] - 2026-12-02
 
 ### Bug Fixes
 
@@ -67,6 +67,7 @@ All notable changes to `badb` will be documented in this file.
 - *(surfaces-tui)* Redact provider api-keys in /debug dump-state
 - *(foundation-util)* Add contract tests for alist-dedup
 - *(surfaces-tui)* Simplify redact-api-keys and add contract tests
+- *(capabilities-context-index)* Enforce max-chars on first chunk and ctx-search-batch
 
 ### CI
 
