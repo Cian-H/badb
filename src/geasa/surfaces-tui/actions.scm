@@ -697,13 +697,39 @@ entry PAIR, or #f. Handles both dotted (api-key . \"v\") and list
         (and (pair? pair)
              (let ((k (car pair)))
                (and (or (eq? k 'api-key) (equal? k "api-key"))
-                    (let ((v (cdr pair)))
-                      (let
-                          ((val
-                             (if (and (pair? v) (null? (cdr v)))
-                               (car v)
-                               v)))
-                        (and (string? val) (not (string-null? val)) val)))))))
+                    (let*
+                        ((v (cdr pair))
+                         (val
+                           (if (and (pair? v) (null? (cdr v)))
+                             (car v)
+                             v)))
+                      (and (string? val) (not (string-null? val)) val))))))
+
+(define (collect-api-key-secrets obj)
+        "Return every non-empty api-key string value nested in alist OBJ."
+        (cond
+          ((not (pair? obj)) '())
+          (else
+            (let ((direct (api-key-entry-value (car obj))))
+              (append
+                (if direct
+                  (list direct)
+                  (collect-api-key-secrets (car obj)))
+                (collect-api-key-secrets (cdr obj)))))))
+
+(define (collect-config-secrets cfg)
+        "Return the list of secret strings configured in CFG: the top-level
+model api-key plus every provider api-key nested under options."
+        (if (badb-config? cfg)
+          (let
+              ((model-key (badb-config-model-api-key cfg)))
+            (append
+              (if
+                  (and (string? model-key) (not (string-null? model-key)))
+                (list model-key)
+                '())
+              (collect-api-key-secrets (badb-config-options cfg))))
+          '()))
 
 (define (tui-config->debug-alist cfg)
         (if (badb-config? cfg)

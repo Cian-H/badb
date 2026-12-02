@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.02.41] - 2026-12-02
+## [2026.12.02.42] - 2026-12-02
 
 ### Bug Fixes
 
@@ -139,6 +139,7 @@ All notable changes to `badb` will be documented in this file.
 - *(agents-tool)* Add default subagent inheritance and extends support in config UI
 - *(runtimes-react)* Group deferred tools with 1-line summaries in tool_search
 - *(runtimes-react)* Auto-hydrate structural-editing tools on edit_lines Scheme syntax failure
+- *(surfaces-debug)* Redact configured secrets from debug dumps
 
 ### Miscellaneous Tasks
 
