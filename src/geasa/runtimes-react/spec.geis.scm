@@ -1166,6 +1166,51 @@
                     (test-assert "grouped other summary present"
                                  (string-contains desc "- other (additional tools): custom_a")))))))
 
+(test-group
+  "react-auto-hydrate-structural-editing"
+  (let*
+      ((reg (make-registry))
+       (client
+         (make-model-client #:endpoint "http://127.0.0.1:10100" #:model "mock-model"))
+       (_
+         (registry-attach! reg
+                           "edit_lines"
+                           (lambda (_args)
+                             "Edit aborted: verification failed: (syntax-error)\nHint: For Scheme/Lisp files, prefer structural-editing tools (read_node -> ast_modify -> commit_workspace) instead of raw text edits.")))
+       (sess (make-react-session client #:reg reg #:deferred-tools? #t))
+       (deferred-tools
+         (map
+           (lambda (n)
+             `((name . ,n) (description . ,n)))
+           '("read_node" "ast_modify" "ast_lint" "commit_workspace" "git_status")))
+       (tc `((id . "call_edit") (name . "edit_lines") (arguments . "{}")))
+       (pairs
+         (execute-step-tools (list tc)
+                             reg
+                             #f
+                             #f
+                             #f
+                             #f
+                             #f
+                             #f
+                             #:session
+                             sess
+                             #:deferred-tools
+                             deferred-tools))
+       (obs (or (assoc-ref (cdar pairs) 'content) ""))
+       (active (react-session-active-tools sess)))
+    (test-assert "auto-hydrate notice appended"
+                 (string-contains obs
+                                  "[Auto-hydrated structural-editing tools for next turn: read_node, ast_modify, ast_lint, commit_workspace]"))
+    (test-assert "read_node hydrated" (and (member "read_node" active) #t))
+    (test-assert "ast_modify hydrated" (and (member "ast_modify" active) #t))
+    (test-assert "ast_lint hydrated" (and (member "ast_lint" active) #t))
+    (test-assert "commit_workspace hydrated"
+                 (and (member "commit_workspace" active) #t))
+    (test-assert
+      "unrelated deferred tool not hydrated"
+      (not (member "git_status" active)))))
+
 (test-group "react-offload-hook"
             (let* ((hook-called #f)
                    (custom-hook

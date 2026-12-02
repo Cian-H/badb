@@ -1375,6 +1375,37 @@ stderr as a warning instead of letting it abort the caller."
              (format (current-error-port)
                      "warning: ~a hook failed (~a): ~s~%" label key err-args))))
 
+(define %structural-editing-core-tools
+        '("read_node" "ast_modify" "ast_lint" "commit_workspace"))
+
+(define
+  (maybe-hydrate-structural-editing! session name res deferred-tools)
+  "When an edit tool fails on a Scheme/Lisp file with the structural-editing hint,
+auto-hydrate core structural-editing tools from DEFERRED-TOOLS into SESSION so they
+are immediately available on the next turn. Returns the updated result string."
+  (if
+      (and session
+           (member name '("edit_lines" "edit_file" "write_file"))
+           (string? res)
+           (string-contains res "prefer structural-editing tools"))
+    (let*
+        ((deferred-names (map tool-spec-name deferred-tools))
+         (to-hydrate
+           (filter
+             (lambda (t)
+               (member t deferred-names))
+             %structural-editing-core-tools)))
+      (if (null? to-hydrate)
+        res
+        (begin
+          (set-react-session-active-tools! session
+                                           (delete-duplicates (append (react-session-active-tools session) to-hydrate)))
+          (string-append res
+                         (format #f
+                                 "\n[Auto-hydrated structural-editing tools for next turn: ~a]"
+                                 (string-join to-hydrate ", "))))))
+    res))
+
 (define*
   (execute-step-tools tool-calls
                       reg
@@ -1491,7 +1522,9 @@ applied AFTER log-tool-execution!."
                               (let ((cur (react-session-active-tools session)))
                                 (unless (member name cur)
                                   (set-react-session-active-tools! session (cons name cur)))))
-                            (values res err?)))))))
+                            (values
+                              (maybe-hydrate-structural-editing! session name res deferred-tools)
+                              err?)))))))
                 (lambda (res err?)
                   (run-isolated-hook! on-tool-result-fn "on-tool-result" tc res err?)
                   (let*
