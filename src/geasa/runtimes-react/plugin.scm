@@ -912,6 +912,86 @@ return content-str unchanged (fail-open). If OFFLOAD-HOOK is given, invoke
           "geis.deactivate"
           "tool_search"))
 
+(define %deferred-tool-groups
+        '(("structural-editing"
+           "AST inspect/edit/lint/workspace for Scheme/Lisp"
+           ("ast_" "read_node" "read_slice" "commit_workspace" "workspace_"))
+          ("git" "repository status, diff, log, commit, and branch" ("git_"))
+          ("lsp" "language-server diagnostics, symbols, and references" ("lsp_"))
+          ("treesitter" "syntax tree queries and symbol outline" ("ts_" "treesitter_"))
+          ("mcp" "MCP server lifecycle and tool invocation" ("mcp_" "mcp."))
+          ("context-index" "BM25 virtualization index and search" ("ctx_"))
+          ("geasa-skills"
+           "skill and contract bundle discovery/verification"
+           ("skill_" "geis" "spec." "spec_"))
+          ("files-search"
+           "file reading, writing, editing, and search"
+           ("file_" "search_" "grep_" "read_" "write_" "edit_"))
+          ("workflows-tui"
+           "workflows, TUI, and debug utilities"
+           ("workflow" "tui_" "debug_"))))
+
+(define (deferred-tool-group name)
+        "Classify deferred tool NAME into (LABEL . SUMMARY) for compact tool_search summaries."
+        (let loop
+          ((groups %deferred-tool-groups))
+          (if (null? groups)
+            '("other" . "additional tools")
+            (let* ((g (car groups)) (prefixes (caddr g)))
+              (if
+                  (any
+                    (lambda (p)
+                      (string-prefix? p name))
+                    prefixes)
+                (cons (car g) (cadr g))
+                (loop (cdr groups)))))))
+
+(define
+  (format-deferred-tools-description rev-deferred)
+  "Format a compact tool_search description for REV-DEFERRED tool specs.
+For <=15 tools, lists each tool with a short description; for >15 tools,
+groups tools by capability area with a 1-line summary."
+  (if (<= (length rev-deferred) 15)
+    (format #f
+            "Deferred tools available via tool_search(query):\n~a"
+            (string-join
+              (map
+                (lambda (t)
+                  (let*
+                      ((n (tool-spec-name t))
+                       (d (tool-spec-description t))
+                       (d-short
+                         (if (> (string-length d) 60)
+                           (string-append (substring d 0 60) "...")
+                           d)))
+                    (format #f "- ~a: ~a" n d-short)))
+                rev-deferred)
+              "\n"))
+    (let ((buckets '()))
+      (for-each
+        (lambda (t)
+          (let*
+              ((n (tool-spec-name t))
+               (grp (deferred-tool-group n))
+               (label (car grp))
+               (existing (assoc label buckets)))
+            (if existing
+              (set-cdr! (cdr existing) (cons n (cddr existing)))
+              (set! buckets (cons (list label (cdr grp) n) buckets)))))
+        rev-deferred)
+      (format #f
+              "Deferred tools available via tool_search(query):\n~a"
+              (string-join
+                (map
+                  (lambda (b)
+                    (format #f
+                            "- ~a (~a): ~a"
+                            (car b)
+                            (cadr b)
+                            (string-join (reverse (cddr b)) ", ")))
+                  (reverse buckets))
+                "\n")))))
+
 (define*
   (partition-tools-for-step all-tools
                             #:optional
@@ -935,28 +1015,7 @@ tool is added to hydrated tools."
             (values (reverse hydrated) '())
             (let*
                 ((rev-deferred (reverse deferred))
-                 (names (map tool-spec-name rev-deferred))
-                 (count (length names))
-                 (desc
-                   (if (> count 15)
-                     (format #f
-                             "Deferred tools available via tool_search(query): ~a"
-                             (string-join names ", "))
-                     (format #f
-                             "Deferred tools available via tool_search(query):\n~a"
-                             (string-join
-                               (map
-                                 (lambda (t)
-                                   (let*
-                                       ((n (tool-spec-name t))
-                                        (d (tool-spec-description t))
-                                        (d-short
-                                          (if (> (string-length d) 60)
-                                            (string-append (substring d 0 60) "...")
-                                            d)))
-                                     (format #f "- ~a: ~a" n d-short)))
-                                 rev-deferred)
-                               "\n"))))
+                 (desc (format-deferred-tools-description rev-deferred))
                  (tool-search-tool
                    `((name . "tool_search") (description . ,desc)
                      (parameters .

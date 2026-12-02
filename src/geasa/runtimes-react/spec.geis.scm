@@ -1074,28 +1074,97 @@
                                           wire-msgs))))))))))
 
 (test-group "react-deferred-tools-partition"
-            (let* ((make-tool (lambda (n) `((name . ,n) (description . ,(string-append "Tool " n)))))
-                   (tool-names '("tool_search" "bash" "read_file" "write_file" "edit_file"
-                                 "ctx_exec" "ctx_search" "run_tests" "checkpoint_create" "checkpoint_rollback"
-                                 "custom_1" "custom_2"))
-                   (all-tools (map make-tool tool-names))
-                   (core-names '("tool_search" "bash" "read_file" "write_file" "edit_file"
-                                 "ctx_exec" "ctx_search" "run_tests" "checkpoint_create" "checkpoint_rollback"))
-                   (active '("custom_1")))
+            (let*
+                ((make-tool
+                   (lambda (n)
+                     `((name . ,n) (description . ,(string-append "Tool " n)))))
+                 (tool-names
+                   '("tool_search" "bash"
+                     "read_file"
+                     "write_file"
+                     "edit_file"
+                     "ctx_exec"
+                     "ctx_search"
+                     "run_tests"
+                     "checkpoint_create"
+                     "checkpoint_rollback"
+                     "custom_1"
+                     "custom_2"))
+                 (all-tools (map make-tool tool-names))
+                 (core-names
+                   '("tool_search" "bash"
+                     "read_file"
+                     "write_file"
+                     "edit_file"
+                     "ctx_exec"
+                     "ctx_search"
+                     "run_tests"
+                     "checkpoint_create"
+                     "checkpoint_rollback"))
+                 (active '("custom_1")))
               ;; When deferred? is #t and total tools > 10:
               (call-with-values
-                (lambda () (partition-tools-for-step all-tools core-names active #t))
+                (lambda ()
+                  (partition-tools-for-step all-tools core-names active #t))
                 (lambda (active-tools deferred-tools)
                   (test-assert "tool_search exists in hydrated"
-                               (any (lambda (t) (equal? (prop-ref t 'name) "tool_search")) active-tools))
+                               (any
+                                 (lambda (t)
+                                   (equal? (prop-ref t 'name) "tool_search"))
+                                 active-tools))
                   (test-equal "custom_2 is deferred" 1 (length deferred-tools))
-                  (test-equal "deferred tool is custom_2" "custom_2" (prop-ref (car deferred-tools) 'name))))
+                  (test-equal "deferred tool is custom_2"
+                              "custom_2"
+                              (prop-ref (car deferred-tools) 'name))))
               ;; When deferred? is #f:
               (call-with-values
-                (lambda () (partition-tools-for-step all-tools core-names active #f))
+                (lambda ()
+                  (partition-tools-for-step all-tools core-names active #f))
                 (lambda (active-tools deferred-tools)
                   (test-equal "all 12 tools active" 12 (length active-tools))
-                  (test-equal "no deferred tools" 0 (length deferred-tools))))))
+                  (test-equal "no deferred tools" 0 (length deferred-tools)))))
+            ;; When >15 deferred tools exist, tool_search groups them with 1-line summaries:
+            (let*
+                ((make-tool
+                   (lambda (n)
+                     `((name . ,n) (description . ,(string-append "Tool " n)))))
+                 (many-deferred
+                   '("read_node" "read_slice"
+                     "ast_modify"
+                     "ast_lint"
+                     "commit_workspace"
+                     "git_status"
+                     "git_diff"
+                     "lsp_diag"
+                     "ctx_index"
+                     "skill_list"
+                     "custom_a"
+                     "custom_b"
+                     "custom_c"
+                     "custom_d"
+                     "custom_e"
+                     "custom_f"))
+                 (all-tools (map make-tool (append '("bash" "read_file") many-deferred))))
+              (call-with-values
+                (lambda ()
+                  (partition-tools-for-step all-tools '("bash" "read_file") '() #t))
+                (lambda (active-tools _deferred)
+                  (let*
+                      ((ts
+                         (find
+                           (lambda (t)
+                             (equal? (prop-ref t 'name) "tool_search"))
+                           active-tools))
+                       (desc (prop-ref ts 'description)))
+                    (test-assert
+                      "grouped structural-editing summary present"
+                      (string-contains desc
+                                       "- structural-editing (AST inspect/edit/lint/workspace for Scheme/Lisp): read_node, read_slice, ast_modify, ast_lint, commit_workspace"))
+                    (test-assert "grouped git summary present"
+                                 (string-contains desc
+                                                  "- git (repository status, diff, log, commit, and branch): git_status, git_diff"))
+                    (test-assert "grouped other summary present"
+                                 (string-contains desc "- other (additional tools): custom_a")))))))
 
 (test-group "react-offload-hook"
             (let* ((hook-called #f)
