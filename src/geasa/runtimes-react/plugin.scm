@@ -758,6 +758,21 @@ repeated COUNT times within WINDOW observed calls."
 (define %tool-offload-thresholds
         '(("investigate" . 10000) ("investigate_parallel" . 16000)))
 
+(define %high-threshold-offload-tools
+        '("file_search" "investigate" "investigate_parallel" "scheme_eval"))
+
+(define %high-offload-threshold-chars 8192)
+
+(define
+  (effective-offload-threshold tc-name threshold)
+  "Return the effective offload threshold for TC-NAME, enforcing per-tool
+thresholds and at least %high-offload-threshold-chars (8KB) for search, eval,
+and investigation tools."
+  (let ((tool-min (or (assoc-ref %tool-offload-thresholds tc-name) 0))
+        (group-min (if (member tc-name %high-threshold-offload-tools)
+                     %high-offload-threshold-chars
+                     0)))
+    (max threshold tool-min group-min)))
 (define*
   (offload-tool-result! dir tc-name content-str threshold #:key (offload-hook #f))
   "When content-str length exceeds threshold and dir is non-#f:
@@ -774,8 +789,7 @@ return content-str unchanged (fail-open). If OFFLOAD-HOOK is given, invoke
            (not (string-null? dir))
            content-str
            (string? content-str)
-           (> (string-length content-str)
-              (max threshold (or (assoc-ref %tool-offload-thresholds tc-name) 0)))
+           (> (string-length content-str) (effective-offload-threshold tc-name threshold))
            (not (member tc-name %offload-exempt-tools))
            (not (string-contains content-str %ctx-virtualized-marker))
            (not (string-contains content-str %ctx-offload-pointer-marker)))

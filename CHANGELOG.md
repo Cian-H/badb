@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.02.16] - 2026-12-02
+## [2026.12.02.17] - 2026-12-02
 
 ### Bug Fixes
 
@@ -54,6 +54,8 @@ All notable changes to `badb` will be documented in this file.
 - *(surfaces-tui)* Visually separate thought thread from assistant response
 - *(surfaces-tui)* Restore reset-osc-tab-title and update tab-title tests
 - *(test)* Disable Nerd Font auto-detection in UI and TUI E2E tests
+- *(capabilities-structural-editing)* Diff-check lint findings in isolated session (ui-jru)
+- *(agents-subagent)* Clean up investigate output and raise offload threshold
 
 ### CI
 

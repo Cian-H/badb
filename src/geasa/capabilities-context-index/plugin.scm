@@ -86,6 +86,80 @@ Returns the number of chunks added."
 ;;;
 ;;; Context Search
 ;;;
+(define (chunk-dedup-key c)
+        "Return a stable key identifying chunk C for batch deduplication."
+        (or (chunk-id c)
+            (list (chunk-source-id c) (chunk-start-line c) (chunk-end-line c))))
+
+(define*
+  (format-ctx-matches idx
+                      query
+                      matches
+                      #:key
+                      (source-id #f)
+                      (top-k 5)
+                      (max-chars 2400)
+                      (seen-chunks #f))
+  "Format BM25 MATCHES for QUERY, optionally skipping and recording SEEN-CHUNKS."
+  (if (null? matches)
+    (format #f
+            "No relevant context matches found for query: ~s~a"
+            query
+            (if source-id
+              (format #f " in source ~s" source-id)
+              ""))
+    (let
+        ((unseen
+           (if seen-chunks
+             (filter
+               (lambda (m)
+                 (not (hash-ref seen-chunks (chunk-dedup-key (cdr m)))))
+               matches)
+             matches)))
+      (if (null? unseen)
+        (format #f
+                "All ~a matching chunk(s) for query ~s were already returned in earlier queries of this batch."
+                (length matches)
+                query)
+        (let loop
+          ((rem (take-n unseen top-k)) (acc '()) (total-len 0))
+          (if (null? rem)
+            (let
+                ((result (string-join (reverse acc) "\n---\n")))
+              (set-index-returned-bytes! idx
+                                         (+ (index-returned-bytes idx) (string-length result)))
+              result)
+            (let*
+                ((match (car rem)) (score (car match))
+                 (c (cdr match))
+                 (sec-part
+                   (if (chunk-section c)
+                     (format #f " sec=~s" (chunk-section c))
+                     ""))
+                 (entry
+                   (format #f
+                           "[~a:L~a-L~a score=~,2f~a]\n~a"
+                           (chunk-source-id c)
+                           (chunk-start-line c)
+                           (chunk-end-line c)
+                           score
+                           sec-part
+                           (chunk-text c)))
+                 (entry-len (string-length entry)))
+              (if
+                  (and (> total-len 0) (> (+ total-len entry-len) max-chars))
+                (let
+                    ((result
+                       (string-append
+                         (string-join (reverse acc) "\n---\n")
+                         "\n... [Remaining results truncated for token budget]")))
+                  (set-index-returned-bytes! idx
+                                             (+ (index-returned-bytes idx) (string-length result)))
+                  result)
+                (begin
+                  (when seen-chunks (hash-set! seen-chunks (chunk-dedup-key c) #t))
+                  (loop (cdr rem) (cons entry acc) (+ total-len entry-len)))))))))))
+
 (define*
   (ctx-search idx
               query
@@ -96,7 +170,7 @@ Returns the number of chunks added."
               (content-type #f)
               (sort 'relevance))
   "Search the FTS5/BM25 index for QUERY and return a formatted context slice."
-  (let*
+  (let
       ((matches
          (bm25-search idx
                       query
@@ -108,49 +182,15 @@ Returns the number of chunks added."
                       content-type
                       #:sort
                       sort)))
-    (if (null? matches)
-      (format #f
-              "No relevant context matches found for query: ~s~a"
-              query
-              (if source-id
-                (format #f " in source ~s" source-id)
-                ""))
-      (let loop
-        ((rem matches) (acc '()) (total-len 0))
-        (if (null? rem)
-          (let
-              ((result (string-join (reverse acc) "\n---\n")))
-            (set-index-returned-bytes! idx
-                                       (+ (index-returned-bytes idx) (string-length result)))
-            result)
-          (let*
-              ((match (car rem)) (score (car match))
-               (c (cdr match))
-               (sec-part
-                 (if (chunk-section c)
-                   (format #f " sec=~s" (chunk-section c))
-                   ""))
-               (entry
-                 (format #f
-                         "[~a:L~a-L~a score=~,2f~a]\n~a"
-                         (chunk-source-id c)
-                         (chunk-start-line c)
-                         (chunk-end-line c)
-                         score
-                         sec-part
-                         (chunk-text c)))
-               (entry-len (string-length entry)))
-            (if
-                (and (> total-len 0) (> (+ total-len entry-len) max-chars))
-              (let
-                  ((result
-                     (string-append
-                       (string-join (reverse acc) "\n---\n")
-                       "\n... [Remaining results truncated for token budget]")))
-                (set-index-returned-bytes! idx
-                                           (+ (index-returned-bytes idx) (string-length result)))
-                result)
-              (loop (cdr rem) (cons entry acc) (+ total-len entry-len)))))))))
+    (format-ctx-matches idx
+                        query
+                        matches
+                        #:source-id
+                        source-id
+                        #:top-k
+                        top-k
+                        #:max-chars
+                        max-chars)))
 
 (define*
   (ctx-search-batch idx
@@ -161,27 +201,41 @@ Returns the number of chunks added."
                     (max-chars 2400)
                     (content-type #f)
                     (sort 'relevance))
-  "Run multiple search QUERIES in one call and combine results."
+  "Run multiple search QUERIES in one call, deduplicating chunks across queries."
   (let*
       ((per-query-budget (max 400 (quotient max-chars (max 1 (length queries)))))
+       (seen-chunks (make-hash-table))
        (parts
          (map
            (lambda (q)
-             (format #f
-                     "=== Query: ~a ===\n~a"
-                     q
-                     (ctx-search idx
+             (let*
+                 ((seen-count (hash-count (const #t) seen-chunks))
+                  (fetch-k (+ top-k seen-count))
+                  (matches
+                    (bm25-search idx
                                  q
                                  #:source-id
                                  source-id
                                  #:top-k
-                                 top-k
-                                 #:max-chars
-                                 per-query-budget
+                                 fetch-k
                                  #:content-type
                                  content-type
                                  #:sort
                                  sort)))
+               (format #f
+                       "=== Query: ~a ===\n~a"
+                       q
+                       (format-ctx-matches idx
+                                           q
+                                           matches
+                                           #:source-id
+                                           source-id
+                                           #:top-k
+                                           top-k
+                                           #:max-chars
+                                           per-query-budget
+                                           #:seen-chunks
+                                           seen-chunks))))
            queries)))
     (string-join parts "\n\n")))
 
