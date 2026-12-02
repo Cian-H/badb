@@ -694,8 +694,9 @@ form itself, which would corrupt single-role configurations."
 
 (define*
   (badb-config-harness-agent config #:optional (default "badb"))
-  "Return the active parent harness agent name from CONFIG, defaulting to \"badb\"."
-  (or (get-prop (badb-config-options config) 'harness-agent #f) default))
+  "Return the active parent harness agent name (always DEFAULT, i.e. \"badb\");
+configuration files do not override the harness agent."
+  default)
 
 (define
   (badb-config-set-harness-agent! config agent-name)

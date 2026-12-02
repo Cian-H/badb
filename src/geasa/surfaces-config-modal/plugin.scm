@@ -213,16 +213,20 @@
                                                             #:item-renderer
                                                             (lambda (entry selected?)
                                                               (let
-                                                                  ((lbl (entry-label entry)) (val (assq-ref entry 'value)))
+                                                                  ((lbl (entry-label entry))
+                                                                   (val (assq-ref entry 'value))
+                                                                   (active? (assq-ref entry 'active?)))
                                                                 (if (entry-bool? entry)
                                                                   (hstack-widget
                                                                     (list (toggle-widget (and val #t))
                                                                           (text-widget (format #f " ~a" lbl) #:reverse? selected? #:bold? selected?)))
                                                                   (text-widget (format #f "~a: ~a" lbl (or val ""))
+                                                                               #:role
+                                                                               (and active? 'ok)
                                                                                #:reverse?
                                                                                selected?
                                                                                #:bold?
-                                                                               selected?))))))
+                                                                               (or selected? active?)))))))
                                   '())))))
                         #:detail-renderer
                         (lambda (ov _state _rect)

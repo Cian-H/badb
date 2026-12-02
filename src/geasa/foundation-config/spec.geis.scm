@@ -594,9 +594,10 @@
                 "badb"
                 (badb-config-harness-agent cfg))
     (badb-config-set-harness-agent! cfg "custom-main")
-    (test-equal "harness agent updated"
-                "custom-main"
-                (badb-config-harness-agent cfg))
+    (test-equal
+      "harness agent stays badb regardless of config option"
+      "badb"
+      (badb-config-harness-agent cfg))
     (badb-config-set-provider! cfg
                                "my-prov"
                                '((endpoint "http://localhost:1234/v1") (models ("m1" "m2"))))

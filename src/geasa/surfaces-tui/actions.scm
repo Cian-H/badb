@@ -1519,7 +1519,7 @@ management only: providers, endpoints, and associated models)."
 (define
   (config-modal-agent-entries cfg cur-ep cur-model)
   "Build Agents tab entries for the /config modal (including the parent
-harness agent, defaulting to 'badb')."
+harness agent, defaulting to 'badb', pinned at the top with a ★ active indicator)."
   (let*
       ((harness-name
          (if cfg
@@ -1532,11 +1532,12 @@ harness agent, defaulting to 'badb')."
        (names
          (delete-duplicates
            (cons harness-name
-                 (append '("investigate" "synthesis")
-                         (map
-                           (lambda (a)
-                             (ensure-string (car a)))
-                           raw-agents)))
+                 (cons "badb"
+                       (append '("investigate" "synthesis")
+                               (map
+                                 (lambda (a)
+                                   (ensure-string (car a)))
+                                 raw-agents))))
            string=?))
        (tools
          (if cfg
@@ -1572,15 +1573,19 @@ harness agent, defaulting to 'badb')."
                 `((key . ,aname)
                   (label .
                          ,(if parent?
-                            (format #f "~a (parent)" aname)
+                            (format #f "★ ~a (active)" aname)
                             aname))
+                  (active? . ,parent?)
                   (agent-name . ,aname)
                   (action . config-agent-actions)
                   (value . ,(format #f "~a / ~a" prov mdl))
                   (description .
                                ,(format #f
-                                        "Agent '~a' | Provider: ~a | Model: ~a~a (Space/Enter to manage)"
+                                        "Agent '~a'~a | Provider: ~a | Model: ~a~a (Space/Enter to manage)"
                                         aname
+                                        (if parent?
+                                          " [active parent harness]"
+                                          "")
                                         prov
                                         mdl
                                         (if (pair? used-by)
@@ -1839,6 +1844,7 @@ with an optional manual write-in entry."
                ((fresh (or (badb-config-get-agent cfg aname) '())))
              (badb-config-set-agent! cfg aname (%set-prop-in-alist fresh 'model mdl))
              (when (string=? aname harness-name)
+               (badb-config-set-model-name! cfg mdl)
                (set-tui-cur-model! st mdl)
                (tui-refresh-client! st))
              (tui-try-save-config! st)
@@ -1897,10 +1903,15 @@ with an optional manual write-in entry."
                    (when (string=? aname harness-name)
                      (let*
                          ((preset (and p (badb-config-get-provider cfg p)))
-                          (ep (and preset (get-prop preset 'endpoint #f))))
+                          (ep (and preset (get-prop preset 'endpoint #f)))
+                          (ak (and preset (get-prop preset 'api-key #f))))
                        (when (and (string? ep) (not (string-null? ep)))
-                         (set-tui-cur-endpoint! st ep)
-                         (tui-refresh-client! st))))
+                         (badb-config-set-model-endpoint! cfg ep)
+                         (set-tui-cur-endpoint! st ep))
+                       (when (and (string? ak) (not (string-null? ak)))
+                         (badb-config-set-model-api-key! cfg ak)
+                         (set-tui-cur-api-key! st ak))
+                       (tui-refresh-client! st)))
                    (tui-try-save-config! st))))
              (actions
                (append
@@ -1909,8 +1920,7 @@ with an optional manual write-in entry."
                    ((key . set-provider) (label . "Set Provider") (value . "")))
                  (if (string=? aname harness-name)
                    '()
-                   '(((key . set-harness) (label . "Set as Parent Harness Agent") (value . ""))
-                     ((key . delete) (label . "Delete Agent") (value . "")))))))
+                   '(((key . delete) (label . "Delete Agent") (value . "")))))))
           (tui-open-picker-modal! st
                                   (format #f "Agent: ~a" aname)
                                   actions
@@ -1937,10 +1947,6 @@ with an optional manual write-in entry."
                                                                   'agents))
                                         ((set-model)
                                           (config-pick-agent-model! st cfg aname (get-prop fresh 'provider #f)))
-                                        ((set-harness)
-                                          (badb-config-set-harness-agent! cfg aname)
-                                          (tui-try-save-config! st)
-                                          (tui-open-config-modal! st 'agents))
                                         ((delete) (badb-config-delete-agent! cfg aname)
                                                   (tui-try-save-config! st)
                                                   (tui-open-config-modal! st 'agents)))))
