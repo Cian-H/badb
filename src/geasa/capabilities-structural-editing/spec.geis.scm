@@ -112,11 +112,42 @@
                     #t)
                   (lambda ()
                     (let
-                        ((sample (string-append ws "/clean.scm")) (v (make-semcp-lint-validator)))
+                        ((sample (string-append ws "/clean.scm"))
+                         (dirty-other (string-append ws "/dirty-other.scm"))
+                         (pre-err (string-append ws "/pre-err.scm"))
+                         (v (make-semcp-lint-validator)))
                       (string->file sample "(define (id x) x)\n")
+                      (string->file dirty-other "(define (bad) (sort '(3 1 2) <))\n")
+                      ;; Initialize workspace .semcp session with dirty-other.scm
+                      (semcp-init! #:workspace ws #:paths (list dirty-other sample))
                       (test-assert
-                        "clean scheme file passes lint validator"
-                        (assoc-ref (v `((file . ,sample) (workspace . ,ws))) 'passed?))))
+                        "clean scheme file passes even when workspace .semcp has dirty files"
+                        (assoc-ref
+                          (v `((file . ,sample) (code . "(define (id x) x)\n") (workspace . ,ws)))
+                          'passed?))
+                      ;; Pre-existing [ERROR] in target file is tolerated when edit shifts forms
+                      (string->file pre-err "(define (bad) (sort '(3 1 2) <))\n")
+                      (test-assert
+                        "pre-existing lint error in target file does not block unrelated edit"
+                        (assoc-ref
+                          (v
+                            `((file . ,pre-err)
+                              (code . "(define (helper x) x)\n(define (bad) (sort '(3 1 2) <))\n")
+                              (workspace . ,ws)))
+                          'passed?))
+                      ;; Newly introduced [ERROR] in candidate code fails and is reported
+                      (let
+                          ((fail-res
+                             (v
+                               `((file . ,pre-err)
+                                 (code . "(define (bad) (sort '(3 1 2) <))\n(define (bad2) (sort '(2 1) <))\n")
+                                 (workspace . ,ws)))))
+                        (test-assert
+                          "newly introduced lint error fails validator"
+                          (not (assoc-ref fail-res 'passed?)))
+                        (test-assert
+                          "failure message names newly introduced rule"
+                          (string-contains (assoc-ref fail-res 'error) "mutate-literal-constant")))))
                   (lambda ()
                     (%rm-rf ws))))))
 
