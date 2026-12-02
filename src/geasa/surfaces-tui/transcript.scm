@@ -387,43 +387,6 @@ the terminal tab title spinner."
                         (label "badb")
                         (spinner-glyph #f)
                         (osc-code 2)
-                        (model #f))
-  "Format an OSC 0 or OSC 2 terminal title sequence (supported by Ghostty,
-Kitty, WezTerm, Alacritty, xterm) with an animated spinner glyph while working."
-  (let*
-      ((code
-         (if (eqv? osc-code 0)
-           0
-           2))
-       (safe-label
-         (let ((s (sanitize-osc-text (or label "badb"))))
-           (if (string-null? s)
-             "badb"
-             s)))
-       (safe-model
-         (and (string? model) (not (string-null? model)) (sanitize-osc-text model)))
-       (active? (spinner-active-status? status-text))
-       (glyph
-         (and active? (sanitize-osc-text (or spinner-glyph (streaming-spinner-glyph)))))
-       (title-body
-         (cond
-           (active?
-             (string-append glyph
-                            " "
-                            safe-label
-                            (if safe-model
-                              (string-append " · " safe-model)
-                              "")))
-           (safe-model (string-append safe-label " · " safe-model))
-           (else safe-label))))
-    (format #f "\x1b]~a;~a\x07" code title-body)))
-
-(define*
-  (format-osc-tab-title status-text
-                        #:key
-                        (label "badb")
-                        (spinner-glyph #f)
-                        (osc-code 2)
                         (model #f)
                         (title #f))
   "Format an OSC 0 or OSC 2 terminal title sequence (supported by Ghostty,
@@ -456,6 +419,11 @@ Kitty, WezTerm, Alacritty, xterm) with an animated spinner glyph while working."
            (string-append glyph " " safe-label suffix)
            (string-append safe-label suffix))))
     (format #f "\x1b]~a;~a\x07" code title-body)))
+
+(define*
+  (reset-osc-tab-title #:key (label "badb") (osc-code 2))
+  "Return an OSC 0/2 sequence restoring the idle terminal tab title."
+  (format-osc-tab-title "READY" #:label label #:osc-code osc-code))
 
 ;;;
 ;;; Visual Hierarchy & Token Highlight Engine

@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.02.10] - 2026-12-02
+## [2026.12.02.11] - 2026-12-02
 
 ### Bug Fixes
 
@@ -106,6 +106,7 @@ All notable changes to `badb` will be documented in this file.
 - *(surfaces-overlay)* Cycle modal tabs backward with Shift+Tab
 - *(surfaces-tui)* Support copying selected or any message via Ctrl+Y and /copy
 - *(surfaces-tui)* Format tool calls cleanly instead of raw Lisp
+- *(surfaces-tui)* Add auto-derived and /rename chat titles
 
 ### Miscellaneous Tasks
 

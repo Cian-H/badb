@@ -380,10 +380,10 @@
               (not (spinner-active-status? "READY")))
             (test-equal
               "OSC 2 working tab title formats cleanly"
-              "\x1b]2;⠋ badb — CALLING read_file\x07"
+              "\x1b]2;⠋ badb\x07"
               (format-osc-tab-title "CALLING read_file" #:spinner-glyph "⠋"))
             (test-equal "OSC 0 tab title supported"
-                        "\x1b]0;⠙ badb — THINKING... · claude\x07"
+                        "\x1b]0;⠙ badb · claude\x07"
                         (format-osc-tab-title "THINKING..."
                                               #:osc-code
                                               0
@@ -396,8 +396,12 @@
                         (reset-osc-tab-title))
             (test-equal
               "OSC tab title sanitizes control characters"
-              "\x1b]2;⠋ badb — CALLING bad\x07"
-              (format-osc-tab-title "CALLING \x1b[31mbad\x07" #:spinner-glyph "⠋"))
+              "\x1b]2;⠋ badb · bad\x07"
+              (format-osc-tab-title "THINKING..."
+                                    #:spinner-glyph
+                                    "⠋"
+                                    #:title
+                                    "\x1b[31mbad\x07"))
             ;; WP3 coordination: 'slash prompt mode indicator & keymap hint
             (call-with-values
               (lambda ()
