@@ -141,6 +141,32 @@ and wraps flat tool specs into a (type . \"function\") envelope."
                   (else (hash-set! seen name #t) #t))))
             tools)))
 
+(define (escape-json-control-chars str)
+        "Escape raw ASCII control characters (U+0000..U+001F) in STR as \\u00xx
+so guile-json output conforms to RFC 8259."
+        (let ((n (string-length str)))
+          (let scan
+            ((i 0))
+            (cond
+              ((>= i n) str)
+              ((< (char->integer (string-ref str i)) 32)
+                (call-with-output-string
+                  (lambda (port)
+                    (display (substring str 0 i) port)
+                    (let loop
+                      ((j i))
+                      (when (< j n)
+                        (let*
+                            ((ch (string-ref str j)) (code (char->integer ch)))
+                          (if (< code 32)
+                            (let ((hex (number->string code 16)))
+                              (display "\\u00" port)
+                              (when (< (string-length hex) 2) (display "0" port))
+                              (display hex port))
+                            (write-char ch port)))
+                        (loop (+ j 1)))))))
+              (else (scan (+ i 1)))))))
+
 (define*
   (format-chat-request messages
                        #:key
@@ -192,7 +218,7 @@ Optional keyword arguments:
                                #f))))))
     (if as-alist
       alist
-      (scm->json-string alist))))
+      (escape-json-control-chars (scm->json-string alist)))))
 
 ;;;
 ;;; Content and Delta Extractors

@@ -1905,5 +1905,37 @@ data: [DONE]
                   ("length" . finish))
                 (reverse events))))
 
+(test-group "json-control-char-escaping"
+            (let*
+                ((raw-esc (string #\esc #\[ #\3 #\2 #\m #\nul #\bel #\newline #\tab))
+                 (payload
+                   (format-chat-request
+                     (list
+                       (list (cons 'role "tool")
+                             (cons 'tool_call_id "tc_1")
+                             (cons 'name "bash")
+                             (cons 'content raw-esc)))
+                     #:model
+                     "m")))
+              (test-assert
+                "no raw ASCII control chars remain in JSON payload"
+                (not
+                  (string-any
+                    (lambda (ch)
+                      (< (char->integer ch) 32))
+                    payload)))
+              (test-assert "escaped ESC sequence uses \\u001b"
+                           (string-contains payload "\\u001b"))
+              (test-assert "escaped NUL sequence uses \\u0000"
+                           (string-contains payload "\\u0000"))
+              (let*
+                  ((decoded (json-string->scm payload))
+                   (msgs (assoc-ref decoded "messages"))
+                   (msg0 (vector-ref msgs 0)))
+                (test-equal
+                  "decoded content round-trips control chars"
+                  raw-esc
+                  (assoc-ref msg0 "content")))))
+
 (spec-end)
 (spec-exit)
