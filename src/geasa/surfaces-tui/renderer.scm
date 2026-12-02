@@ -323,6 +323,17 @@ cannot restore the screen; initscr must run again."
       ((stdscr (tui-stdscr st)) (kind (car entry)))
     (cond
       ((string=? kind "spacer") #t)
+      ((string=? kind "block-divider")
+        (let*
+            ((theme-role (cadr entry)) (line (caddr entry))
+             (clipped
+               (if (> (string-length line) content-width)
+                 (substring line 0 content-width)
+                 line)))
+          (draw-gutter! st y theme-role selected?)
+          (tui-draw-role! st 'dim #t)
+          (tui-safe-addstr st stdscr y 2 clipped content-width)
+          (tui-draw-role! st 'dim #f)))
       ((string=? kind "block-label")
         (let*
             ((label (cadr entry)) (theme-role (caddr entry)))

@@ -823,6 +823,9 @@ pre-computed segments as the 4th element when non-trivial."
                (styled (map (lambda (ln) (cons ln (highlighter ln))) wrapped)))
           (make-styled-block-entry label theme-role styled)))
 
+(define (%thought-response-divider content-width)
+        (list "block-divider" 'thought (format-card-divider content-width 'dashed)))
+
 (define (format-message-entry msg content-width)
         "Format MSG into flat block rows for a viewport CONTENT-WIDTH wide."
         (let*
@@ -896,15 +899,18 @@ pre-computed segments as the 4th element when non-trivial."
                     (and is-streaming? (null? th-block) (null? ct-block))
                   '()
                   (append
-                    (if (and (null? th-block) (null? ct-block))
-                      (make-block-entry "assistant"
-                                        'assistant
-                                        (wrap-text
-                                          (if (string-null? content)
-                                            "(empty response)"
-                                            content)
-                                          content-width))
-                      (append th-block ct-block))
+                    (cond
+                      ((and (null? th-block) (null? ct-block))
+                        (make-block-entry "assistant"
+                                          'assistant
+                                          (wrap-text
+                                            (if (string-null? content)
+                                              "(empty response)"
+                                              content)
+                                            content-width)))
+                      ((and (pair? th-block) (pair? ct-block))
+                        (append th-block (list (%thought-response-divider content-width)) ct-block))
+                      (else (append th-block ct-block)))
                     (list (list "spacer" ""))))))
             ((string=? role "shell-cmd")
               (append
@@ -936,35 +942,50 @@ pre-computed segments as the 4th element when non-trivial."
                   (make-block-entry label theme-role (wrap-text text content-width))
                   (list (list "spacer" ""))))))))
 
-(define* (format-collapsed-message-rows _msg role content thoughts content-width #:optional (streaming? #f))
-         "Return the block rows for collapsed MSG with pre-normalized ROLE, CONTENT
+(define*
+  (format-collapsed-message-rows _msg
+                                 role
+                                 content
+                                 thoughts
+                                 content-width
+                                 #:optional
+                                 (streaming? #f))
+  "Return the block rows for collapsed MSG with pre-normalized ROLE, CONTENT
 and THOUGHTS fields, followed by the trailing spacer row."
-         (cond
-           ((and (string=? role "assistant") (non-empty-string? thoughts))
-             (let* ((th-block
-                      (make-block-entry "thinking"
-                                        'thought
-                                        (wrap-text (string-trim-both thoughts) content-width)))
-                    (hidden (max 0 (- (length th-block) 1)))
-                    (summary-row
-                      (list "block-summary" 'thought
-                            (format-collapsed-summary-line "thinking" hidden)))
-                    (ct-block
-                      (if (non-empty-string? content)
-                        (format-assistant-content-block content content-width streaming?)
-                        '())))
-               (append (list summary-row) ct-block (list (list "spacer" "")))))
-           (else
-             (let* ((theme-role (message-role->theme-role role))
-                    (label (message-block-label role content))
-                    (block (make-block-entry label theme-role (wrap-text content content-width)))
-                    (hidden (length block)))
-               (if (null? block)
-                 (list (list "spacer" ""))
-                 (append
-                   (list (list "block-summary" theme-role
-                               (format-collapsed-summary-line label hidden)))
-                   (list (list "spacer" ""))))))))
+  (cond
+    ((and (string=? role "assistant") (non-empty-string? thoughts))
+      (let*
+          ((th-block
+             (make-block-entry "thinking"
+                               'thought
+                               (wrap-text (string-trim-both thoughts) content-width)))
+           (hidden (max 0 (- (length th-block) 1)))
+           (summary-row
+             (list "block-summary"
+                   'thought
+                   (format-collapsed-summary-line "thinking" hidden)))
+           (ct-block
+             (if (non-empty-string? content)
+               (format-assistant-content-block content content-width streaming?)
+               '())))
+        (if (pair? ct-block)
+          (append
+            (list summary-row (%thought-response-divider content-width))
+            ct-block
+            (list (list "spacer" "")))
+          (list summary-row (list "spacer" "")))))
+    (else
+      (let*
+          ((theme-role (message-role->theme-role role))
+           (label (message-block-label role content))
+           (block (make-block-entry label theme-role (wrap-text content content-width)))
+           (hidden (length block)))
+        (if (null? block)
+          (list (list "spacer" ""))
+          (append
+            (list
+              (list "block-summary" theme-role (format-collapsed-summary-line label hidden)))
+            (list (list "spacer" ""))))))))
 
 ;;;
 ;;; Formatted-Row Cache (incremental rendering)

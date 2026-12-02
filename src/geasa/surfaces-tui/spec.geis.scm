@@ -3261,6 +3261,27 @@
                      (string-contains multi "  StartLine: 10")
                      (not (string-contains multi "(("))))))
 
+(test-group "thought-response-divider"
+            (let*
+                ((msg
+                   `((role . "assistant")
+                     (thoughts . "reasoning step")
+                     (content . "final response")))
+                 (exp-rows (format-message-entry msg 40))
+                 (col-rows (format-message-entry (make-collapsed-message msg) 40)))
+              (test-assert
+                "expanded thought+response includes block-divider"
+                (any
+                  (lambda (e)
+                    (string=? (car e) "block-divider"))
+                  exp-rows))
+              (test-assert
+                "collapsed thought+response includes block-divider"
+                (any
+                  (lambda (e)
+                    (string=? (car e) "block-divider"))
+                  col-rows))))
+
 (spec-end)
 
 (spec-exit)
