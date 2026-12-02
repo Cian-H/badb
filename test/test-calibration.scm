@@ -26,7 +26,6 @@
 ;;;
 ;;; 1. Canonical Benchmark Tasks (30 test cases)
 ;;;
-
 (define %calibration-cases
         '(
           ;; Category A: Direct Path (10 cases)
@@ -129,7 +128,6 @@
 ;;;
 ;;; 2. Task Routing Classifier (Rule-of-Three Heuristic)
 ;;;
-
 (define (classify-task-routing prompt)
         "Classify task PROMPT into 'direct, 'ephemeral, or 'geis using calibrated heuristics."
         (let* ((p (string-downcase prompt))
@@ -161,7 +159,6 @@
 ;;;
 ;;; 3. Calibration Accuracy & F1-Score Assertions
 ;;;
-
 (test-group "task-routing-calibration"
             (let* ((total (length %calibration-cases))
                    (correct 0)
@@ -190,7 +187,6 @@
 ;;;
 ;;; 4. Progressive Discovery & JIT Hydration Tests
 ;;;
-
 (test-group "progressive-discovery-and-hydration"
             (let* ((reg (make-registry))
                    (index-output (geis-index-query))
@@ -237,45 +233,65 @@
 ;;;
 ;;; 5. Ephemeral Thrash Circuit Breaker Tests
 ;;;
-
 (test-group "runtime-thrash-circuit-breaker"
-            (let* ((reg (make-registry))
-                   (client #f)
-                   (session (make-react-session #:client client
-                                                #:messages '()
-                                                #:loop-detector (make-loop-detector)
-                                                #:registry reg))
-                   (exploratory-tc1 '((name . "read_file") (arguments . ((path . "foo.c")))))
-                   (exploratory-tc2 '((name . "bash") (arguments . ((cmd . "grep foo")))))
-                   (exploratory-tc3 '((name . "find_symbol") (arguments . ((query . "bar")))))
-                   (mutation-tc '((name . "edit_file") (arguments . ((path . "foo.c"))))))
-
+            (let*
+                ((reg (make-registry)) (client #f)
+                 (session
+                   (make-react-session #:client
+                                       client
+                                       #:messages
+                                       '()
+                                       #:loop-detector
+                                       (make-loop-detector)
+                                       #:registry
+                                       reg))
+                 (exploratory-tc1 '((name . "read_file") (arguments . ((path . "foo.c")))))
+                 (exploratory-tc2 '((name . "bash") (arguments . ((cmd . "grep foo")))))
+                 (exploratory-tc3 '((name . "find_symbol") (arguments . ((query . "bar")))))
+                 (mutation-tc '((name . "edit_file") (arguments . ((path . "foo.c"))))))
               ;; Turn 1: single exploratory call -> no tripwire
               (detect-step-loops! session (list exploratory-tc1))
-              (test-equal "turn 1 has no tripwire" 0 (length (react-session-messages session)))
-
+              (test-equal "turn 1 has no tripwire"
+                          0
+                          (length (react-session-messages session)))
               ;; Turn 2: second exploratory call -> no tripwire
               (detect-step-loops! session (list exploratory-tc2))
-              (test-equal "turn 2 has no tripwire" 0 (length (react-session-messages session)))
-
+              (test-equal "turn 2 has no tripwire"
+                          0
+                          (length (react-session-messages session)))
               ;; Turn 3: third exploratory call -> checkpoint injected
               (detect-step-loops! session (list exploratory-tc3))
               (let ((msgs (react-session-messages session)))
                 (test-equal "turn 3 injects 1 checkpoint message" 1 (length msgs))
-                (test-assert "injected message contains exploration checkpoint"
-                             (string-contains (assoc-ref (car msgs) 'content) "[Exploration checkpoint]")))
-
+                (test-assert
+                  "injected message contains exploration checkpoint"
+                  (string-contains (assoc-ref (car msgs) 'content) "[Exploration checkpoint]")))
               ;; Turn 4: mutation resets exploratory counter
               (detect-step-loops! session (list mutation-tc))
-              (test-equal "exploratory turns reset to 0 after mutation"
-                          0 (loop-detector-exploratory-turns (react-session-loop-detector session)))))
-
-
+              (test-equal
+                "exploratory turns reset to 0 after mutation"
+                0
+                (loop-detector-exploratory-turns (react-session-loop-detector session)))
+              ;; Turn 5-7: post-edit verification / git turns do not re-trigger checkpoint
+              (begin
+                (detect-step-loops! session
+                                    (list '((name . "bash") (arguments . ((command . "./scripts/test"))))))
+                (detect-step-loops! session
+                                    (list '((name . "bash") (arguments . ((command . "git status"))))))
+                (detect-step-loops! session
+                                    (list '((name . "bash") (arguments . ((command . "git commit -m ok"))))))
+                (test-equal
+                  "exploratory turns stay 0 after first mutation"
+                  0
+                  (loop-detector-exploratory-turns (react-session-loop-detector session)))
+                (test-equal
+                  "post-edit turns do not inject another checkpoint"
+                  1
+                  (length (react-session-messages session))))))
 
 ;;;
 ;;; 6. Full Agent ReAct Multi-Turn Simulation
 ;;;
-
 (test-group "agent-react-loop-discovery-and-hydration"
             (let* ((client (make-model-client #:endpoint "http://127.0.0.1:10100" #:model "mock-llm"))
                    (reg (make-registry))

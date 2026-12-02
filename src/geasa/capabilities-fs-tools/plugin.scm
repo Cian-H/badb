@@ -19,6 +19,8 @@
   #:use-module
   (ice-9 rdelim)
   #:use-module
+  (ice-9 regex)
+  #:use-module
   (ice-9 string-fun)
   #:use-module
   (fslib)
@@ -36,6 +38,7 @@
                 fs-file-search
                 fs-edit-lines
                 read-cache-clear!
+                strip-allow-unix-edit
                 register-fs-tools!))
 
 (define %read-file-max-chars-per-line 2000)
@@ -899,6 +902,23 @@ descending... ascending-ordered list of disjoint ranges."
                   (lambda (a b)
                     (< (car a) (car b)))))))
 
+(define %allow-unix-edit-quoted-rx
+        (make-regexp "[ \t]*(['\"])#[ \t]*allow-unix-edit\\1[ \t]*"))
+
+(define %allow-unix-edit-comment-rx
+        (make-regexp "[ \t]*#[ \t]*allow-unix-edit[^\n]*"))
+
+(define (strip-allow-unix-edit cmd)
+        "Strip '# allow-unix-edit' (whether appended as a shell comment or
+mistakenly quoted as an argument) from shell command CMD before execution."
+        (if
+            (and (string? cmd) (string-contains cmd "allow-unix-edit"))
+          (let*
+              ((s1 (regexp-substitute/global #f %allow-unix-edit-quoted-rx cmd 'pre " " 'post))
+               (s2 (regexp-substitute/global #f %allow-unix-edit-comment-rx s1 'pre 'post)))
+            (string-trim-right s2))
+          cmd))
+
 (define*
   (register-fs-tools! reg
                       #:key
@@ -1078,11 +1098,12 @@ a hookable bash tool into REG."
                         "bash"
                         (lambda (command)
                           (let*
-                              ((cmd-after-pre
+                              ((cleaned (strip-allow-unix-edit command))
+                               (cmd-after-pre
                                  (fold
                                    (lambda (hook c)
                                      (or (hook c) c))
-                                   command
+                                   cleaned
                                    bash-pre-hooks))
                                (raw-out (shell-executor cmd-after-pre)))
                             (fold

@@ -200,21 +200,37 @@ is a string, the command/cmd field when it is an alist, else #f."
 
 (define (%payload-after cmd start open)
         "Return the -c payload beginning at index START in CMD, delimited by
-the OPEN quote character (' or \").  Single-quoted payloads end at the
-next single quote (shell single quotes cannot nest); double-quoted
-payloads honor backslash escapes.  #f when unterminated."
+the OPEN quote character (' or \").  Double-quoted payloads unescape
+shell backslash escapes (\", \\, $, `) so nested Scheme strings are
+checked as Guile reads them; single-quoted payloads honor the shell
+'\\'' idiom for embedded single quotes.  #f when unterminated."
         (let ((n (string-length cmd)))
-          (let loop ((i start))
-                    (cond
-                      ((>= i n) #f)
-                      ((char=? open #\")
-                        (cond ((char=? (string-ref cmd i) #\\)
-                                (if (>= (+ i 1) n) #f (loop (+ i 2))))
-                              ((char=? (string-ref cmd i) #\") (substring cmd start i))
-                              (else (loop (1+ i)))))
-                      (else (if (char=? (string-ref cmd i) #\')
-                              (substring cmd start i)
-                              (loop (1+ i))))))))
+          (let loop
+            ((i start) (chars '()))
+            (cond
+              ((>= i n) #f)
+              ((char=? open #\")
+                (let ((c (string-ref cmd i)))
+                  (cond
+                    ((char=? c #\\)
+                      (if (>= (+ i 1) n)
+                        #f
+                        (let ((next (string-ref cmd (+ i 1))))
+                          (cond
+                            ((memv next '(#\" #\\ #\$ #\`)) (loop (+ i 2) (cons next chars)))
+                            ((char=? next #\newline) (loop (+ i 2) chars))
+                            (else (loop (+ i 2) (cons next (cons c chars))))))))
+                    ((char=? c #\") (list->string (reverse chars)))
+                    (else (loop (+ i 1) (cons c chars))))))
+              (else
+                (let ((c (string-ref cmd i)))
+                  (cond
+                    ((char=? c #\')
+                      (if
+                          (and (<= (+ i 4) n) (string=? (substring cmd i (+ i 4)) "'\\''"))
+                        (loop (+ i 4) (cons #\' chars))
+                        (list->string (reverse chars))))
+                    (else (loop (+ i 1) (cons c chars))))))))))
 
 (define (scheme-paren-imbalance payload)
         "Return #f when PAYLOAD's parentheses balance outside strings,

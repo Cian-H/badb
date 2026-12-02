@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.02.17] - 2026-12-02
+## [2026.12.02.18] - 2026-12-02
 
 ### Bug Fixes
 
@@ -56,6 +56,7 @@ All notable changes to `badb` will be documented in this file.
 - *(test)* Disable Nerd Font auto-detection in UI and TUI E2E tests
 - *(capabilities-structural-editing)* Diff-check lint findings in isolated session (ui-jru)
 - *(agents-subagent)* Clean up investigate output and raise offload threshold
+- *(ui-9pz)* Raise offload threshold to 8KB for search/eval tools and deduplicate multi-query ctx_search
 
 ### CI
 

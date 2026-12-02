@@ -443,15 +443,16 @@ unbounded raw search on the next turn."
         "Execute a shell command passed as a string or tool-call argument alist."
         (let
             ((cmd
-               (cond
-                 ((string? cmd-or-arg) cmd-or-arg)
-                 ((and (pair? cmd-or-arg) (pair? (car cmd-or-arg)))
-                   (or (assoc-ref cmd-or-arg "command")
-                       (assoc-ref cmd-or-arg 'command)
-                       (assoc-ref cmd-or-arg "cmd")
-                       (assoc-ref cmd-or-arg 'cmd)
-                       (cdar cmd-or-arg)))
-                 (else (object->string cmd-or-arg)))))
+               (strip-allow-unix-edit
+                 (cond
+                   ((string? cmd-or-arg) cmd-or-arg)
+                   ((and (pair? cmd-or-arg) (pair? (car cmd-or-arg)))
+                     (or (assoc-ref cmd-or-arg "command")
+                         (assoc-ref cmd-or-arg 'command)
+                         (assoc-ref cmd-or-arg "cmd")
+                         (assoc-ref cmd-or-arg 'cmd)
+                         (cdar cmd-or-arg)))
+                   (else (object->string cmd-or-arg))))))
           (call-with-values
             (lambda ()
               (execute-shell-command cmd #:bash? #t))

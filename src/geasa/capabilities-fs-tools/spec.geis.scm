@@ -407,7 +407,24 @@
                   (format #f "~s" (registry-metadata reg "read_file"))
                   "start_line"))
               (test-assert "file_search is registered"
-                           (procedure? (registry-lookup reg "file_search")))))
+                           (procedure? (registry-lookup reg "file_search")))
+              (let ((executed #f) (reg2 (make-registry)))
+                (register-fs-tools! reg2
+                                    #:shell-executor
+                                    (lambda (cmd)
+                                      (set! executed cmd)
+                                      "[exit 0]"))
+                (let ((bash-fn (registry-lookup reg2 "bash")))
+                  (bash-fn "perl -pi -e 's/a/b/' foo.scm '# allow-unix-edit'")
+                  (test-equal
+                    "bash strips quoted # allow-unix-edit before execution"
+                    "perl -pi -e 's/a/b/' foo.scm"
+                    executed)
+                  (bash-fn "sed -i 's/a/b/' foo.scm # allow-unix-edit")
+                  (test-equal
+                    "bash strips comment # allow-unix-edit before execution"
+                    "sed -i 's/a/b/' foo.scm"
+                    executed)))))
 
 (spec-end)
 (spec-exit)

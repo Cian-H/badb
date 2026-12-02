@@ -688,21 +688,30 @@ provenance to JRN, and returns (values result is-error?)."
           (and (member name %mutation-tool-names) #t)))
 
 (define-record-type <loop-detector>
-                    (%make-loop-detector window warn-after halt-after history warned exploratory-turns)
+                    (%make-loop-detector window
+                                         warn-after
+                                         halt-after
+                                         history
+                                         warned
+                                         exploratory-turns
+                                         has-mutated?)
                     loop-detector?
                     (window loop-detector-window)
                     (warn-after loop-detector-warn-after)
                     (halt-after loop-detector-halt-after)
                     (history loop-detector-history set-loop-detector-history!)
                     (warned loop-detector-warned set-loop-detector-warned!)
-                    (exploratory-turns loop-detector-exploratory-turns set-loop-detector-exploratory-turns!))
+                    (exploratory-turns
+                      loop-detector-exploratory-turns
+                      set-loop-detector-exploratory-turns!)
+                    (has-mutated? loop-detector-has-mutated? set-loop-detector-has-mutated?!))
 
 (define*
   (make-loop-detector #:key (window 12) (warn-after 3) (halt-after 5))
   "Create a loop detector watching the last WINDOW executed tool calls,
 warning on the first signature repeated WARN-AFTER times and halting on
 HALT-AFTER repeats."
-  (%make-loop-detector window warn-after halt-after '() '() 0))
+  (%make-loop-detector window warn-after halt-after '() '() 0 #f))
 
 (define (tool-call-signature tc)
         "Return a canonical identity string for TOOL-CALL: name plus a
@@ -1070,18 +1079,20 @@ present; otherwise it injects the hardcoded checkpoint message."
         (let
             ((has-mutation? (any mutation-tool-call? tool-calls)))
           (if has-mutation?
-            (set-loop-detector-exploratory-turns! det 0)
-            (let
-                ((count (+ (or (loop-detector-exploratory-turns det) 0) 1)))
-              (set-loop-detector-exploratory-turns! det count)
-              (when (= count 3)
-                (unless (session-exploration-checkpoint! session)
-                  (set-react-session-messages! session
-                                               (append (react-session-messages session)
-                                                       (list
-                                                         `((role . "user")
-                                                           (content .
-                                                                    "[Exploration checkpoint] You've spent three tool turns investigating without an edit or test. Briefly summarize what you've learned and name the next question or action. If more exploration is needed, continue with a specific question to resolve; don't make an edit or create a geis bundle just to satisfy this reminder. Check 'geis.index' only if a relevant project capability could help."))))))))))
+            (begin (set-loop-detector-has-mutated?! det #t)
+                   (set-loop-detector-exploratory-turns! det 0))
+            (unless (loop-detector-has-mutated? det)
+              (let
+                  ((count (+ (or (loop-detector-exploratory-turns det) 0) 1)))
+                (set-loop-detector-exploratory-turns! det count)
+                (when (= count 3)
+                  (unless (session-exploration-checkpoint! session)
+                    (set-react-session-messages! session
+                                                 (append (react-session-messages session)
+                                                         (list
+                                                           `((role . "user")
+                                                             (content .
+                                                                      "[Exploration checkpoint] You've spent three tool turns investigating without an edit or test. Briefly summarize what you've learned and name the next question or action. If more exploration is needed, continue with a specific question to resolve; don't make an edit or create a geis bundle just to satisfy this reminder. Check 'geis.index' only if a relevant project capability could help.")))))))))))
         ;; Track identical tool call repetitions
         (let loop
           ((rest tool-calls) (outcome #f))

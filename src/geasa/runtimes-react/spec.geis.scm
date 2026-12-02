@@ -861,7 +861,18 @@
                   (any
                     (lambda (m)
                       (string-contains (or (assoc-ref m 'content) "") "[Exploration checkpoint]"))
-                    (react-session-messages session))))))
+                    (react-session-messages session))))
+              (let ((session (make-session '())))
+                (detect-step-loops! session
+                                    (list '((name . "edit_file") (arguments . ((path . "a.scm"))))))
+                (trip! session)
+                (test-assert
+                  "post-edit verification turns do not trigger exploration checkpoint"
+                  (not
+                    (any
+                      (lambda (m)
+                        (string-contains (or (assoc-ref m 'content) "") "[Exploration checkpoint]"))
+                      (react-session-messages session)))))))
 
 (test-group "react-result-offloading"
             (let*
