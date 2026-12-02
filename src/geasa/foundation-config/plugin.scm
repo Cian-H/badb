@@ -67,6 +67,8 @@
                  badb-config-allow-missing-thinking?
                  badb-config-agents
                  badb-config-get-agent
+                 badb-config-resolve-agent
+                 %default-subagent-names
                  badb-config-set-agent!
                  badb-config-delete-agent!
                  badb-config-harness-agent
@@ -587,6 +589,45 @@ form itself, which would corrupt single-role configurations."
          (name-str (symbol->string name-sym))
          (roles (badb-config-agents config)))
     (or (assq-ref roles name-sym) (assoc-ref roles name-str))))
+
+(define %default-subagent-names
+        '("investigate" "verify_tests" "code_review"
+          "extract_chunks" "verified_lookup"))
+
+(define (merge-agent-props base overlay)
+        "Merge BASE and OVERLAY agent property alists; OVERLAY keys win."
+        (append overlay
+                (filter (lambda (p)
+                          (and (pair? p) (not (assq (car p) overlay))))
+                        base)))
+
+(define (resolve-agent-parent-name name-str entry)
+        (let ((raw-ext (and entry (get-prop entry 'extends #f))))
+          (cond
+            ((not entry)
+              (and (member name-str %default-subagent-names) "subagent"))
+            ((and raw-ext
+                  (not (equal? raw-ext "none"))
+                  (let ((s (ensure-string raw-ext)))
+                    (and (not (string-null? s)) s))))
+            (else #f))))
+
+(define (badb-config-resolve-agent config name)
+        "Resolve agent NAME in CONFIG, following (extends <base>) chains with
+cycle detection.  Unconfigured built-in subagents (%default-subagent-names)
+implicitly inherit from \"subagent\"."
+        (let resolve ((cur name) (visited '()))
+                     (let ((cur-str (ensure-string cur)))
+                       (if (member cur-str visited)
+                         #f
+                         (let* ((entry (badb-config-get-agent config cur))
+                                (parent-name (resolve-agent-parent-name cur-str entry))
+                                (parent-entry (and parent-name (resolve parent-name (cons cur-str visited)))))
+                           (cond
+                             ((and parent-entry entry) (merge-agent-props parent-entry entry))
+                             (entry entry)
+                             (parent-entry parent-entry)
+                             (else #f)))))))
 
 (define*
   (badb-config-synthesis-model config #:optional (default (or (getenv "BADB_SYNTHESIS_MODEL") "qwen3.6-35b-a3b")))

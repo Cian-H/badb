@@ -1520,11 +1520,15 @@ management only: providers, endpoints, and associated models)."
         "Return the external command string for agent ANAME in CFG when ANAME
 is configured as a non-badb agent, or #f when it uses badb."
         (let*
-            ((entry (and cfg aname (badb-config-get-agent cfg aname)))
+            ((entry (and cfg aname (badb-config-resolve-agent cfg aname)))
              (cmd (and entry (get-prop entry 'command #f))))
           (and (string? cmd)
                (let ((trimmed (string-trim-both cmd)))
                  (and (not (string-null? trimmed)) (not (string=? trimmed "badb")) trimmed)))))
+
+(define %default-agent-names
+        '("subagent" "synthesis" "investigate" "verify_tests" "code_review"
+          "extract_chunks" "verified_lookup"))
 
 (define
   (config-modal-agent-entries cfg cur-ep cur-model)
@@ -1543,7 +1547,7 @@ harness agent, defaulting to 'badb', pinned at the top with a ★ active indicat
          (delete-duplicates
            (cons harness-name
                  (cons "badb"
-                       (append '("investigate" "synthesis")
+                       (append %default-agent-names
                                (map
                                  (lambda (a)
                                    (ensure-string (car a)))
@@ -1563,7 +1567,15 @@ harness agent, defaulting to 'badb', pinned at the top with a ★ active indicat
           (map
             (lambda (aname)
               (let*
-                  ((entry (and cfg (badb-config-get-agent cfg aname)))
+                  ((raw-entry (and cfg (badb-config-get-agent cfg aname)))
+                   (entry (and cfg (badb-config-resolve-agent cfg aname)))
+                   (ext-base
+                     (let ((raw-e (and raw-entry (get-prop raw-entry 'extends #f))))
+                       (cond
+                         ((and raw-e (not (equal? raw-e "none"))) (ensure-string raw-e))
+                         ((and (not raw-entry) (member aname %default-subagent-names)) "subagent")
+                         (else #f))))
+                   (ext-tag (if ext-base (format #f " (extends ~a)" ext-base) ""))
                    (parent? (string=? aname harness-name))
                    (ext-cmd (and cfg (agent-external-command cfg aname)))
                    (prov (or (and entry (get-prop entry 'provider #f)) "inherit"))
@@ -1600,13 +1612,15 @@ harness agent, defaulting to 'badb', pinned at the top with a ★ active indicat
                   (description .
                                ,(if ext-cmd
                                   (format #f
-                                          "External agent '~a' | Command: ~a (geis disabled)~a (Space/Enter to manage)"
+                                          "External agent '~a'~a | Command: ~a (geis disabled)~a (Space/Enter to manage)"
                                           aname
+                                          ext-tag
                                           ext-cmd
                                           used-str)
                                   (format #f
-                                          "Agent '~a'~a | Provider: ~a | Model: ~a~a (Space/Enter to manage)"
+                                          "Agent '~a'~a~a | Provider: ~a | Model: ~a~a (Space/Enter to manage)"
                                           aname
+                                          ext-tag
                                           (if parent?
                                             " [active parent harness]"
                                             "")
@@ -1857,19 +1871,41 @@ plus models recorded on the provider preset in CFG)."
            '())))
     (delete-duplicates (append live recorded) string=?)))
 
+(define (agent-seed-entry cfg aname)
+        "Return ANAME's config alist, seeding (extends \"subagent\") when ANAME
+is an unconfigured default subagent."
+        (or (and cfg (badb-config-get-agent cfg aname))
+            (if (member aname %default-subagent-names)
+              '((extends "subagent"))
+              '())))
+
+(define (agent-available-bases cfg exclude-name)
+        "Return picker items for base agents to extend, excluding EXCLUDE-NAME."
+        (let* ((harness-name (if cfg (badb-config-harness-agent cfg) "badb"))
+               (raw (if cfg (badb-config-agents cfg) '()))
+               (names (delete-duplicates
+                        (filter (lambda (n) (not (string=? n exclude-name)))
+                                (cons harness-name
+                                      (append %default-agent-names
+                                              (map (lambda (a) (ensure-string (car a))) raw))))
+                        string=?)))
+          (cons '((key . #f) (label . "none (standalone)") (value . "Do not inherit from another agent"))
+                (map (lambda (n) `((key . ,n) (label . ,n) (value . "Extend this agent")))
+                     names))))
+
 (define
   (config-pick-agent-model! st cfg aname prov-name)
   "Open a model selector for agent ANAME using PROV-NAME's available models
 with an optional manual write-in entry."
   (let*
       ((harness-name (badb-config-harness-agent cfg))
-       (cur-entry (or (badb-config-get-agent cfg aname) '()))
+       (cur-entry (agent-seed-entry cfg aname))
        (cur-mdl (or (get-prop cur-entry 'model #f) ""))
        (models (config-provider-models cfg prov-name (tui-client st)))
        (apply-model!
          (lambda (mdl)
            (let
-               ((fresh (or (badb-config-get-agent cfg aname) '())))
+               ((fresh (agent-seed-entry cfg aname)))
              (badb-config-set-agent! cfg aname (%set-prop-in-alist fresh 'model mdl))
              (when (string=? aname harness-name)
                (badb-config-set-model-name! cfg mdl)
@@ -1919,7 +1955,7 @@ with an optional manual write-in entry."
              (save-provider!
                (lambda (p)
                  (let*
-                     ((fresh (or (badb-config-get-agent cfg aname) '()))
+                     ((fresh (agent-seed-entry cfg aname))
                       (upd
                         (if p
                           (%set-prop-in-alist fresh 'provider p)
@@ -1949,13 +1985,14 @@ with an optional manual write-in entry."
                  (if (string=? aname harness-name)
                    '()
                    '(((key . set-command) (label . "Set Agent Command / Type") (value . ""))
+                     ((key . set-extends) (label . "Set Base Agent (extends)") (value . ""))
                      ((key . delete) (label . "Delete Agent") (value . "")))))))
           (tui-open-picker-modal! st
                                   (format #f "Agent: ~a" aname)
                                   actions
                                   (lambda (act)
                                     (let
-                                        ((fresh (or (badb-config-get-agent cfg aname) '())))
+                                        ((fresh (agent-seed-entry cfg aname)))
                                       (case (assq-ref act 'key)
                                         ((set-provider-and-model)
                                           (tui-open-picker-modal! st
@@ -1994,6 +2031,25 @@ with an optional manual write-in entry."
                                                                            (badb-config-set-agent! cfg aname upd)
                                                                            (tui-try-save-config! st)
                                                                            (tui-open-config-modal! st 'agents)))))
+                                        ((set-extends)
+                                          (tui-open-picker-modal! st
+                                                                  (format #f "Base agent for '~a'" aname)
+                                                                  (agent-available-bases cfg aname)
+                                                                  (lambda (sel)
+                                                                    (let* ((base (assq-ref sel 'key))
+                                                                           (cleaned (filter
+                                                                                      (lambda (x)
+                                                                                        (not (and (pair? x) (eq? (car x) 'extends))))
+                                                                                      fresh))
+                                                                           (upd (cond
+                                                                                  (base (%set-prop-in-alist cleaned 'extends base))
+                                                                                  ((member aname %default-subagent-names)
+                                                                                    (%set-prop-in-alist cleaned 'extends "none"))
+                                                                                  (else cleaned))))
+                                                                      (badb-config-set-agent! cfg aname upd)
+                                                                      (tui-try-save-config! st)
+                                                                      (tui-open-config-modal! st 'agents)))
+                                                                  'agents))
                                         ((delete) (badb-config-delete-agent! cfg aname)
                                                   (tui-try-save-config! st)
                                                   (tui-open-config-modal! st 'agents)))))
@@ -2084,7 +2140,7 @@ with an optional manual write-in entry."
                                                (names
                                                  (delete-duplicates
                                                    (cons harness-name
-                                                         (append '("investigate" "synthesis")
+                                                         (append %default-agent-names
                                                                  (map
                                                                    (lambda (a)
                                                                      (ensure-string (car a)))
@@ -2219,9 +2275,18 @@ with an optional manual write-in entry."
                                      "New Agent Name"
                                      ""
                                      (lambda (aname)
-                                       (badb-config-set-agent! cfg aname '())
-                                       (tui-try-save-config! st)
-                                       (tui-open-config-modal! st 'agents))))
+                                       (tui-open-picker-modal! st
+                                                               (format #f "Extend agent for '~a'?" aname)
+                                                               (agent-available-bases cfg aname)
+                                                               (lambda (sel)
+                                                                 (let ((base (assq-ref sel 'key)))
+                                                                   (badb-config-set-agent!
+                                                                     cfg
+                                                                     aname
+                                                                     (if base `((extends ,base)) '()))
+                                                                   (tui-try-save-config! st)
+                                                                   (tui-open-config-modal! st 'agents)))
+                                                               'agents))))
       ((config-agent-actions) (config-agent-action! st cfg item))
       ((config-create-persona)
         (tui-open-text-prompt-modal! st

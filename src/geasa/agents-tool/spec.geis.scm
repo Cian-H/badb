@@ -233,5 +233,33 @@
                 '("capabilities-git")
                 (agentic-tool-geasa res-badb))))
 
+(test-group
+  "agentic-tool-inherits-from-default-subagent"
+  (let* ((cfg
+           (make-badb-config #:options
+                             '((providers (sub-prov (endpoint "http://sub/v1") (api-key "sub-key")))
+                               (agents (subagent (provider "sub-prov") (model "sub-model"))
+                                (code_review (extends "subagent") (model "rev-model"))))))
+         (inv-tool (make-agentic-tool #:name "investigate"
+                                      #:default-persona-id "persona-investigator"
+                                      #:runner (lambda (p c a) p)))
+         (rev-tool (make-agentic-tool #:name "code_review"
+                                      #:default-persona-id "persona-investigator"
+                                      #:runner (lambda (p c a) p)))
+         (res-inv (agentic-tool-resolve-binding inv-tool cfg))
+         (res-rev (agentic-tool-resolve-binding rev-tool cfg)))
+    (test-equal "unconfigured investigate inherits subagent endpoint"
+                "http://sub/v1"
+                (assoc-ref res-inv 'endpoint))
+    (test-equal "unconfigured investigate inherits subagent model"
+                "sub-model"
+                (assoc-ref res-inv 'model))
+    (test-equal "code_review inherits subagent endpoint via extends"
+                "http://sub/v1"
+                (assoc-ref res-rev 'endpoint))
+    (test-equal "code_review overrides subagent model"
+                "rev-model"
+                (assoc-ref res-rev 'model))))
+
 (spec-end)
 (spec-exit)

@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.02.29] - 2026-12-02
+## [2026.12.02.30] - 2026-12-02
 
 ### Bug Fixes
 
@@ -127,6 +127,7 @@ All notable changes to `badb` will be documented in this file.
 - *(agents-verify-tests)* Add verify_tests agentic tool and persona-test-runner
 - *(agents-code-review)* Add code_review agentic tool and persona-reviewer
 - *(agents-extract-chunks)* Add extract_chunks agentic tool and persona-extractor
+- *(agents-verified-lookup)* Add verified_lookup agentic tool and persona-fact-checker
 
 ### Miscellaneous Tasks
 

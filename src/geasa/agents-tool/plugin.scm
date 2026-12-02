@@ -83,7 +83,7 @@ command, external? is #t and geasa is forced to '() (geis disabled)."
          (or
            (and tool-entry (get-prop tool-entry 'agent #f))
            (agentic-tool-persona-name tool)))
-       (agent-entry (and config agent-name (badb-config-get-agent config agent-name)))
+       (agent-entry (and config agent-name (badb-config-resolve-agent config agent-name)))
        (cmd-raw (and agent-entry (get-prop agent-entry 'command #f)))
        (cmd
          (and (string? cmd-raw)

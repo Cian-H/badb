@@ -158,7 +158,7 @@ persona-* bundle.  Falls back to DEFAULT-PERSONA when CONFIG specifies no
 persona."
   (let*
       ((agent-key (or agent-name name))
-       (entry (or (badb-config-get-agent config agent-key) '()))
+       (entry (or (badb-config-resolve-agent config agent-key) '()))
        (persona-id (or (get-prop entry 'persona #f) default-persona))
        (custom-persona (and persona-id (badb-config-get-persona config persona-id)))
        (persona-text

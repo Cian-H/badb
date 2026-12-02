@@ -631,5 +631,34 @@
                 #f
                 (badb-config-get-agentic-tool cfg "my_tool"))))
 
+(test-group
+  "agent-inheritance-and-default-subagent"
+  (let ((cfg
+          (make-badb-config #:options
+                            '((agents
+                               (subagent (provider "fast-prov") (model "sub-model"))
+                               (code_review (extends "subagent") (model "review-model"))
+                               (verify_tests (extends "none") (model "only-test-model"))
+                               (cycle_a (extends "cycle_b"))
+                               (cycle_b (extends "cycle_a")))))))
+    (test-equal "unmodified default subagent inherits provider from subagent"
+                "fast-prov"
+                (get-prop (badb-config-resolve-agent cfg "extract_chunks") 'provider #f))
+    (test-equal "unmodified default subagent inherits model from subagent"
+                "sub-model"
+                (get-prop (badb-config-resolve-agent cfg "extract_chunks") 'model #f))
+    (test-equal "extended agent inherits provider from base"
+                "fast-prov"
+                (get-prop (badb-config-resolve-agent cfg "code_review") 'provider #f))
+    (test-equal "extended agent overrides model"
+                "review-model"
+                (get-prop (badb-config-resolve-agent cfg "code_review") 'model #f))
+    (test-equal "extends none opts out of subagent inheritance"
+                #f
+                (get-prop (badb-config-resolve-agent cfg "verify_tests") 'provider #f))
+    (test-equal "cycle does not infinite loop"
+                "cycle_b"
+                (get-prop (badb-config-resolve-agent cfg "cycle_a") 'extends #f))))
+
 (spec-end)
 (spec-exit)
