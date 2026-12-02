@@ -40,7 +40,8 @@
                #:use-module
                (srfi srfi-19)
                #:use-module
-               ((geasa surfaces-tui transcript) #:select (split-thoughts-and-content))
+               ((geasa surfaces-tui transcript) #:select
+                (split-thoughts-and-content format-tool-call-summary))
                #:export
                (classify-input normalize-scheme-expr
                                make-repl-mod
@@ -978,7 +979,7 @@ resume menu."
                              ((fn (or (prop-ref tc 'function) tc))
                               (nm (or (prop-ref fn 'name) "tool"))
                               (args (or (prop-ref fn 'arguments) "{}")))
-                           `((role . "tool-call") (content . ,(format #f "Invoking tool: ~a (~a)" nm args)))))
+                           `((role . "tool-call") (content . ,(format-tool-call-summary nm args)))))
                        tcs)))
                 (append main-card tc-cards))))))
 

@@ -4,89 +4,103 @@
 ;;; splitting, status indicators, collapsible block formatting, row cache, and key mapping.
 
 (define-module (geasa surfaces-tui transcript)
-               #:use-module (geasa surfaces-tui editor)
-               #:use-module (geasa surfaces-tui markdown)
-               #:use-module (geasa foundation-util plugin)
-               #:use-module (ice-9 format)
-               #:use-module (ice-9 popen)
-               #:use-module (ice-9 regex)
-               #:use-module (rnrs bytevectors)
-               #:use-module (srfi srfi-1)
-               #:use-module (srfi srfi-9)
-               #:re-export (process-fenced-code-blocks)
-               #:export (split-thoughts-and-content
-                          color-symbol->ncurses-constant
-                          %spinner-frames
-                          streaming-spinner-glyph
-                          get-prompt-indicator
-                          format-rule-line
-                          status->theme-role
-                          format-header-segments
-                          format-keymap-line
-                          steering-key-handle
-                          steering-pending-line
-                          agent-run-active?
-                          spinner-active-status?
-                          format-osc-tab-title
-                          reset-osc-tab-title
-                          %status-tags
-                          segment-line
-                          block-row-segments
-                          replace-nth
-                          message-collapsed?
-                          message-with-collapsed
-                          make-collapsed-message
-                          message-toggle-collapsed
-                          default-collapsed-role?
-                          message-collapsible?
-                          default-collapse-message
-                          %collapsed-preview-chars
-                          thoughts-preview
-                          format-collapsed-summary-line
-                          message-role-label
-                          message-role-icon
-                          message-role->theme-role
-                          system-message-label
-                          make-block-entry
-                          format-card-header
-                          format-card-divider
-                          card-gutter-glyph
-                          message-block-label
-                          format-message-entry
-                          format-collapsed-message-rows
-                          <row-cache>
-                          row-cache?
-                          make-row-cache
-                          row-cache-rows
-                          row-cache-invalidate!
-                          row-cache-clear!
-                          row-cache-prune!
-                          key->code
-                          resolve-modified-key
-                          base64-encode-string
-                          osc52-copy-sequence
-                          %clipboard-fallback-enabled?
-                          clipboard-copy!
-                          extract-fenced-code-blocks
-                          annotate-code-block-copy-pills
-                          foldable-card-message?
-                          transcript-fold-all!
-                          <transcript-search>
-                          make-transcript-search
-                          transcript-search?
-                          transcript-search-active?
-                          transcript-search-input-active?
-                          transcript-search-query
-                          transcript-search-matches
-                          transcript-search-current-idx
-                          transcript-find-matching-rows
-                          transcript-search-open
-                          transcript-search-close
-                          transcript-search-with-input-active
-                          transcript-search-update
-                          transcript-search-step
-                          transcript-search-current-row
-                          transcript-search-scroll-offset))
+               #:use-module
+               (geasa surfaces-tui editor)
+               #:use-module
+               (geasa surfaces-tui markdown)
+               #:use-module
+               (geasa foundation-util plugin)
+               #:use-module
+               (json)
+               #:use-module
+               (ice-9 format)
+               #:use-module
+               (ice-9 popen)
+               #:use-module
+               (ice-9 regex)
+               #:use-module
+               (rnrs bytevectors)
+               #:use-module
+               (srfi srfi-1)
+               #:use-module
+               (srfi srfi-9)
+               #:re-export
+               (process-fenced-code-blocks)
+               #:export
+               (format-tool-call-summary
+                 split-thoughts-and-content
+                 color-symbol->ncurses-constant
+                 %spinner-frames
+                 streaming-spinner-glyph
+                 get-prompt-indicator
+                 format-rule-line
+                 status->theme-role
+                 format-header-segments
+                 format-keymap-line
+                 steering-key-handle
+                 steering-pending-line
+                 agent-run-active?
+                 spinner-active-status?
+                 format-osc-tab-title
+                 reset-osc-tab-title
+                 %status-tags
+                 segment-line
+                 block-row-segments
+                 replace-nth
+                 message-collapsed?
+                 message-with-collapsed
+                 make-collapsed-message
+                 message-toggle-collapsed
+                 default-collapsed-role?
+                 message-collapsible?
+                 default-collapse-message
+                 %collapsed-preview-chars
+                 thoughts-preview
+                 format-collapsed-summary-line
+                 message-role-label
+                 message-role-icon
+                 message-role->theme-role
+                 system-message-label
+                 make-block-entry
+                 format-card-header
+                 format-card-divider
+                 card-gutter-glyph
+                 message-block-label
+                 format-message-entry
+                 format-collapsed-message-rows
+                 <row-cache>
+                 row-cache?
+                 make-row-cache
+                 row-cache-rows
+                 row-cache-invalidate!
+                 row-cache-clear!
+                 row-cache-prune!
+                 key->code
+                 resolve-modified-key
+                 base64-encode-string
+                 osc52-copy-sequence
+                 %clipboard-fallback-enabled?
+                 clipboard-copy!
+                 extract-fenced-code-blocks
+                 annotate-code-block-copy-pills
+                 foldable-card-message?
+                 transcript-fold-all!
+                 <transcript-search>
+                 make-transcript-search
+                 transcript-search?
+                 transcript-search-active?
+                 transcript-search-input-active?
+                 transcript-search-query
+                 transcript-search-matches
+                 transcript-search-current-idx
+                 transcript-find-matching-rows
+                 transcript-search-open
+                 transcript-search-close
+                 transcript-search-with-input-active
+                 transcript-search-update
+                 transcript-search-step
+                 transcript-search-current-row
+                 transcript-search-scroll-offset))
 
 ;;;
 ;;; Model Thoughts & Reasoning Separation Helper
@@ -1320,3 +1334,73 @@ Returns (values new-messages collapsed? changed-count)."
                       (desired-start
                         (max 0 (min max-scroll (- row (quotient view-height 2))))))
                  (max 0 (- total-lines view-height desired-start))))))
+(define (%format-tool-arg-val v)
+        (let*
+            ((raw
+               (cond
+                 ((string? v)
+                   (string-map
+                     (lambda (c)
+                       (if (or (char=? c #\newline) (char=? c #\return))
+                         #\space
+                         c))
+                     (string-trim-both v)))
+                 ((or (number? v) (boolean? v) (symbol? v)) (format #f "~a" v))
+                 ((null? v) "{}")
+                 (else (safe-json-string v)))))
+          (if (> (string-length raw) 120)
+            (string-append (substring raw 0 117) "...")
+            raw)))
+
+(define (format-tool-call-summary name args)
+        "Format a tool invocation NAME with ARGS (alist, JSON string, or #f) as a
+clean, structured summary instead of raw Lisp S-expressions."
+        (let*
+            ((tname
+               (if
+                   (and (string? name) (not (string-null? name)))
+                 name
+                 "tool"))
+             (parsed
+               (cond
+                 ((pair? args) args)
+                 ((and (string? args) (not (string-null? (string-trim-both args))))
+                   (catch #t
+                     (lambda ()
+                       (json-string->scm args))
+                     (lambda _
+                       args)))
+                 (else '())))
+             (pairs
+               (if (and (list? parsed) (every pair? parsed))
+                 parsed
+                 '())))
+          (cond
+            ((pair? pairs)
+              (if
+                  (and (null? (cdr pairs))
+                       (let
+                           ((line
+                              (format #f
+                                      "▶ ~a  ~a: ~a"
+                                      tname
+                                      (caar pairs)
+                                      (%format-tool-arg-val (cdar pairs)))))
+                         (<= (string-length line) 76)))
+                (format #f
+                        "▶ ~a  ~a: ~a"
+                        tname
+                        (caar pairs)
+                        (%format-tool-arg-val (cdar pairs)))
+                (string-join
+                  (cons (string-append "▶ " tname)
+                        (map
+                          (lambda (kv)
+                            (format #f "  ~a: ~a" (car kv) (%format-tool-arg-val (cdr kv))))
+                          pairs))
+                  "\n")))
+            ((and (string? parsed)
+                  (not (string-null? (string-trim-both parsed)))
+                  (not (string=? (string-trim-both parsed) "{}")))
+              (format #f "▶ ~a  ~a" tname (%format-tool-arg-val parsed)))
+            (else (string-append "▶ " tname)))))

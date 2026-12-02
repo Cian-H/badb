@@ -3242,6 +3242,25 @@
                 "COPIED (16 chars)"
                 (tui-status-text st))))
 
+(test-group "tool-call-formatting"
+            (test-equal "empty tool args format cleanly"
+                        "▶ list_dir"
+                        (format-tool-call-summary "list_dir" "{}"))
+            (test-equal
+              "single short arg formats on one line"
+              "▶ read_file  path: src/main.scm"
+              (format-tool-call-summary "read_file" '((path . "src/main.scm"))))
+            (let
+                ((multi
+                   (format-tool-call-summary "read_file"
+                                             "{\"Path\":\"/tmp/a.txt\",\"StartLine\":10}")))
+              (test-assert
+                "multi-arg JSON formats as structured lines without Lisp parens"
+                (and (string-contains multi "▶ read_file\n")
+                     (string-contains multi "  Path: /tmp/a.txt")
+                     (string-contains multi "  StartLine: 10")
+                     (not (string-contains multi "(("))))))
+
 (spec-end)
 
 (spec-exit)

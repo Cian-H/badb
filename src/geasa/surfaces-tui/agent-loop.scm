@@ -338,61 +338,69 @@ and set urgent-steer-requested?."
                    (set-tui-status-text! st (format #f "SYSTEMONE: ~a" action))
                    (tui-render! st))))))
 
-(define (%make-tui-react-hooks st max-react-iters on-command!)
-        (list
-          (cons 'on-step
-                (lambda (iter phase)
-                  (when (eq? phase 'starting)
-                    (tui-commit-react-stream-message! st)
-                    (tui-reset-react-stream-state! st))
-                  (set-tui-status-text! st
-                                        (cond
-                                          ((and (pair? phase) (eq? (car phase) 'rate-limited))
-                                            (format #f
-                                                    "RATE LIMITED (~as)..."
-                                                    (inexact->exact (ceiling (or (cdr phase) 1)))))
-                                          (max-react-iters (format #f "REACT [~a/~a]" iter max-react-iters))
-                                          (else (format #f "REACT [~a]" iter))))
-                  (when (memq phase '(tools-executed loop-detected))
-                    (let ((sess (current-react-session)))
-                      (when (react-session? sess)
-                        (set-tui-llm-history! st (react-session-messages sess))
-                        (persist-session-file! (tui-session-file st) (tui-llm-history st)))))
-                  (tui-poll-steering-input! st on-command!)
-                  (tui-request-render! st)))
-          (cons 'on-tool-call
-                (lambda (tc)
-                  (let ((t-name (prop-ref tc 'name))
-                        (t-args (prop-ref tc 'arguments)))
-                    (set-tui-status-text! st (format #f "TOOL: ~a..." t-name))
-                    (tui-add-msg! st "tool-call" (format #f "Invoking tool: ~a (~s)" t-name t-args))
-                    (tui-poll-steering-input! st on-command!)
-                    (tui-request-render! st))))
-          (cons 'on-tool-result
-                (lambda (tc res err?)
-                  (let* ((t-name (prop-ref tc 'name))
-                         (blocked? (tool-result-blocked-payload? res))
-                         (res-str (if (string? res) res (safe-json-string res)))
-                         (preview (if (> (string-length res-str) 200)
-                                    (string-append (substring res-str 0 200) "...")
-                                    res-str)))
-                    (tui-add-msg! st
-                                  "tool-result"
+(define
+  (%make-tui-react-hooks st max-react-iters on-command!)
+  (list
+    (cons 'on-step
+          (lambda (iter phase)
+            (when (eq? phase 'starting)
+              (tui-commit-react-stream-message! st)
+              (tui-reset-react-stream-state! st))
+            (set-tui-status-text! st
                                   (cond
-                                    (blocked? (format #f "Tool ~a blocked (duplicate call): ~a" t-name preview))
-                                    (err? (format #f "Tool ~a failed: ~a" t-name preview))
-                                    (else (format #f "Tool ~a returned: ~a" t-name preview))))
-                    (tui-poll-steering-input! st on-command!)
-                    (tui-request-render! st))))
-          (cons 'on-delta
-                (lambda (delta type)
-                  (let ((sig (tui-poll-steering-input! st on-command!)))
-                    (if (memq sig '(stop urgent-steer))
-                      'stop
-                      (begin
-                        (tui-update-react-stream-message! st delta type)
-                        (tui-throttled-stream-render! st)
-                        #t)))))))
+                                    ((and (pair? phase) (eq? (car phase) 'rate-limited))
+                                      (format #f
+                                              "RATE LIMITED (~as)..."
+                                              (inexact->exact (ceiling (or (cdr phase) 1)))))
+                                    (max-react-iters (format #f "REACT [~a/~a]" iter max-react-iters))
+                                    (else (format #f "REACT [~a]" iter))))
+            (when
+                (memq phase '(tools-executed loop-detected))
+              (let ((sess (current-react-session)))
+                (when (react-session? sess)
+                  (set-tui-llm-history! st (react-session-messages sess))
+                  (persist-session-file! (tui-session-file st) (tui-llm-history st)))))
+            (tui-poll-steering-input! st on-command!)
+            (tui-request-render! st)))
+    (cons 'on-tool-call
+          (lambda (tc)
+            (let
+                ((t-name (prop-ref tc 'name)) (t-args (prop-ref tc 'arguments)))
+              (set-tui-status-text! st (format #f "TOOL: ~a..." t-name))
+              (tui-add-msg! st "tool-call" (format-tool-call-summary t-name t-args))
+              (tui-poll-steering-input! st on-command!)
+              (tui-request-render! st))))
+    (cons 'on-tool-result
+          (lambda (tc res err?)
+            (let*
+                ((t-name (prop-ref tc 'name))
+                 (blocked? (tool-result-blocked-payload? res))
+                 (res-str
+                   (if (string? res)
+                     res
+                     (safe-json-string res)))
+                 (preview
+                   (if (> (string-length res-str) 200)
+                     (string-append (substring res-str 0 200) "...")
+                     res-str)))
+              (tui-add-msg! st
+                            "tool-result"
+                            (cond
+                              (blocked? (format #f "⊘ ~a (duplicate): ~a" t-name preview))
+                              (err? (format #f "✗ ~a failed: ~a" t-name preview))
+                              (else (format #f "✓ ~a: ~a" t-name preview))))
+              (tui-poll-steering-input! st on-command!)
+              (tui-request-render! st))))
+    (cons 'on-delta
+          (lambda (delta type)
+            (let
+                ((sig (tui-poll-steering-input! st on-command!)))
+              (if (memq sig '(stop urgent-steer))
+                'stop
+                (begin
+                  (tui-update-react-stream-message! st delta type)
+                  (tui-throttled-stream-render! st)
+                  #t)))))))
 
 (define (run-react-turn! st on-command!)
         (let*
