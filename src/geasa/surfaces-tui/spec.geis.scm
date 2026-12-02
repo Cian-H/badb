@@ -453,72 +453,125 @@
 ;;; 8. Morphing Single-Character Prompt Indicators (get-prompt-indicator)
 ;;;
 (test-group "tui-prompt-indicator"
-            ;; Idle prompt: single-character ❯
-            (call-with-values (lambda () (get-prompt-indicator "" "READY"))
-                              (lambda (glyph role bold?)
-                                (test-equal "idle prompt is single char ❯" "❯" glyph)
-                                (test-equal "idle prompt uses the accent role" 'accent role)
-                                (test-assert "idle prompt is bold" bold?)))
-
+            ;; Idle prompt: single-character ❯ (fallback mode)
+            (call-with-values
+              (lambda ()
+                (get-prompt-indicator "" "READY" 'chat #f))
+              (lambda (glyph role bold?)
+                (test-equal "idle prompt is single char ❯" "❯" glyph)
+                (test-equal "idle prompt uses the accent role" 'accent role)
+                (test-assert "idle prompt is bold" bold?)))
             ;; Shell mode: single-character $
-            (call-with-values (lambda () (get-prompt-indicator "!git status" "READY"))
-                              (lambda (glyph role bold?)
-                                (test-equal "shell prompt is single char $" "$" glyph)
-                                (test-equal "shell prompt uses the shell role" 'shell role)
-                                (test-assert "shell prompt is bold" bold?)))
-
+            (call-with-values
+              (lambda ()
+                (get-prompt-indicator "!git status" "READY" 'chat #f))
+              (lambda (glyph role bold?)
+                (test-equal "shell prompt is single char $" "$" glyph)
+                (test-equal "shell prompt uses the shell role" 'shell role)
+                (test-assert "shell prompt is bold" bold?)))
             ;; Scheme mode: single-character λ (sexp buffers; comma buffers are chat)
-            (call-with-values (lambda () (get-prompt-indicator "(+ 1 2)" "READY"))
-                              (lambda (glyph role bold?)
-                                (test-equal "scheme prompt is single char λ" "λ" glyph)
-                                (test-equal "scheme prompt uses the scheme role" 'scheme role)
-                                (test-assert "scheme prompt is bold" bold?)))
-            (call-with-values (lambda () (get-prompt-indicator ",(+ 1 2)" "READY"))
-                              (lambda (glyph role bold?)
-                                (test-equal "comma buffer shows the chat glyph" "❯" glyph)))
-
-            (call-with-values (lambda () (get-prompt-indicator "(define x 42)" "READY"))
-                              (lambda (glyph role bold?)
-                                (test-equal "s-expr prompt is single char λ" "λ" glyph)
-                                (test-equal "s-expr prompt uses the scheme role" 'scheme role)))
-
+            (call-with-values
+              (lambda ()
+                (get-prompt-indicator "(+ 1 2)" "READY" 'chat #f))
+              (lambda (glyph role bold?)
+                (test-equal "scheme prompt is single char λ" "λ" glyph)
+                (test-equal "scheme prompt uses the scheme role" 'scheme role)
+                (test-assert "scheme prompt is bold" bold?)))
+            (call-with-values
+              (lambda ()
+                (get-prompt-indicator ",(+ 1 2)" "READY" 'chat #f))
+              (lambda (glyph role bold?)
+                (test-equal "comma buffer shows the chat glyph" "❯" glyph)))
+            (call-with-values
+              (lambda ()
+                (get-prompt-indicator "(define x 42)" "READY" 'chat #f))
+              (lambda (glyph role bold?)
+                (test-equal "s-expr prompt is single char λ" "λ" glyph)
+                (test-equal "s-expr prompt uses the scheme role" 'scheme role)))
             ;; Slash command mode: the slash stays in the entry field; the
             ;; indicator glyph must not duplicate it.
-            (call-with-values (lambda () (get-prompt-indicator "/model" "READY"))
-                              (lambda (glyph role bold?)
-                                (test-equal "slash prompt keeps the chat glyph" "❯" glyph)
-                                (test-equal "slash prompt uses the accent role" 'accent role)))
-
-            ;; Task-based morphing indicators
-            (call-with-values (lambda () (get-prompt-indicator "" "STREAMING..."))
-                              (lambda (glyph role bold?)
-                                (test-equal "streaming prompt is single char ⟳" "⟳" glyph)
-                                (test-equal "streaming prompt uses the status role" 'status role)))
-
-            (call-with-values (lambda () (get-prompt-indicator "" "EXEC..."))
-                              (lambda (glyph role bold?)
-                                (test-equal "executing prompt is single char ◆" "◆" glyph)
-                                (test-equal "executing prompt uses the shell role" 'shell role)))
-
-            (call-with-values (lambda () (get-prompt-indicator "" "TOOL: read_file..."))
-                              (lambda (glyph role bold?)
-                                (test-equal "tool prompt is single char ◆" "◆" glyph)
-                                (test-equal "tool prompt uses the tool-call role" 'tool-call role)))
-
-            (call-with-values (lambda () (get-prompt-indicator "" "REACT [1/8]"))
-                              (lambda (glyph role bold?)
-                                (test-equal "react prompt is single char ◆" "◆" glyph)
-                                (test-equal "react prompt uses the tool-call role" 'tool-call role)))
-
-            (call-with-values (lambda () (get-prompt-indicator "" "EVAL..."))
-                              (lambda (glyph role bold?)
-                                (test-equal "evaluating prompt is single char λ" "λ" glyph)
-                                (test-equal "evaluating prompt uses the scheme role" 'scheme role)))
-
-            (call-with-values (lambda () (get-prompt-indicator "" "TESTING..."))
-                              (lambda (glyph role bold?)
-                                (test-equal "testing prompt is single char ◆" "◆" glyph)
-                                (test-equal "testing prompt uses the warning role" 'warning role))))
+            (call-with-values
+              (lambda ()
+                (get-prompt-indicator "/model" "READY" 'chat #f))
+              (lambda (glyph role bold?)
+                (test-equal "slash prompt keeps the chat glyph" "❯" glyph)
+                (test-equal "slash prompt uses the accent role" 'accent role)))
+            ;; Task-based morphing indicators (fallback mode)
+            (call-with-values
+              (lambda ()
+                (get-prompt-indicator "" "STREAMING..." 'chat #f))
+              (lambda (glyph role bold?)
+                (test-equal "streaming prompt is single char ⟳" "⟳" glyph)
+                (test-equal "streaming prompt uses the status role" 'status role)))
+            (call-with-values
+              (lambda ()
+                (get-prompt-indicator "" "EXEC..." 'chat #f))
+              (lambda (glyph role bold?)
+                (test-equal "executing prompt is single char ◆" "◆" glyph)
+                (test-equal "executing prompt uses the shell role" 'shell role)))
+            (call-with-values
+              (lambda ()
+                (get-prompt-indicator "" "TOOL: read_file..." 'chat #f))
+              (lambda (glyph role bold?)
+                (test-equal "tool prompt is single char ◆" "◆" glyph)
+                (test-equal "tool prompt uses the tool-call role" 'tool-call role)))
+            (call-with-values
+              (lambda ()
+                (get-prompt-indicator "" "REACT [1/8]" 'chat #f))
+              (lambda (glyph role bold?)
+                (test-equal "react prompt is single char ◆" "◆" glyph)
+                (test-equal "react prompt uses the tool-call role" 'tool-call role)))
+            (call-with-values
+              (lambda ()
+                (get-prompt-indicator "" "EVAL..." 'chat #f))
+              (lambda (glyph role bold?)
+                (test-equal "evaluating prompt is single char λ" "λ" glyph)
+                (test-equal "evaluating prompt uses the scheme role" 'scheme role)))
+            (call-with-values
+              (lambda ()
+                (get-prompt-indicator "" "TESTING..." 'chat #f))
+              (lambda (glyph role bold?)
+                (test-equal "testing prompt is single char ◆" "◆" glyph)
+                (test-equal "testing prompt uses the warning role" 'warning role)))
+            ;; Nerd Font chrome indicators (nerd? #t)
+            (call-with-values
+              (lambda ()
+                (get-prompt-indicator "" "READY" 'chat #t))
+              (lambda (glyph role _bold?)
+                (test-equal "nerd idle prompt uses prompt icon" (nerd-icon 'prompt #t) glyph)
+                (test-equal "nerd idle prompt uses accent role" 'accent role)))
+            (call-with-values
+              (lambda ()
+                (get-prompt-indicator "!ls" "READY" 'chat #t))
+              (lambda (glyph role _bold?)
+                (test-equal "nerd shell prompt uses shell icon" (nerd-icon 'shell #t) glyph)
+                (test-equal "nerd shell prompt uses shell role" 'shell role)))
+            (call-with-values
+              (lambda ()
+                (get-prompt-indicator "" "STREAMING..." 'chat #t))
+              (lambda (glyph role _bold?)
+                (test-equal "nerd streaming prompt uses sync icon" (nerd-icon 'sync #t) glyph)
+                (test-equal "nerd streaming prompt uses status role" 'status role)))
+            (call-with-values
+              (lambda ()
+                (get-prompt-indicator "" "EXEC..." 'chat #t))
+              (lambda (glyph role _bold?)
+                (test-equal "nerd exec prompt uses shell icon" (nerd-icon 'shell #t) glyph)
+                (test-equal "nerd exec prompt uses shell role" 'shell role)))
+            (call-with-values
+              (lambda ()
+                (get-prompt-indicator "" "TOOL: read_file..." 'chat #t))
+              (lambda (glyph role _bold?)
+                (test-equal "nerd tool prompt uses tool icon" (nerd-icon 'tool #t) glyph)
+                (test-equal "nerd tool prompt uses tool-call role" 'tool-call role)))
+            ;; Chrome icon table entries
+            (test-equal "angle icon fallback is ▸" "▸" (nerd-icon 'angle #f))
+            (test-assert
+              "nerd chrome icons differ from unicode fallbacks"
+              (and
+                (not (string=? (nerd-icon 'prompt #t) (nerd-icon 'prompt #f)))
+                (not (string=? (nerd-icon 'sync #t) (nerd-icon 'sync #f)))
+                (not (string=? (nerd-icon 'angle #t) (nerd-icon 'angle #f))))))
 
 ;;;
 ;;; 9. Slim Header, Rule & Keymap Layout Formatters
@@ -602,35 +655,59 @@
 ;;; 10. Modal Prompt Switching & Mode Hints
 ;;;
 (test-group "tui-modal-prompt-switching"
-            ;; Mode-based indicators
-            (call-with-values (lambda () (get-prompt-indicator "" "READY" 'shell))
-                              (lambda (glyph role bold?)
-                                (test-equal "shell mode indicator is $" "$" glyph)
-                                (test-equal "shell mode uses the shell role" 'shell role)
-                                (test-assert "shell mode indicator is bold" bold?)))
-
-            (call-with-values (lambda () (get-prompt-indicator "" "READY" 'scheme))
-                              (lambda (glyph role bold?)
-                                (test-equal "scheme mode indicator is λ" "λ" glyph)
-                                (test-equal "scheme mode uses the scheme role" 'scheme role)
-                                (test-assert "scheme mode indicator is bold" bold?)))
-
-            (call-with-values (lambda () (get-prompt-indicator "" "READY" 'chat))
-                              (lambda (glyph role bold?)
-                                (test-equal "chat mode indicator is ❯" "❯" glyph)
-                                (test-equal "chat mode uses the accent role" 'accent role)
-                                (test-assert "chat mode indicator is bold" bold?)))
-
+            ;; Mode-based indicators (fallback mode)
+            (call-with-values
+              (lambda ()
+                (get-prompt-indicator "" "READY" 'shell #f))
+              (lambda (glyph role bold?)
+                (test-equal "shell mode indicator is $" "$" glyph)
+                (test-equal "shell mode uses the shell role" 'shell role)
+                (test-assert "shell mode indicator is bold" bold?)))
+            (call-with-values
+              (lambda ()
+                (get-prompt-indicator "" "READY" 'scheme #f))
+              (lambda (glyph role bold?)
+                (test-equal "scheme mode indicator is λ" "λ" glyph)
+                (test-equal "scheme mode uses the scheme role" 'scheme role)
+                (test-assert "scheme mode indicator is bold" bold?)))
+            (call-with-values
+              (lambda ()
+                (get-prompt-indicator "" "READY" 'chat #f))
+              (lambda (glyph role bold?)
+                (test-equal "chat mode indicator is ❯" "❯" glyph)
+                (test-equal "chat mode uses the accent role" 'accent role)
+                (test-assert "chat mode indicator is bold" bold?)))
+            ;; Mode-based indicators (Nerd Font mode)
+            (call-with-values
+              (lambda ()
+                (get-prompt-indicator "" "READY" 'shell #t))
+              (lambda (glyph role _bold?)
+                (test-equal
+                  "nerd shell mode indicator uses shell icon"
+                  (nerd-icon 'shell #t)
+                  glyph)
+                (test-equal "nerd shell mode uses the shell role" 'shell role)))
+            (call-with-values
+              (lambda ()
+                (get-prompt-indicator "" "READY" 'chat #t))
+              (lambda (glyph role _bold?)
+                (test-equal
+                  "nerd chat mode indicator uses prompt icon"
+                  (nerd-icon 'prompt #t)
+                  glyph)
+                (test-equal "nerd chat mode uses the accent role" 'accent role)))
             ;; Mode-based keymap hints
             (test-assert "shell keymap names the shell mode"
                          (string-contains (format-keymap-line 'shell) "enter:run"))
-            (test-assert "shell keymap documents the backspace return"
-                         (string-contains (format-keymap-line 'shell) "backspace:back to chat"))
-
-            (test-assert "scheme keymap names the scheme mode"
-                         (string-contains (format-keymap-line 'scheme) "enter:eval"))
-            (test-assert "scheme keymap documents the backspace return"
-                         (string-contains (format-keymap-line 'scheme) "backspace:back to chat")))
+            (test-assert
+              "shell keymap documents the backspace return"
+              (string-contains (format-keymap-line 'shell) "backspace:back to chat"))
+            (test-assert
+              "scheme keymap names the scheme mode"
+              (string-contains (format-keymap-line 'scheme) "enter:eval"))
+            (test-assert
+              "scheme keymap documents the backspace return"
+              (string-contains (format-keymap-line 'scheme) "backspace:back to chat")))
 
 ;;;
 ;;; 11. Scheme Expression Normalization (normalize-scheme-expr)

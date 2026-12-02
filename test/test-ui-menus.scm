@@ -353,14 +353,20 @@
                                 (lambda ()
                                   #t))
               (let
-                  ((plot-txt (format-geis-bindings-graph jrn reg)))
+                  ((plot-txt (format-geis-bindings-graph jrn reg #:nerd-fonts? #f))
+                   (nerd-txt (format-geis-bindings-graph jrn reg #:nerd-fonts? #t)))
                 (test-assert
                   "bindings plot includes sparkline, outcomes, and BOUND badge"
                   (and
                     (string-contains plot-txt "Shift Trajectory")
                     (string-contains plot-txt "✓✓✕✓")
                     (string-contains plot-txt "[BOUND]")
-                    (string-contains plot-txt "2 feature(s) attached"))))
+                    (string-contains plot-txt "2 feature(s) attached")))
+                (test-assert
+                  "bindings plot with nerd-fonts uses nerd outcome icons"
+                  (and
+                    (string-contains nerd-txt "Shift Trajectory")
+                    (not (string-contains nerd-txt "✓✓✕✓")))))
               (system* "rm" "-rf" tmp-dir)))
 
 ;;;

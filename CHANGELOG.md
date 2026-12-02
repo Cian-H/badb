@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.02.11] - 2026-12-02
+## [2026.12.02.12] - 2026-12-02
 
 ### Bug Fixes
 
@@ -52,6 +52,7 @@ All notable changes to `badb` will be documented in this file.
 - *(surfaces-tui)* Allow free scrolling when a message is selected
 - *(surfaces-tui)* Clean up steering bar, keymap hints, and tab title
 - *(surfaces-tui)* Visually separate thought thread from assistant response
+- *(surfaces-tui)* Restore reset-osc-tab-title and update tab-title tests
 
 ### CI
 

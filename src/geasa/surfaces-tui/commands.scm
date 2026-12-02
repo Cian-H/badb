@@ -5,6 +5,8 @@
 
 (define-module (geasa surfaces-tui commands)
                #:use-module
+               (geasa surfaces-tui markdown)
+               #:use-module
                (geasa surfaces-tui menus)
                #:use-module
                (geasa foundation-config plugin)
@@ -356,34 +358,49 @@ and status badges for /provider."
 
 (define (format-guardrail-status policy)
         "Format guardrail policy level, badge, rules summary, and level table."
-        (let* ((level (if (guardrail-policy? policy)
-                        (guardrail-policy-level policy)
-                        (if (symbol? policy) policy 'cautious)))
-               (rules (if (guardrail-policy? policy)
-                        (guardrail-policy-rules policy)
-                        '()))
-               (evaluator (and (guardrail-policy? policy)
-                               (guardrail-policy-evaluator policy)))
-               (badge (string-upcase (symbol->string level)))
-               (desc (or (assq-ref %guardrail-levels level) "Custom policy level"))
-               (level-lines
-                 (map (lambda (entry)
-                        (let* ((lvl (car entry))
-                               (marker (if (eq? lvl level) "▸" " "))
-                               (lvl-name (%pad-col (symbol->string lvl) 12)))
-                          (format #f "  ~a ~a ~a" marker lvl-name (cdr entry))))
-                      %guardrail-levels)))
+        (let*
+            ((level
+               (if (guardrail-policy? policy)
+                 (guardrail-policy-level policy)
+                 (if (symbol? policy)
+                   policy
+                   'cautious)))
+             (rules
+               (if (guardrail-policy? policy)
+                 (guardrail-policy-rules policy)
+                 '()))
+             (evaluator (and (guardrail-policy? policy) (guardrail-policy-evaluator policy)))
+             (badge (string-upcase (symbol->string level)))
+             (desc (or (assq-ref %guardrail-levels level) "Custom policy level"))
+             (level-lines
+               (map
+                 (lambda (entry)
+                   (let*
+                       ((lvl (car entry))
+                        (marker
+                          (if (eq? lvl level)
+                            (nerd-icon 'angle)
+                            " "))
+                        (lvl-name (%pad-col (symbol->string lvl) 12)))
+                     (format #f "  ~a ~a ~a" marker lvl-name (cdr entry))))
+                 %guardrail-levels)))
           (format #f
                   "Guardrail Policy Status\n~a\n~
-                    ~a : [~a] ~a\n~
-                    ~a : ~a custom rule(s)\n~
-                    ~a : ~a\n\n~
-                   Levels\n~a\n\n~
-                   Usage: /guardrail <disabled|permissive|cautious|strict|paranoid>"
+            ~a : [~a] ~a\n~
+            ~a : ~a custom rule(s)\n~
+            ~a : ~a\n\n~
+           Levels\n~a\n\n~
+           Usage: /guardrail <disabled|permissive|cautious|strict|paranoid>"
                   (make-string 60 #\─)
-                  (%pad-col "Active Level" 14) badge desc
-                  (%pad-col "Pattern Rules" 14) (length rules)
-                  (%pad-col "Evaluator" 14) (if evaluator "[CONFIGURED]" "[DEFAULT]")
+                  (%pad-col "Active Level" 14)
+                  badge
+                  desc
+                  (%pad-col "Pattern Rules" 14)
+                  (length rules)
+                  (%pad-col "Evaluator" 14)
+                  (if evaluator
+                    "[CONFIGURED]"
+                    "[DEFAULT]")
                   (string-join level-lines "\n"))))
 
 (define (format-rules-and-tree workspace-dir)
@@ -526,98 +543,156 @@ usage bar and per-role token breakdown."
               'commit)
             (else 'other))))
 
-(define* (format-geis-bindings-graph jrn #:optional (reg #f) #:key (limit 24))
-         "Render a Unicode plot of shifting geis bindings and transaction history
+(define*
+  (format-geis-bindings-graph jrn
+                              #:optional
+                              (reg #f)
+                              #:key
+                              (limit 24)
+                              (nerd-fonts? (nerd-fonts-enabled?)))
+  "Render a Unicode plot of shifting geis bindings and transaction history
 from journal JRN (and optional active registry REG)."
-         (let* ((entries (if (journal? jrn) (journal-entries jrn) '()))
-                (reg-feats (if (registry? reg) (registry-list reg) '()))
-                (reg-ids (map (lambda (f) (ensure-string (assoc-ref f 'id))) reg-feats)))
-           (if (null? entries)
-             (format #f
-                     "Geis Bindings & Transaction Plot\n~a\n~
+  (let*
+      ((entries
+         (if (journal? jrn)
+           (journal-entries jrn)
+           '()))
+       (reg-feats
+         (if (registry? reg)
+           (registry-list reg)
+           '()))
+       (reg-ids
+         (map
+           (lambda (f)
+             (ensure-string (assoc-ref f 'id)))
+           reg-feats)))
+    (if (null? entries)
+      (format #f
+              "Geis Bindings & Transaction Plot\n~a\n~
                       No transaction history recorded in journal yet.\n~
                       Active Registry Bindings: ~a"
-                     (make-string 60 #\─)
-                     (length reg-ids))
-             (let* ((recent (take-right entries (min (max 1 limit) (length entries))))
-                    ;; Track cumulative active bindings trajectory + commit/revert counts
-                    (running 0)
-                    (commits 0)
-                    (reverts 0)
-                    (per-feature (make-hash-table 31))
-                    (series '())
-                    (outcomes '()))
-               (for-each
-                 (lambda (e)
-                   (let* ((fid (ensure-string (or (journal-entry-ref e 'feature-id) "unknown")))
-                          (kind (%entry-verdict-kind e))
-                          (ts (ensure-string (or (journal-entry-ref e 'timestamp) "")))
-                          (prev (or (hash-ref per-feature fid) (list 0 0 0 "" #f))))
-                     (case kind
-                       ((commit)
-                         (set! commits (+ commits 1))
-                         (set! running (+ running 1))
-                         (hash-set! per-feature fid
-                                    (list (+ (car prev) 1) (+ (cadr prev) 1) (caddr prev) ts "COMMIT")))
-                       ((revert)
-                         (set! reverts (+ reverts 1))
-                         (set! running (max 0 (- running 1)))
-                         (hash-set! per-feature fid
-                                    (list (+ (car prev) 1) (cadr prev) (+ (caddr prev) 1) ts "REVERT")))
-                       (else
-                         (hash-set! per-feature fid
-                                    (list (+ (car prev) 1) (cadr prev) (caddr prev) ts "EVENT"))))
-                     (set! series (cons (max 1 running) series))
-                     (set! outcomes
-                           (cons (case kind ((commit) "✓") ((revert) "✕") (else "·"))
-                                 outcomes))))
-                 recent)
-               (let* ((spark (sparkline-plot (reverse series)))
-                      (outcome-line (string-join (reverse outcomes) ""))
-                      (feat-rows
-                        (sort
-                          (hash-map->list
-                            (lambda (fid stats)
-                              (list fid (car stats) (cadr stats) (caddr stats) (cadddr stats) (car (cddddr stats))))
-                            per-feature)
-                          (lambda (a b) (> (cadr a) (cadr b)))))
-                      (max-events (fold (lambda (r acc) (max acc (cadr r))) 1 feat-rows))
-                      (fid-w (min 24 (max 10 (+ 2 (fold (lambda (r acc) (max acc (string-length (car r))))
-                                                        0 feat-rows)))))
-                      (bar-lines
-                        (map (lambda (r)
-                               (let* ((fid (car r))
-                                      (total (cadr r))
-                                      (c-cnt (caddr r))
-                                      (r-cnt (cadddr r))
-                                      (last-ts (car (cddddr r)))
-                                      (last-st (cadr (cddddr r)))
-                                      (bound? (member fid reg-ids string=?))
-                                      (badge (if bound? "[BOUND]" (format #f "[~a]" last-st)))
-                                      (bar-len (max 1 (inexact->exact (round (* 14 (/ total max-events))))))
-                                      (bar (make-string bar-len #\█)))
-                                 (format #f "  ~a ~a ~a ~a (~a✓/~a✕) ~a"
-                                         (%pad-col (truncate-string fid (- fid-w 1)) fid-w)
-                                         (%pad-col badge 9)
-                                         (%pad-col bar 14)
-                                         (%pad-col (number->string total) 3)
-                                         c-cnt
-                                         r-cnt
-                                         (if (string-null? last-ts) "" last-ts))))
-                             (take feat-rows (min 10 (length feat-rows))))))
-                 (format #f
-                         "Geis Bindings & Transaction Plot (last ~a)\n~a\n~
+              (make-string 60 #\─)
+              (length reg-ids))
+      (let*
+          ((recent (take-right entries (min (max 1 limit) (length entries))))
+           ;; Track cumulative active bindings trajectory + commit/revert counts
+           (running 0)
+           (commits 0)
+           (reverts 0)
+           (per-feature (make-hash-table 31))
+           (series '())
+           (outcomes '()))
+        (for-each
+          (lambda (e)
+            (let*
+                ((fid (ensure-string (or (journal-entry-ref e 'feature-id) "unknown")))
+                 (kind (%entry-verdict-kind e))
+                 (ts (ensure-string (or (journal-entry-ref e 'timestamp) "")))
+                 (prev (or (hash-ref per-feature fid) (list 0 0 0 "" #f))))
+              (case kind
+                ((commit) (set! commits (+ commits 1))
+                          (set! running (+ running 1))
+                          (hash-set! per-feature
+                                     fid
+                                     (list (+ (car prev) 1) (+ (cadr prev) 1) (caddr prev) ts "COMMIT")))
+                ((revert) (set! reverts (+ reverts 1))
+                          (set! running (max 0 (- running 1)))
+                          (hash-set! per-feature
+                                     fid
+                                     (list (+ (car prev) 1) (cadr prev) (+ (caddr prev) 1) ts "REVERT")))
+                (else
+                  (hash-set! per-feature
+                             fid
+                             (list (+ (car prev) 1) (cadr prev) (caddr prev) ts "EVENT"))))
+              (set! series (cons (max 1 running) series))
+              (set! outcomes
+                    (cons
+                      (case kind
+                        ((commit) (nerd-icon 'check nerd-fonts?))
+                        ((revert)
+                          (if nerd-fonts?
+                            (nerd-icon 'cross #t)
+                            "✕"))
+                        (else "·"))
+                      outcomes))))
+          recent)
+        (let*
+            ((spark (sparkline-plot (reverse series)))
+             (outcome-line (string-join (reverse outcomes) ""))
+             (feat-rows
+               (sort
+                 (hash-map->list
+                   (lambda (fid stats)
+                     (list fid
+                           (car stats)
+                           (cadr stats)
+                           (caddr stats)
+                           (cadddr stats)
+                           (car (cddddr stats))))
+                   per-feature)
+                 (lambda (a b)
+                   (> (cadr a) (cadr b)))))
+             (max-events
+               (fold
+                 (lambda (r acc)
+                   (max acc (cadr r)))
+                 1
+                 feat-rows))
+             (fid-w
+               (min 24
+                    (max 10
+                         (+ 2
+                            (fold
+                              (lambda (r acc)
+                                (max acc (string-length (car r))))
+                              0
+                              feat-rows)))))
+             (bar-lines
+               (map
+                 (lambda (r)
+                   (let*
+                       ((fid (car r)) (total (cadr r))
+                        (c-cnt (caddr r))
+                        (r-cnt (cadddr r))
+                        (last-ts (car (cddddr r)))
+                        (last-st (cadr (cddddr r)))
+                        (bound? (member fid reg-ids string=?))
+                        (badge
+                          (if bound?
+                            "[BOUND]"
+                            (format #f "[~a]" last-st)))
+                        (bar-len (max 1 (inexact->exact (round (* 14 (/ total max-events))))))
+                        (bar (make-string bar-len #\█)))
+                     (format #f
+                             "  ~a ~a ~a ~a (~a✓/~a✕) ~a"
+                             (%pad-col (truncate-string fid (- fid-w 1)) fid-w)
+                             (%pad-col badge 9)
+                             (%pad-col bar 14)
+                             (%pad-col (number->string total) 3)
+                             c-cnt
+                             r-cnt
+                             (if (string-null? last-ts)
+                               ""
+                               last-ts))))
+                 (take feat-rows (min 10 (length feat-rows))))))
+          (format #f
+                  "Geis Bindings & Transaction Plot (last ~a)\n~a\n~
                           Shift Trajectory : ~a  (net ~a)\n~
                           Tx Outcomes      : ~a  (✓ ~a commit · ✕ ~a revert)\n~a\n\n~
                           Per-Feature Binding Activity\n~a"
-                         (length recent)
-                         (make-string 60 #\─)
-                         spark running
-                         outcome-line commits reverts
-                         (if (registry? reg)
-                           (format #f "Active Bindings  : ~a feature(s) attached in registry" (length reg-ids))
-                           (format #f "Total Journal Tx : ~a entries on disk" (length entries)))
-                         (string-join bar-lines "\n")))))))
+                  (length recent)
+                  (make-string 60 #\─)
+                  spark
+                  running
+                  outcome-line
+                  commits
+                  reverts
+                  (if (registry? reg)
+                    (format #f
+                            "Active Bindings  : ~a feature(s) attached in registry"
+                            (length reg-ids))
+                    (format #f "Total Journal Tx : ~a entries on disk" (length entries)))
+                  (string-join bar-lines "\n")))))))
 
 (define* (execute-context-subcommand! compactor llm-history messages ctx-idx arg
                                       add-sys-msg! add-err-msg!
