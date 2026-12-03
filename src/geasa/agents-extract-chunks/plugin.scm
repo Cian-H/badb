@@ -163,7 +163,6 @@ Returns a list of alists: ((index . i) (start-line . a) (end-line . b) (text . s
                                              (cdr src)
                                              (let*
                                                  ((chunks (chunk-text (cdr src) #:max-chars max-chars))
-                                                  (ext? (agentic-tool-external? persona))
                                                   (remote (agentic-tool-remote persona))
                                                   (sys (and persona (assoc-ref persona 'persona-text)))
                                                   (iters

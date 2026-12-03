@@ -457,14 +457,7 @@ using json-string->scm. Skips empty lines. Returns EOF object on EOF.
 When TIMEOUT (seconds) is given, waits at most that long for the next
 line and raises 'mcp-timeout on expiry; #f (default) blocks forever."
   (let ((port (mcp-client-in-port client)))
-    (if (not timeout)
-      (let loop
-        ()
-        (let ((line (read-line port)))
-          (cond
-            ((eof-object? line) line)
-            ((string-every char-whitespace? line) (loop))
-            (else (json-string->scm line)))))
+    (if timeout
       (let
           ((deadline
              (+ (get-internal-real-time) (* internal-time-units-per-second timeout))))
@@ -495,7 +488,14 @@ line and raises 'mcp-timeout on expiry; #f (default) blocks forever."
                     ((eof-object? line) line)
                     ((string-every char-whitespace? line) (loop))
                     (else (json-string->scm line))))
-                (loop)))))))))
+                (loop))))))
+      (let loop
+        ()
+        (let ((line (read-line port)))
+          (cond
+            ((eof-object? line) line)
+            ((string-every char-whitespace? line) (loop))
+            (else (json-string->scm line))))))))
 
 (define current-mcp-http-post (make-parameter #f))
 

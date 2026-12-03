@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.03.18] - 2026-12-03
+## [2026.12.03.19] - 2026-12-03
 
 ### Bug Fixes
 
@@ -82,6 +82,7 @@ All notable changes to `badb` will be documented in this file.
 - *(agents)* Share agentic-tool-remote and normalize-string-list via agents-tool
 - *(agents-subagent)* Honor target-branch guard, delegate git tools, dedup git plumbing
 - *(agents-verified-lookup)* Unreadable files verify as UNVERIFIED, never crash
+- *(capabilities-fs-tools)* Drop dead read cache, bounded-slice reads, no format-injection tip
 
 ### CI
 

@@ -74,8 +74,7 @@ Returns ((path . path) (quote . quote) (verified? . bool) (line . int-or-#f))."
       ((resolved (resolve-citation-path path workspace)))
     (catch #t
       (lambda ()
-        (if (not resolved)
-          `((path . ,path) (quote . ,quote) (verified? . #f) (line . #f))
+        (if resolved
           (let*
               ((content
                  (call-with-input-file resolved
@@ -87,7 +86,8 @@ Returns ((path . path) (quote . quote) (verified? . bool) (line . int-or-#f))."
               `((path . ,path) (quote . ,quote)
                 (verified? . #t)
                 (line . ,(line-number-at-offset content idx)))
-              `((path . ,path) (quote . ,quote) (verified? . #f) (line . #f))))))
+              `((path . ,path) (quote . ,quote) (verified? . #f) (line . #f))))
+          `((path . ,path) (quote . ,quote) (verified? . #f) (line . #f))))
       (lambda _
         ;; unreadable/decoding-failing file: report UNVERIFIED, never crash
         `((path . ,path) (quote . ,quote) (verified? . #f) (line . #f))))))
