@@ -700,19 +700,27 @@
                     (split-thoughts-and-content ""))
                   (lambda (th ct)
                     (and (not th) (string=? ct ""))))))
-            (test-assert
-              ;; DEV-DEBT [env-dependent]: assumes libnotcurses is ABSENT; fails in any env where
-              ;; guile-ncurses is installed (pre-existing). Should skip when the module loads.
-              "nc-module-fails-gracefully-with-devenv-hint-when-libnotcurses-absent"
-              (catch #t
-                (lambda ()
-                  (resolve-module '(notcurses compat curses))
-                  #t)
-                (lambda (key . args)
-                  (let ((msg (and (pair? (cdr args)) (cadr args))))
-                    (or
-                      (string-contains (format #f "~a" msg) "libnotcurses not found")
-                      (string-contains (format #f "~a" msg) "devenv")))))))
+            (if
+                (catch #t
+                  (lambda ()
+                    (resolve-module '(notcurses compat curses))
+                    #t)
+                  (lambda _
+                    #f))
+              (begin
+                (test-skip 1 "guile-ncurses (notcurses) is installed in this environment")
+                (test-assert "nc-module-skipped-when-libnotcurses-present" #t))
+              (test-assert
+                "nc-module-fails-gracefully-with-devenv-hint-when-libnotcurses-absent"
+                (catch #t
+                  (lambda ()
+                    (resolve-module '(notcurses compat curses))
+                    #f)
+                  (lambda (key . args)
+                    (let ((msg (and (pair? (cdr args)) (cadr args))))
+                      (or
+                        (string-contains (format #f "~a" msg) "libnotcurses not found")
+                        (string-contains (format #f "~a" msg) "devenv"))))))))
 
 ;;; =========================================================================
 ;;; 4. SCHEME EVAL & SHELL EXECUTION ADVERSARIAL STRESS TESTING
