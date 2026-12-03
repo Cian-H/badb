@@ -1045,9 +1045,27 @@ a positive integer, or #f (the default) for an unlimited loop."
 ;;;
 ;;; File I/O
 ;;;
-(define* (read-config-file path #:optional (base-config #f))
-         "Read and parse a configuration file from PATH. Returns <badb-config> or #f if not found."
-         (if (file-exists? path)
+(define (restrict-config-perms! path)
+        "Tighten permissions on the config file at PATH to 0600 when any
+group/other permission bits are set (config files can hold api-key
+values).  Never throws; returns #t when PATH exists and is owner-only
+afterwards."
+        (catch #t
+          (lambda ()
+            (let ((mode (stat:mode (stat path))))
+              (if (zero? (logand mode #o077))
+                #t
+                (begin (chmod path #o600) #t))))
+          (lambda _
+            #f)))
+
+(define*
+  (read-config-file path #:optional (base-config #f))
+  "Read and parse a configuration file from PATH. Returns <badb-config> or #f if not found.
+Permissions on an existing file are tightened to 0600 at read time because
+config files can hold api-key material."
+  (if (file-exists? path)
+    (begin (restrict-config-perms! path)
            (catch #t
              (lambda ()
                (call-with-input-file path
@@ -1069,23 +1087,32 @@ a positive integer, or #f (the default) for an unlimited loop."
                                              (loop (cons expr sexps))))))))
              (lambda (_key . args)
                (format (current-error-port)
-                       "Warning: error reading config file ~a: ~s
-"
+                       "Warning: error reading config file ~a: ~s\n"
                        path
                        args)
-               #f))
-           #f))
+               #f)))
+    #f))
 
 (define (write-config-file config path)
-        "Serialize CONFIG to PATH as readable Scheme code."
+        "Serialize CONFIG to PATH as readable Scheme code.  The file is
+chmod'ed to 0600 after writing because it can contain api-key material; an
+API key can instead be supplied via the BADB_API_KEY or OPENAI_API_KEY
+environment variables so it is never stored on disk."
         (ensure-parent-directory! path)
         (call-with-output-file path
                                (lambda (port)
                                  (display ";;; badb configuration\n" port)
-                                 (display ";;; Generated and managed by badb. Manual edits are preserved.\n\n" port)
+                                 (display
+                                   ";;; Generated and managed by badb. Manual edits are preserved.\n\n"
+                                   port)
                                  (pretty-print (config->sexp config) port)
                                  (newline port)
-                                 #t)))
+                                 #t))
+        (catch 'system-error
+          (lambda ()
+            (chmod path #o600))
+          (lambda _
+            #f)))
 
 ;;;
 ;;; Configuration Merging & Discovery

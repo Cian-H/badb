@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.03.8] - 2026-12-03
+## [2026.12.03.9] - 2026-12-03
 
 ### Bug Fixes
 
@@ -75,6 +75,7 @@ All notable changes to `badb` will be documented in this file.
 - *(providers-model)* Make stalled LLM requests bounded, interruptible, and visible
 - *(geis)* Refresh targeted bundle verification and stabilize manifests
 - *(runtimes-freshness)* Pin-check covers every pinned file
+- *(runtimes-geis-loader)* Never mount the gate's lock store as project bundles
 
 ### CI
 
