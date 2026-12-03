@@ -11,6 +11,8 @@
                #:use-module
                (geasa foundation-util plugin)
                #:use-module
+               (geasa providers-model mock)
+               #:use-module
                (json)
                #:use-module
                (ice-9 ftw)
@@ -44,6 +46,18 @@
 ;;;
 ;;; Workflow Execution Engine
 ;;;
+(define (pipe-subprocess-pid pipe)
+        "Return the child PID of a pipe port opened with open-pipe*/open-pipe, or #f."
+        (catch #t
+          (lambda ()
+            (let*
+                ((popen-mod (resolve-module '(ice-9 popen)))
+                 (mutex (module-ref popen-mod 'port/pid-table-mutex))
+                 (table (module-ref popen-mod 'port/pid-table)))
+              (with-mutex mutex (hashq-ref table pipe))))
+          (lambda _
+            #f)))
+
 (define
   (call-with-workflow-timeout timeout-sec thunk on-timeout)
   "Execute THUNK with a wall-clock timeout when TIMEOUT-SEC is positive.
@@ -85,6 +99,11 @@ Call ON-TIMEOUT with the integer timeout seconds if it expires."
                 #f))
             res)
           (begin
+            ;; Unblock a worker stuck in read-string/close-pipe on a sema subprocess:
+            ;; killing the registered child makes the blocked read return EOF, so the
+            ;; worker thread unwinds and its dynamic-wind cleanup closes the pipe —
+            ;; no orphaned process or leaked fd per timeout.
+            (kill-stream-subprocesses! worker)
             (catch #t
               (lambda ()
                 (cancel-thread worker))
@@ -117,6 +136,18 @@ runs via the external sema CLI. Enforces TIMEOUT seconds when positive."
                                         (lambda ()
                                           (set! pipe
                                                 (open-pipe* "r" sema-bin "workflow" "run" workflow-path "--args" args-json))
+                                          ;; Register a pipe-pid killer (pattern from providers-model/mock) so a
+                                          ;; workflow timeout terminates the blocked sema subprocess instead of
+                                          ;; orphaning it.
+                                          (register-stream-killer! (current-thread)
+                                                                   (lambda ()
+                                                                     (let ((pid (pipe-subprocess-pid pipe)))
+                                                                       (when (and (number? pid) (> pid 0))
+                                                                         (catch 'system-error
+                                                                           (lambda ()
+                                                                             (kill pid SIGTERM))
+                                                                           (lambda _
+                                                                             #f))))))
                                           (let
                                               ((output (read-string pipe)) (status (close-pipe pipe)))
                                             (set! pipe #f)
@@ -126,6 +157,7 @@ runs via the external sema CLI. Enforces TIMEOUT seconds when positive."
                                                          'error))
                                               (output . ,output))))
                                         (lambda ()
+                                          (unregister-stream-killer! (current-thread))
                                           (when pipe
                                             (catch #t
                                               (lambda ()

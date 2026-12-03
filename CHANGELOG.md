@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.03.10] - 2026-12-03
+## [2026.12.03.11] - 2026-12-03
 
 ### Bug Fixes
 
@@ -77,6 +77,7 @@ All notable changes to `badb` will be documented in this file.
 - *(providers-model)* Keep API key out of curl argv, add stream timeout, dedupe SSE parsing
 - *(policies-systemone-gate)* Return fresh fail-open verdict copies
 - *(runtimes-react)* Per-step token estimate, no double tool exec, quit rethrow, offload cap
+- *(runtimes-context)* Optional #:used-tokens on compaction predicates
 
 ### CI
 
