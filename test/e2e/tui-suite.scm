@@ -181,6 +181,13 @@
                                         (expect-hidden "badb microharness" 3000)
                                         (press "Backspace")
                                         (expect-visible "^↑/^↓ select" 5000)
+                                        ;; Pin a known theme first: the picker opens
+                                        ;; scrolled to the current theme, and with the
+                                        ;; 12-row visible window a last-item theme
+                                        ;; (e.g. onedark) scrolls the tokyo-night row
+                                        ;; out of view.
+                                        (submit-line "/theme badb-dark")
+                                        (expect-visible "UI theme set to" 5000)
                                         (submit-line "/theme")
                                         (expect-visible "tokyo-night" 5000)
                                         (let ((y (find-text-row-index (tui-text) "tokyo-night ")))

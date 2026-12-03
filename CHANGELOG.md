@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.03.4] - 2026-12-03
+## [2026.12.03.5] - 2026-12-03
 
 ### Bug Fixes
 
@@ -72,7 +72,7 @@ All notable changes to `badb` will be documented in this file.
 - *(runtimes-react)* Avoid Exploration checkpoint misfire on git/test/commit bash calls
 - *(surfaces-tui)* Collect configured secrets and pass them to debug dumps
 - *(surfaces-geis-updater)* Rename cached-locally-modified? to cached-locally-modified!
-- *(providers-model)* Handle EOF error body in read-error-body-string and classify-http-error
+- *(providers-model)* Make stalled LLM requests bounded, interruptible, and visible
 
 ### CI
 
