@@ -24,6 +24,8 @@
                #:use-module
                (geasa capabilities-fs-tools plugin)
                #:use-module
+               (geasa capabilities-git plugin)
+               #:use-module
                (geasa runtimes-verify plugin)
                #:use-module
                (ice-9 threads)
@@ -172,18 +174,6 @@
 
 ;; ---- Subprocess & Git Plumbing ----------------------------------------------
 
-(define (%shell-quote s)
-        "Quote string S as a single POSIX shell word."
-        (string-append "'"
-                       (list->string
-                         (fold-right append '()
-                                     (map (lambda (c)
-                                            (if (eqv? c #\')
-                                              (list #\' #\\ #\' #\')
-                                              (list c)))
-                                          (string->list (if (string? s) s (format #f "~a" s))))))
-                       "'"))
-
 (define (%run-cmd cmd)
         "Run shell command CMD capturing stdout/stderr and exit status."
         (catch #t
@@ -199,18 +189,9 @@
           (lambda (k . a)
             (cons #f (format #f "exec error (~a): ~s" k a)))))
 
-(define (%git repo . args)
-        "Run git command ARGS inside REPO."
-        (let ((cmd (string-append "git -C " (%shell-quote repo) " "
-                                  (string-join
-                                    (map %shell-quote
-                                         (filter (lambda (a) (and (string? a) (not (string-null? a))))
-                                                 args))
-                                    " "))))
-          (%run-cmd cmd)))
-
 (define (%is-git-repo? dir)
-        (let ((res (%git dir "rev-parse" "--is-inside-work-tree")))
+        (let
+            ((res (git-in dir "rev-parse" "--is-inside-work-tree")))
           (and (car res) (string-contains (cdr res) "true"))))
 
 ;; ---- <subagent-worktree> Record & Lifecycle ---------------------------------
@@ -236,72 +217,101 @@
                                  (is-git? #t))
          (%make-subagent-worktree id path branch base repo status is-git?))
 
-(define* (create-subagent-worktree #:key
-                                   (repo (getcwd))
-                                   (base "HEAD")
-                                   (id #f)
-                                   (branch-prefix "badb-subagent-")
-                                   (path-prefix #f))
-         "Create an ephemeral Git worktree or sandbox directory for a subagent transaction.
+(define*
+  (create-subagent-worktree #:key
+                            (repo (getcwd))
+                            (base "HEAD")
+                            (id #f)
+                            (branch-prefix "badb-subagent-")
+                            (path-prefix #f))
+  "Create an ephemeral Git worktree or sandbox directory for a subagent transaction.
 Returns a <subagent-worktree> record."
-         (let* ((clean-repo (canonicalize-path repo))
-                (sub-id (or id (substring (uuid->string (generate-uuid 'uuidv4)) 0 8)))
-                (branch (string-append branch-prefix sub-id))
-                (wt-path (or path-prefix
-                             (string-append clean-repo "/.badb/worktrees/" sub-id)))
-                (is-git? (%is-git-repo? clean-repo)))
-           (if is-git?
-             (begin
-               (let ((parent-dir (dirname wt-path)))
-                 (unless (file-exists? parent-dir)
-                   (mkdir-p parent-dir)))
-               (when (file-exists? wt-path)
-                 (catch #t
-                   (lambda () (%git clean-repo "worktree" "remove" "--force" wt-path))
-                   (lambda _ (system* "rm" "-rf" wt-path))))
-               (let ((res (%git clean-repo "worktree" "add" "-b" branch wt-path base)))
-                 (unless (car res)
-                   (%git clean-repo "worktree" "prune")
-                   (let ((retry-res (%git clean-repo "worktree" "add" "-B" branch wt-path base)))
-                     (unless (car retry-res)
-                       (error (format #f "create-subagent-worktree: failed to add worktree: ~a" (cdr retry-res)))))))
-               (make-subagent-worktree #:id sub-id
-                                       #:path (canonicalize-path wt-path)
-                                       #:branch branch
-                                       #:base base
-                                       #:repo clean-repo
-                                       #:status 'active
-                                       #:is-git? #t))
-             (begin
-               (mkdir-p wt-path)
-               (make-subagent-worktree #:id sub-id
-                                       #:path (canonicalize-path wt-path)
-                                       #:branch branch
-                                       #:base base
-                                       #:repo clean-repo
-                                       #:status 'active
-                                       #:is-git? #f)))))
+  (let*
+      ((clean-repo (canonicalize-path repo))
+       (sub-id (or id (substring (uuid->string (generate-uuid 'uuidv4)) 0 8)))
+       (branch (string-append branch-prefix sub-id))
+       (wt-path (or path-prefix (string-append clean-repo "/.badb/worktrees/" sub-id)))
+       (is-git? (%is-git-repo? clean-repo)))
+    (if is-git?
+      (begin
+        (let ((parent-dir (dirname wt-path)))
+          (unless (file-exists? parent-dir) (mkdir-p parent-dir)))
+        (when (file-exists? wt-path)
+          (catch #t
+            (lambda ()
+              (git-in clean-repo "worktree" "remove" "--force" wt-path))
+            (lambda _
+              (system* "rm" "-rf" wt-path))))
+        (let
+            ((res (git-in clean-repo "worktree" "add" "-b" branch wt-path base)))
+          (unless (car res)
+            (git-in clean-repo "worktree" "prune")
+            (let
+                ((retry-res (git-in clean-repo "worktree" "add" "-B" branch wt-path base)))
+              (unless (car retry-res)
+                (error
+                  (format #f
+                          "create-subagent-worktree: failed to add worktree: ~a"
+                          (cdr retry-res)))))))
+        (make-subagent-worktree #:id
+                                sub-id
+                                #:path
+                                (canonicalize-path wt-path)
+                                #:branch
+                                branch
+                                #:base
+                                base
+                                #:repo
+                                clean-repo
+                                #:status
+                                'active
+                                #:is-git?
+                                #t))
+      (begin (mkdir-p wt-path)
+             (make-subagent-worktree #:id
+                                     sub-id
+                                     #:path
+                                     (canonicalize-path wt-path)
+                                     #:branch
+                                     branch
+                                     #:base
+                                     base
+                                     #:repo
+                                     clean-repo
+                                     #:status
+                                     'active
+                                     #:is-git?
+                                     #f)))))
 
-(define* (cleanup-subagent-worktree! sw #:key (delete-branch? #t) (force? #t))
-         "Remove ephemeral worktree SW and optionally delete its branch."
-         (let ((repo (subagent-worktree-repo sw))
-               (path (subagent-worktree-path sw))
-               (branch (subagent-worktree-branch sw))
-               (is-git? (subagent-worktree-is-git? sw)))
-           (when (and path (file-exists? path))
-             (if is-git?
-               (begin
-                 (%git repo "worktree" "remove" (if force? "--force" "") path)
-                 (%git repo "worktree" "prune")
-                 (when (file-exists? path)
-                   (system* "rm" "-rf" path)))
-               (system* "rm" "-rf" path)))
-           (when (and is-git? delete-branch? branch)
-             (catch #t
-               (lambda () (%git repo "branch" "-D" branch))
-               (lambda _ #f)))
-           (set-subagent-worktree-status! sw 'cleaned)
-           #t))
+(define*
+  (cleanup-subagent-worktree! sw #:key (delete-branch? #t) (force? #t))
+  "Remove ephemeral worktree SW and optionally delete its branch."
+  (let
+      ((repo (subagent-worktree-repo sw))
+       (path (subagent-worktree-path sw))
+       (branch (subagent-worktree-branch sw))
+       (is-git? (subagent-worktree-is-git? sw)))
+    (when (and path (file-exists? path))
+      (if is-git?
+        (begin
+          (git-in repo
+                  "worktree"
+                  "remove"
+                  (if force?
+                    "--force"
+                    "")
+                  path)
+          (git-in repo "worktree" "prune")
+          (when (file-exists? path) (system* "rm" "-rf" path)))
+        (system* "rm" "-rf" path)))
+    (when (and is-git? delete-branch? branch)
+      (catch #t
+        (lambda ()
+          (git-in repo "branch" "-D" branch))
+        (lambda _
+          #f)))
+    (set-subagent-worktree-status! sw 'cleaned)
+    #t))
 
 (define* (call-with-subagent-worktree proc
                                       #:key
@@ -381,214 +391,232 @@ Returns '((merged? . #t/#f) (reason . reason) ...)."
                (%execute-worktree-merge repo branch target-branch sw))
              '((merged? . #f) (reason . "not-a-git-repo")))))
 
-(define (%execute-worktree-merge repo branch _target-branch sw)
-        (let* ((msg (format #f "Merge subagent transaction branch ~a" branch))
-               (res (%git repo "merge" "--no-ff" "-m" msg branch)))
-          (if (car res)
-            (begin
-              (set-subagent-worktree-status! sw 'merged)
-              `((merged? . #t)
-                (branch . ,branch)
-                (output . ,(cdr res))))
-            (begin
-              (%git repo "merge" "--abort")
-              `((merged? . #f)
-                (reason . "merge-conflict")
-                (output . ,(cdr res)))))))
+(define
+  (%execute-worktree-merge repo branch target-branch sw)
+  "Merge BRANCH into REPO's current checkout. When TARGET-BRANCH is given it
+must equal the repo's current branch (a merge always targets the checked-out
+branch); otherwise the merge is refused with reason target-branch-not-checked-out."
+  (let*
+      ((msg (format #f "Merge subagent transaction branch ~a" branch))
+       (cur-res (git-in repo "rev-parse" "--abbrev-ref" "HEAD"))
+       (cur-branch (and (car cur-res) (string-trim-both (cdr cur-res))))
+       (target-ok?
+         (or (not target-branch)
+             (and (string? cur-branch) (string=? cur-branch target-branch)))))
+    (if (not target-ok?)
+      `((merged? . #f)
+        (reason . "target-branch-not-checked-out")
+        (current-branch . ,cur-branch)
+        (target-branch . ,target-branch))
+      (let
+          ((res (git-in repo "merge" "--no-ff" "-m" msg branch)))
+        (if (car res)
+          (begin (set-subagent-worktree-status! sw 'merged)
+                 `((merged? . #t) (branch . ,branch) (output . ,(cdr res))))
+          (begin (git-in repo "merge" "--abort")
+                 `((merged? . #f) (reason . "merge-conflict") (output . ,(cdr res)))))))))
 
 ;; ---- Worktree-Scoped Isolated Registry --------------------------------------
 
-(define* (make-isolated-subagent-registry parent-reg worktree-path
-                                          #:key (allowed-tools #f) (parent-repo #f))
-         "Create an isolated registry whose filesystem and git tools are sandboxed inside WORKTREE-PATH."
-         (let* ((sub-reg (make-registry))
-                (parent-repo-norm (and parent-repo (file-exists? parent-repo) (canonicalize-path parent-repo)))
-                (wt-path-norm (canonicalize-path worktree-path))
-                (resolve-path
-                  (lambda (p)
+(define*
+  (make-isolated-subagent-registry parent-reg
+                                   worktree-path
+                                   #:key
+                                   (allowed-tools #f)
+                                   (parent-repo #f))
+  "Create an isolated registry whose filesystem and git tools are sandboxed inside WORKTREE-PATH."
+  (let*
+      ((sub-reg (make-registry))
+       (parent-repo-norm
+         (and parent-repo (file-exists? parent-repo) (canonicalize-path parent-repo)))
+       (wt-path-norm (canonicalize-path worktree-path))
+       (resolve-path
+         (lambda (p)
+           (cond
+             ((not (string? p)) p)
+             ((and parent-repo-norm (string-prefix? parent-repo-norm p))
+               (let
+                   ((rel (substring p (string-length parent-repo-norm))))
+                 (string-append wt-path-norm "/" (string-trim rel (char-set #\/)))))
+             ((string-prefix? wt-path-norm p) p)
+             ((string-prefix? "/" p)
+               (string-append wt-path-norm "/" (string-trim p (char-set #\/))))
+             (else (string-append wt-path-norm "/" p)))))
+       (tool-allowed?
+         (lambda (name)
+           (if allowed-tools
+             (member name allowed-tools)
+             #t))))
+    ;; 1. read_file
+    (when (tool-allowed? "read_file")
+      (registry-attach! sub-reg
+                        "read_file"
+                        (lambda (path offset limit)
+                          (let ((target (resolve-path path))) (fs-read-file target offset limit)))
+                        '((description .
+                           "Read a bounded slice of the file at PATH inside the isolated worktree")
+                          (parameters .
+                           ((type . "object")
+                            (properties .
+                             ((path . ((type . "string") (description . "Path to file to read")))
+                              (offset .
+                               ((type . "integer") (description . "0-based line number (default 0)")))
+                              (limit .
+                               ((type . "integer") (description . "Maximum lines to return (default 800)")))))
+                            (required . #("path")))))))
+    ;; 2. write_file
+    (when (tool-allowed? "write_file")
+      (registry-attach! sub-reg
+                        "write_file"
+                        (lambda (path content)
+                          (let*
+                              ((target (resolve-path path)) (parent (dirname target)))
+                            (unless (file-exists? parent) (mkdir-p parent))
+                            (fs-write-file target content)))
+                        '((description . "Write content to a file at PATH inside the isolated worktree")
+                          (parameters .
+                           ((type . "object")
+                            (properties .
+                             ((path . ((type . "string") (description . "File path to write")))
+                              (content . ((type . "string") (description . "Full content to write")))))
+                            (required . #("path" "content")))))))
+    ;; 3. edit_file
+    (when (tool-allowed? "edit_file")
+      (registry-attach! sub-reg
+                        "edit_file"
+                        (lambda (path target replacement replace_all)
+                          (let
+                              ((target-file (resolve-path path))
+                               (replace-all? (or (eq? replace_all #t) (equal? replace_all "true"))))
+                            (fs-edit-file target-file target replacement #:replace-all? replace-all?)))
+                        '((description .
+                           "Surgically edit PATH inside the isolated worktree by replacing TARGET with REPLACEMENT.")
+                          (parameters .
+                           ((type . "object")
+                            (properties .
+                             ((path . ((type . "string") (description . "Path of file to modify")))
+                              (target .
+                               ((type . "string") (description . "Exact character sequence to be replaced")))
+                              (replacement . ((type . "string") (description . "Replacement string")))
+                              (replace_all .
+                               ((type . "boolean") (description . "If true, replace all occurrences")))))
+                            (required . #("path" "target" "replacement")))))))
+    ;; 4. bash / sh / execute_command
+    (let
+        ((shell-fn
+           (lambda (command)
+             (let*
+                 ((cmd-str
                     (cond
-                      ((not (string? p)) p)
-                      ((and parent-repo-norm (string-prefix? parent-repo-norm p))
-                        (let ((rel (substring p (string-length parent-repo-norm))))
-                          (string-append wt-path-norm "/" (string-trim rel (char-set #\/)))))
-                      ((string-prefix? wt-path-norm p) p)
-                      ((string-prefix? "/" p)
-                        (string-append wt-path-norm "/" (string-trim p (char-set #\/))))
-                      (else
-                        (string-append wt-path-norm "/" p)))))
-                (tool-allowed?
-                  (lambda (name)
-                    (if allowed-tools
-                      (member name allowed-tools)
-                      #t))))
-
-           ;; 1. read_file
-           (when (tool-allowed? "read_file")
-             (registry-attach!
-               sub-reg "read_file"
-               (lambda (path offset limit)
-                 (let ((target (resolve-path path)))
-                   (fs-read-file target offset limit)))
-               '((description . "Read a bounded slice of the file at PATH inside the isolated worktree")
-                 (parameters .
-                  ((type . "object")
-                   (properties .
-                    ((path . ((type . "string") (description . "Path to file to read")))
-                     (offset . ((type . "integer") (description . "0-based line number (default 0)")))
-                     (limit . ((type . "integer") (description . "Maximum lines to return (default 800)")))))
-                   (required . #("path")))))))
-
-           ;; 2. write_file
-           (when (tool-allowed? "write_file")
-             (registry-attach!
-               sub-reg "write_file"
-               (lambda (path content)
-                 (let* ((target (resolve-path path))
-                        (parent (dirname target)))
-                   (unless (file-exists? parent)
-                     (mkdir-p parent))
-                   (fs-write-file target content)))
-               '((description . "Write content to a file at PATH inside the isolated worktree")
-                 (parameters .
-                  ((type . "object")
-                   (properties .
-                    ((path . ((type . "string") (description . "File path to write")))
-                     (content . ((type . "string") (description . "Full content to write")))))
-                   (required . #("path" "content")))))))
-
-           ;; 3. edit_file
-           (when (tool-allowed? "edit_file")
-             (registry-attach!
-               sub-reg "edit_file"
-               (lambda (path target replacement replace_all)
-                 (let ((target-file (resolve-path path))
-                       (replace-all? (or (eq? replace_all #t) (equal? replace_all "true"))))
-                   (fs-edit-file target-file target replacement #:replace-all? replace-all?)))
-               '((description . "Surgically edit PATH inside the isolated worktree by replacing TARGET with REPLACEMENT.")
-                 (parameters .
-                  ((type . "object")
-                   (properties .
-                    ((path . ((type . "string") (description . "Path of file to modify")))
-                     (target . ((type . "string") (description . "Exact character sequence to be replaced")))
-                     (replacement . ((type . "string") (description . "Replacement string")))
-                     (replace_all . ((type . "boolean") (description . "If true, replace all occurrences")))))
-                   (required . #("path" "target" "replacement")))))))
-
-           ;; 4. bash / sh / execute_command
-           (let ((shell-fn
-                   (lambda (command)
-                     (let* ((cmd-str (cond
-                                       ((pair? command)
-                                         (or (assoc-ref command "command")
-                                             (assoc-ref command 'command)
-                                             (assoc-ref command "cmd")
-                                             (assoc-ref command 'cmd)
-                                             ""))
-                                       ((string? command) command)
-                                       (else (format #f "~a" command))))
-                            (res (%run-cmd (string-append "cd " (%shell-quote wt-path-norm) " && " cmd-str))))
-                       (cdr res)))))
-             (when (tool-allowed? "bash")
-               (registry-attach!
-                 sub-reg "bash" shell-fn
-                 '((description . "Execute a bash shell command inside the isolated worktree sandbox")
-                   (parameters .
-                    ((type . "object")
-                     (properties .
-                      ((command . ((type . "string") (description . "Command to execute")))))
-                     (required . #("command")))))))
-             (when (tool-allowed? "sh")
-               (registry-attach!
-                 sub-reg "sh" shell-fn
-                 '((description . "Execute a shell command inside the isolated worktree sandbox")
-                   (parameters .
-                    ((type . "object")
-                     (properties .
-                      ((command . ((type . "string") (description . "Command to execute")))))
-                     (required . #("command")))))))
-             (when (tool-allowed? "execute_command")
-               (registry-attach!
-                 sub-reg "execute_command" shell-fn
-                 '((description . "Execute a shell command inside the isolated worktree sandbox")
-                   (parameters .
-                    ((type . "object")
-                     (properties .
-                      ((cmd . ((type . "string") (description . "Command to run")))))
-                     (required . #("cmd"))))))))
-
-           ;; 5. git tools
-           (when (tool-allowed? "git_status")
-             (registry-attach!
-               sub-reg "git_status"
-               (lambda _
-                 (let ((res (%git wt-path-norm "status" "--porcelain=v1" "-b")))
-                   (if (car res)
-                     (if (string-null? (cdr res)) "(clean working tree)" (cdr res))
-                     "git: status failed")))
-               '((description . "Check git status in the isolated worktree")
-                 (parameters . ((type . "object") (properties . ()) (required . #()))))))
-
-           (when (tool-allowed? "git_diff")
-             (registry-attach!
-               sub-reg "git_diff"
-               (lambda (staged)
-                 (let ((res (%git wt-path-norm "diff" "--no-color"
-                                  (if (or (eq? staged #t) (equal? staged "true")) "--cached" ""))))
-                   (if (car res)
-                     (if (string-null? (cdr res)) "(no changes)" (cdr res))
-                     "git: diff failed")))
-               '((description . "Inspect git diff in the isolated worktree")
-                 (parameters .
-                  ((type . "object")
-                   (properties .
-                    ((staged . ((type . "boolean") (description . "View staged changes only")))))
-                   (required . #()))))))
-
-           (when (tool-allowed? "git_log")
-             (registry-attach!
-               sub-reg "git_log"
-               (lambda (limit)
-                 (let* ((n (or limit 10))
-                        (res (%git wt-path-norm "log" "--oneline" (format #f "-n ~a" n))))
-                   (if (car res) (cdr res) "git: log failed")))
-               '((description . "Inspect git log in the isolated worktree")
-                 (parameters .
-                  ((type . "object")
-                   (properties .
-                    ((limit . ((type . "integer") (description . "Max commits to show (default 10)")))))
-                   (required . #()))))))
-
-           (when (tool-allowed? "git_commit")
-             (registry-attach!
-               sub-reg "git_commit"
-               (lambda (message stage_all)
-                 (when (or (eq? stage_all #t) (equal? stage_all "true"))
-                   (%git wt-path-norm "add" "-A"))
-                 (let ((res (%git wt-path-norm "commit" "-m" (or message "subagent commit"))))
-                   (if (car res) (cdr res) (string-append "git: commit failed: " (cdr res)))))
-               '((description . "Commit changes in the isolated worktree")
-                 (parameters .
-                  ((type . "object")
-                   (properties .
-                    ((message . ((type . "string") (description . "Commit message")))
-                     (stage_all . ((type . "boolean") (description . "Stage all modified files before committing")))))
-                   (required . #("message")))))))
-
-           ;; 6. Clone other allowed tools from parent-reg
-           (when parent-reg
-             (for-each
-               (lambda (entry)
-                 (let* ((name-raw (assoc-ref entry 'id))
-                        (name (if (symbol? name-raw) (symbol->string name-raw) name-raw)))
-                   (unless (registry-lookup sub-reg name)
-                     (when (tool-allowed? name)
-                       (let ((impl (registry-lookup parent-reg name))
-                             (meta (registry-metadata parent-reg name)))
-                         (when impl
-                           (registry-attach! sub-reg name impl #:metadata meta)))))))
-               (registry-list parent-reg)))
-
-           sub-reg))
+                      ((pair? command)
+                        (or (assoc-ref command "command")
+                            (assoc-ref command 'command)
+                            (assoc-ref command "cmd")
+                            (assoc-ref command 'cmd)
+                            ""))
+                      ((string? command) command)
+                      (else (format #f "~a" command))))
+                  (res
+                    (%run-cmd (string-append "cd " (shell-quote-word wt-path-norm) " && " cmd-str))))
+               (cdr res)))))
+      (when (tool-allowed? "bash")
+        (registry-attach! sub-reg
+                          "bash"
+                          shell-fn
+                          '((description .
+                             "Execute a bash shell command inside the isolated worktree sandbox. Commands run as 'cd <worktree> && <command>': a 'cd ..' inside the command can escape the worktree, so this is not a hard sandbox.")
+                            (parameters .
+                             ((type . "object")
+                              (properties .
+                               ((command . ((type . "string") (description . "Command to execute")))))
+                              (required . #("command")))))))
+      (when (tool-allowed? "sh")
+        (registry-attach! sub-reg
+                          "sh"
+                          shell-fn
+                          '((description .
+                             "Execute a shell command inside the isolated worktree sandbox. Commands run as 'cd <worktree> && <command>': a 'cd ..' inside the command can escape the worktree, so this is not a hard sandbox.")
+                            (parameters .
+                             ((type . "object")
+                              (properties .
+                               ((command . ((type . "string") (description . "Command to execute")))))
+                              (required . #("command")))))))
+      (when (tool-allowed? "execute_command")
+        (registry-attach! sub-reg
+                          "execute_command"
+                          shell-fn
+                          '((description .
+                             "Execute a shell command inside the isolated worktree sandbox. Commands run as 'cd <worktree> && <command>': a 'cd ..' inside the command can escape the worktree, so this is not a hard sandbox.")
+                            (parameters .
+                             ((type . "object")
+                              (properties . ((cmd . ((type . "string") (description . "Command to run")))))
+                              (required . #("cmd"))))))))
+    ;; 5. git tools
+    (when (tool-allowed? "git_status")
+      (registry-attach! sub-reg
+                        "git_status"
+                        (lambda _
+                          (git-status wt-path-norm))
+                        '((description . "Check git status in the isolated worktree")
+                          (parameters . ((type . "object") (properties . ()) (required . #()))))))
+    (when (tool-allowed? "git_diff")
+      (registry-attach! sub-reg
+                        "git_diff"
+                        (lambda (staged)
+                          (git-diff wt-path-norm #:staged (or (eq? staged #t) (equal? staged "true"))))
+                        '((description . "Inspect git diff in the isolated worktree")
+                          (parameters .
+                           ((type . "object")
+                            (properties .
+                             ((staged . ((type . "boolean") (description . "View staged changes only")))))
+                            (required . #()))))))
+    (when (tool-allowed? "git_log")
+      (registry-attach! sub-reg
+                        "git_log"
+                        (lambda (limit)
+                          (git-log wt-path-norm #:limit (or limit 10)))
+                        '((description . "Inspect git log in the isolated worktree")
+                          (parameters .
+                           ((type . "object")
+                            (properties .
+                             ((limit .
+                               ((type . "integer") (description . "Max commits to show (default 10)")))))
+                            (required . #()))))))
+    (when (tool-allowed? "git_commit")
+      (registry-attach! sub-reg
+                        "git_commit"
+                        (lambda (message stage_all)
+                          (git-commit wt-path-norm
+                                      (or message "subagent commit")
+                                      #:stage-all
+                                      (or (eq? stage_all #t) (equal? stage_all "true"))))
+                        '((description . "Commit changes in the isolated worktree")
+                          (parameters .
+                           ((type . "object")
+                            (properties .
+                             ((message . ((type . "string") (description . "Commit message")))
+                              (stage_all .
+                               ((type . "boolean")
+                                (description . "Stage all modified files before committing")))))
+                            (required . #("message")))))))
+    ;; 6. Clone other allowed tools from parent-reg
+    (when parent-reg
+      (for-each
+        (lambda (entry)
+          (let*
+              ((name-raw (assoc-ref entry 'id))
+               (name
+                 (if (symbol? name-raw)
+                   (symbol->string name-raw)
+                   name-raw)))
+            (unless (registry-lookup sub-reg name)
+              (when (tool-allowed? name)
+                (let
+                    ((impl (registry-lookup parent-reg name))
+                     (meta (registry-metadata parent-reg name)))
+                  (when impl (registry-attach! sub-reg name impl #:metadata meta)))))))
+        (registry-list parent-reg)))
+    sub-reg))
 
 ;; ---- Subagent Runners -------------------------------------------------------
 
@@ -1989,16 +2017,16 @@ and merge results."
              (content (assoc-ref res 'content)))
           (%write-subagent-trajectory! journal-dir sub-id prompt res)
           (let*
-              ((status-res (%git wt-path "status" "--porcelain=v1"))
+              ((status-res (git-in wt-path "status" "--porcelain=v1"))
                (has-uncommitted? (and (car status-res) (not (string-null? (cdr status-res)))))
                (_
                  (when has-uncommitted?
-                   (%git wt-path "add" "-A")
-                   (%git wt-path
-                         "commit"
-                         "-m"
-                         (format #f "Subagent transaction ~a auto-commit" sub-id))))
-               (diff-after (%git wt-path "diff" "HEAD" base))
+                   (git-in wt-path "add" "-A")
+                   (git-in wt-path
+                           "commit"
+                           "-m"
+                           (format #f "Subagent transaction ~a auto-commit" sub-id))))
+               (diff-after (git-in wt-path "diff" "HEAD" base))
                (has-real-changes? (and (car diff-after) (not (string-null? (cdr diff-after)))))
                (v-res
                  (if (and has-real-changes? verify?)

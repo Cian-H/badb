@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.03.14] - 2026-12-03
+## [2026.12.03.15] - 2026-12-03
 
 ### Bug Fixes
 
@@ -79,6 +79,7 @@ All notable changes to `badb` will be documented in this file.
 - *(capabilities-lsp)* Lang->server map, incrementing request ids, deadline-aware reads
 - *(capabilities-scheme-eval)* Eval all expressions until EOF, document denylist limits
 - *(capabilities-context-index)* Dedup error-line tagging, drop unused offload-dir
+- *(agents)* Share agentic-tool-remote and normalize-string-list via agents-tool
 
 ### CI
 

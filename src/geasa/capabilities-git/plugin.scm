@@ -16,16 +16,23 @@
 ;;;    "not a repository" from other Git failures.
 
 (define-module (geasa capabilities-git plugin)
-               #:use-module (badb kernel registry)
-               #:use-module (ice-9 popen)
-               #:use-module (ice-9 rdelim)
-               #:use-module (srfi srfi-1)
-               #:use-module (srfi srfi-13)
-               #:export (git-status
-                          git-diff
-                          git-log
-                          git-commit
-                          register-git-tools!))
+               #:use-module
+               (badb kernel registry)
+               #:use-module
+               (ice-9 popen)
+               #:use-module
+               (ice-9 rdelim)
+               #:use-module
+               (srfi srfi-1)
+               #:use-module
+               (srfi srfi-13)
+               #:export
+               (git-status git-diff
+                           git-log
+                           git-commit
+                           register-git-tools!
+                           shell-quote-word
+                           git-in))
 
 ;; ---- subprocess plumbing ---------------------------------------------------
 
@@ -76,6 +83,13 @@ Never raises: subprocess spawn failures degrade to (#f . \"\")."
           (if (string-null? err)
             "git: command failed"
             (string-append "git: " err))))
+
+(define shell-quote-word %shell-quote)
+
+(define (git-in repo . args)
+        "Public alias for the internal %git: run git ARGS inside REPO, returning
+(EXIT-OK? . OUTPUT-STRING). Shared by other bundles (e.g. agents-subagent)."
+        (apply %git repo args))
 
 ;; ---- public tool surface ---------------------------------------------------
 
