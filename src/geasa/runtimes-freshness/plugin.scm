@@ -135,11 +135,14 @@ the manifest (or its sha256 field) cannot be read."
 
 ;; Main pin check function
 (define (freshness-pin-check bundle-dir)
-        "Check bundle freshness by comparing pinned hashes against actual file hashes.
-Returns a freshness-result alist."
-        (let* ((manifest (read-manifest bundle-dir))
-               (checked-at (current-time)))
-
+        "Check bundle freshness by comparing pinned hashes against actual file
+hashes.  Every entry of the manifest's sha256 alist is checked — pins cover
+ALL bundle files (plugin.scm, spec.geis.scm, prompts/, fixtures/,
+cassettes/, extra modules), not just the two core files.  Pinned files
+missing on disk are reported as failing entries.  Returns a
+freshness-result alist."
+        (let*
+            ((manifest (read-manifest bundle-dir)) (checked-at (current-time)))
           (if (not manifest)
             ;; No manifest - whole check fails
             (list (cons 'status "fail")
@@ -147,34 +150,49 @@ Returns a freshness-result alist."
                   (cons 'checked-at checked-at)
                   (cons 'entries '())
                   (cons 'reason "manifest.scm not found or unreadable"))
-
             ;; Process each pinned file
-            (let* ((pins (assoc-ref manifest 'sha256))
-                   (files-to-check '("plugin.scm" "spec.geis.scm"))
-                   (entries '())
-                   (all-ok? #t))
-
-              (for-each
-                (lambda (file)
-                  (let* ((pin-entry (assoc file pins))
-                         (expected (if pin-entry (cdr pin-entry) #f))
-                         (file-path (string-append bundle-dir "/" file))
-                         (actual (hash-file file-path))
-                         (entry (make-entry file bundle-dir expected actual)))
-                    (set! entries (cons entry entries))
-                    (when (not (freshness-entry-ok? entry))
-                      (set! all-ok? #f))))
-                files-to-check)
-
-              (let* ((status (if all-ok? "pass" "fail"))
-                     (bad (find (lambda (e) (not (freshness-entry-ok? e)))
-                                entries))
-                     (reason (and bad (freshness-entry-reason bad))))
-                (list (cons 'status status)
+            (let*
+                ((pins (assoc-ref manifest 'sha256))
+                 (files-to-check
+                   (if (list? pins)
+                     (filter string? (map car (filter pair? pins)))
+                     '())))
+              (if (null? files-to-check)
+                (list (cons 'status "fail")
                       (cons 'bundle bundle-dir)
                       (cons 'checked-at checked-at)
-                      (cons 'entries (reverse entries))
-                      (cons 'reason reason)))))))
+                      (cons 'entries '())
+                      (cons 'reason "manifest.scm has no sha256 pins"))
+                (let ((entries '()) (all-ok? #t))
+                  (for-each
+                    (lambda (file)
+                      (let*
+                          ((pin-entry (assoc file pins))
+                           (expected
+                             (if pin-entry
+                               (cdr pin-entry)
+                               #f))
+                           (actual (hash-file (string-append bundle-dir "/" file)))
+                           (entry (make-entry file bundle-dir expected actual)))
+                        (set! entries (cons entry entries))
+                        (when (not (freshness-entry-ok? entry)) (set! all-ok? #f))))
+                    files-to-check)
+                  (let*
+                      ((status
+                         (if all-ok?
+                           "pass"
+                           "fail"))
+                       (bad
+                         (find
+                           (lambda (e)
+                             (not (freshness-entry-ok? e)))
+                           entries))
+                       (reason (and bad (freshness-entry-reason bad))))
+                    (list (cons 'status status)
+                          (cons 'bundle bundle-dir)
+                          (cons 'checked-at checked-at)
+                          (cons 'entries (reverse entries))
+                          (cons 'reason reason)))))))))
 
 ;;; ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;;
@@ -211,26 +229,27 @@ Returns a freshness-result alist."
 
 (define (freshness-verify cache bundle-dir thunk)
         "Return cached verdict for BUNDLE-DIR, or call THUNK and cache result.
-If pins cannot be read, THUNK is called every time (never cached)."
+If pins cannot be read, THUNK is called every time (never cached).  The
+cache key is the manifest's full sha256 pin alist — exactly the set of
+files freshness-pin-check verifies — so any change to a pinned file's
+content (or a missing pin set) invalidates the cached verdict."
         (let ((pins (freshness-bundle-pins bundle-dir)))
           (if (not pins)
             ;; Cannot read pins - never cache, always replay
             (thunk)
-
             ;; Check cache
-            (let ((existing (freshness-cache-entry cache bundle-dir)))
+            (let
+                ((existing (freshness-cache-entry cache bundle-dir)))
               (if existing
                 (assoc-ref existing 'verdict)
-
                 ;; Not cached - run thunk and cache
-                (let* ((verdict (thunk))
-                       (timestamp (current-time))
-                       (entry (list (cons 'pins pins)
-                                    (cons 'timestamp timestamp)
-                                    (cons 'verdict verdict))))
-
+                (let*
+                    ((verdict (thunk)) (timestamp (current-time))
+                     (entry
+                       (list (cons 'pins pins) (cons 'timestamp timestamp) (cons 'verdict verdict))))
                   ;; Update cache by creating new cache with updated entries
-                  (let ((new-entries (cons entry (freshness-cache-entries cache))))
+                  (let
+                      ((new-entries (cons entry (freshness-cache-entries cache))))
                     (set-cdr! cache new-entries))
                   verdict))))))
 
