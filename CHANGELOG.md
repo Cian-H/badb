@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.03.17] - 2026-12-03
+## [2026.12.03.18] - 2026-12-03
 
 ### Bug Fixes
 
@@ -96,6 +96,7 @@ All notable changes to `badb` will be documented in this file.
 - *(install)* Document single-file ~/.local/bin/badb and bootstrap flow (ui-2te)
 - Regenerate TUI screenshot
 - Update geasa bundle count and layout in README.md
+- *(capabilities-code-nav)* File DEV-DEBT for unsafe write path and scan recursion
 
 ### Features
 
