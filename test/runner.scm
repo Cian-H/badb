@@ -10,6 +10,8 @@
         (format #t "Running test file: ~a~%" filename)
         (primitive-load filename))
 
+;; DEV-DEBT [subprocess-isolation]: every test-*.scm is primitive-load'ed into
+
 ;; The adversarial-*.scm suites are not included here; run them via
 ;; scripts/test-adversarial.
 (define (find-test-files dir)

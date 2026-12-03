@@ -46,7 +46,7 @@ Shape used by current bundles (e.g. `src/geasa/capabilities-macro/spec.geis.scm`
 (spec-begin "<fid>")
 (test-group "…" (test-assert "…" …))
 (spec-end)
-(spec-exit)   ; present in 35 of 39 bundle specs; absent in capabilities-{git,lsp,macro,treesitter}
+(spec-exit)   ; present in all 77 of 77 bundle specs
 ```
 
 - `(badb spec)` also provides `define-contract-spec` / `define-module-spec` for quickcheck
@@ -64,10 +64,9 @@ Shape used by current bundles (e.g. `src/geasa/capabilities-macro/spec.geis.scm`
 ## 3. How bundles reach the runtime
 
 - **Built-in (`src/geasa`) tools are wired explicitly** in `register-builtin-tui-tools!`
-  (`src/geasa/surfaces-tui/tools.scm`). At present `register-git-tools!`,
-  `register-lsp-tools!`, and `register-macro-tools!` are defined but never called. Wiring the
-  macro expander is an open item in `todo.md`. A bundle that passes the gate is not
-  automatically exposed to the agent.
+  (`src/geasa/surfaces-tui/tools.scm`), which calls `register-macro-tools!`,
+  `register-git-tools!`, and `register-lsp-tools!` (lines 531, 586, 589). A bundle that
+  passes the gate is not automatically exposed to the agent — wire its tools there.
 - **Project bundles** in `<workspace>/.badb/geasa` and `.badb/workflows` are mounted at TUI
   startup by `discover-and-mount-project-geasa!` (`runtimes-geis-loader`): it validates the
   manifest (including pins), loads the plugin, and attaches the exported procedures (filtered
@@ -76,10 +75,11 @@ Shape used by current bundles (e.g. `src/geasa/capabilities-macro/spec.geis.scm`
   (`locked-geis-bundle-path` = `<gate-root>/geasa/<fid>`, gate root `.badb` by default).
   Locking deletes and rewrites that directory read-only. **Write bundles for this repo in
   `src/geasa/`, never in `.badb/geasa/`.**
-- Search-path discrepancy: `readme.md` gives the `BADB_GEIS_PATH` default as
-  `.badb/geasa:src/geasa`, but `geis-bundle-search-path` falls back to
-  `("src/geasa" "geis")`. Go by the code; flag the discrepancy instead of "fixing" either
-  side silently.
+- Search-path truth (`geis-bundle-search-path` in `src/badb/geis/bundle.scm`): when
+  `BADB_GEIS_PATH` is set and non-empty it is split on colons and used as-is; otherwise the
+  roots are `"geis"`, the user geasa store (`~/.local/share/badb/geasa`), `"src/geasa"`,
+  and any `<load-path>/geasa` directories present in `%load-path`. `.badb/geasa` is **not**
+  a default search root — it is the gate's lock store (see above).
 
 ## 4. Kernel change protocol (`src/badb/kernel/`)
 
@@ -116,12 +116,13 @@ Only for changes that cannot be done as a bundle (`AGENTS.md`, preference 1).
   `capabilities` (kernel ipc, mcp, mcp-server, filetree-mcp, history-tools),
   `providers` (providers-model common/mock/openai/anthropic, react, guardrail),
   `runtimes` (react, context, rollback, prompt), `surfaces` (`scripts/badb`, `(badb main)`,
-  cli, theme, tui). One case is env-dependent (`DEV-DEBT [env-dependent]`).
-- `test/e2e/`: `test-cli-entrypoints.sh`, `test-geis-contract.scm`,
-  `test-transaction-rollback.scm` (integration stage), plus `NN-*.sh` TUI scenarios that
-  source `lib.sh` (one fresh `tui-test` session and scratch cwd per scenario, with
-  `expect_visible` / `expect_hidden`). Live-model runs use `E2E_CHAT_ENDPOINT` /
-  `E2E_CHAT_MODEL`.
+  cli, theme, tui). One case skips when the guile-ncurses module is installed
+  (previously `DEV-DEBT [env-dependent]`).
+- `test/e2e/`: `test-cli-entrypoints.sh` and `test-acp.py` (integration stage), plus
+  `tui-suite.scm`, which drives the TUI scenarios through `tui-harness.scm` (one fresh
+  `tui-test` session and scratch cwd per scenario, with `expect-visible` /
+  `expect-hidden`). `fake-endpoint.scm` is the hermetic mock chat endpoint (port via
+  `E2E_FAKE_PORT`). Live-model runs use `E2E_CHAT_ENDPOINT` / `E2E_CHAT_MODEL`.
 - The root `*.log` files are gitignored output from the last run; their names match the
   SRFI-64 suite names. Use them for triage, never as a source of truth.
 

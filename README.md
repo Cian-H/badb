@@ -18,7 +18,7 @@ In Celtic mythology, **Badb** (pronounced "bave", like "cave" with a "b") is a s
 
 That is how this harness works: the harness morphs into whatever shape you require, granting powerful agentic capabilities governed by verified contracts.
 
-**Status:** Alpha — ships with a pure microkernel, 61 contract-verified geasa bundles, and a full-featured interactive terminal user interface (TUI).
+**Status:** Alpha — ships with a pure microkernel, 77 contract-verified geasa bundles, and a full-featured interactive terminal user interface (TUI).
 
 ---
 
@@ -126,7 +126,7 @@ Every capability, surface, runtime, or persona is encapsulated as a bundle under
 
 When badb starts or loads a bundle, `geis-gate` executes the bundle's `spec.geis.scm`. If any contract assertion fails, the bundle is rejected.
 
-Bundles are discovered in `BADB_GEIS_PATH` (defaults to `src/geasa:geis`; `.badb/geasa` is the kernel gate's read-only lock store for verified bundles).
+Bundles are discovered in `BADB_GEIS_PATH` (colon-separated when set; otherwise the roots are `geis`, the user store `~/.local/share/badb/geasa`, `src/geasa`, and any `<load-path>/geasa` directories — see `geis-bundle-search-path` in `src/badb/geis/bundle.scm`). `.badb/geasa` is the kernel gate's read-only lock store for verified bundles.
 
 #### Project bundle isolation and permissions
 
@@ -174,6 +174,9 @@ Running `./scripts/badb init` or `onboard` establishes project-scoped harness st
 # Initialize project geasa, workflows & memories in current workspace
 ./scripts/badb init
 
+# Fetch, verify, and lock base geasa into the user store
+./scripts/badb bootstrap [--from ./src/geasa]
+
 # Onboard project toolchain & synthesize baseline geasa
 ./scripts/badb onboard [--workspace <dir>]
 
@@ -210,6 +213,8 @@ The `geis` CLI manages contract specifications, verification, packaging, and dis
 | `badb geis status [fid]` | Show status and manifest details for a specific bundle or all bundles. |
 | `badb geis verify <fid>` | Replay a bundle's contract spec inside a disposable kernel subprocess. |
 | `badb geis verify --all` | Run parallel verification across all registered geasa bundles. |
+| `badb geis model [name]` | Inspect or set the default model for geis contract synthesis. |
+| `badb geis synthesize <fid>` | Run the Sema plugin synthesis workflow for a locked feature. |
 | `badb geis pack <fid>` | Create a distributable tarball (`.tar.gz`) of the bundle with hashes. |
 | `badb geis install <dir>` | Lock and verify a bundle directory into the kernel gate. |
 | `badb geis pin <dir...>` | Recompute and update `sha256` content pins in `manifest.scm`. |
@@ -459,14 +464,16 @@ badb/
 │   ├── test-acp-tck              # ACP Test Compatibility Kit runner
 │   ├── test-adversarial          # Adversarial challenger test runner
 │   ├── test-e2e                  # Headless end-to-end and TUI test runner
+│   ├── commit-feature            # Run tests, stage one bundle, commit, tag geis/<fid>
+│   ├── update-version            # Bump VERSION and regenerate derived version files
 │   └── verify-geasa              # Parallel geis contract verification script
 ├── src/
 │   ├── badb/                     # Microkernel core, bundle tooling & CLI dispatch
 │   │   ├── kernel/               # Pure kernel: digest, geis-gate, ipc, journal, registry, transaction
 │   │   ├── spec.scm              # Contract & property test engine
-│   │   ├── spec-gate.scm         # Locked-spec verification gate
 │   │   ├── dist.scm              # Relocatable bundle distribution helper
-│   │   ├── geis/                 # Bundle discovery, capabilities, worker & verification
+│   │   ├── version.scm           # Version constant
+│   │   ├── geis/                 # Bundle discovery, capabilities, worker & verification (gate tooling; the gate itself is kernel/geis-gate.scm)
 │   │   ├── capabilities/         # filetree-mcp (stdio MCP server)
 │   │   ├── surfaces/cli.scm      # CLI rendering, formatting & ANSI colors
 │   │   └── main.scm              # Command-line entrypoint & option dispatch
