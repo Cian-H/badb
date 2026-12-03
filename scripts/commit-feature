@@ -18,6 +18,15 @@ msg="$1"; shift
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
 
+# --- Validate feature-id (AGENTS.md fid rules) -----------------------------
+# Allowed chars: [A-Za-z0-9._-]+ and must equal the bundle dir name; "." and
+# ".." are path components, not ids — "src/geasa/../.." would pass the -d
+# test and stage the whole repo.
+if [[ ! "$feature_id" =~ ^[A-Za-z0-9._-]+$ ]] || [[ "$feature_id" == "." || "$feature_id" == ".." ]]; then
+  echo "commit-feature: invalid feature-id '${feature_id}' (allowed: [A-Za-z0-9._-]+, excluding '.' and '..')" >&2
+  exit 2
+fi
+
 # --- Gate 1: verification-gate rule — run the test suite first. ----------
 ./scripts/test
 

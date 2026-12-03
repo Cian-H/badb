@@ -24,6 +24,7 @@
              (ice-9 rdelim)
              (ice-9 match)
              (ice-9 ftw)
+             (ice-9 textual-ports)
              (srfi srfi-1)
              (srfi srfi-11))
 
@@ -44,6 +45,18 @@
                         (loop (cons line acc)))))))
     (close-pipe pipe)
     lines))
+
+(define (run-command-nul cmd . args)
+  ;; NUL-delimited output: with newline-delimited output git quotes unusual
+  ;; paths (spaces, unicode, core.quotepath) and those quoted strings would
+  ;; be passed verbatim to system*.  -z emits raw NUL-separated paths.
+  (let* ((pipe (apply open-pipe* OPEN_READ cmd args))
+         (text (get-string-all pipe)))
+    (close-pipe pipe)
+    (if (or (not text) (eof-object? text))
+        '()
+        (filter (lambda (s) (not (string-null? s)))
+                (string-split text #\nul)))))
 
 (define (scheme-file-to-format? path)
   (and (string-suffix? ".scm" path)
@@ -73,11 +86,11 @@
 
 (define (staged-scheme-files)
   (filter scheme-file-to-format?
-          (run-command-lines "git" "diff" "--cached" "--name-only" "--diff-filter=d")))
+          (run-command-nul "git" "diff" "--cached" "--name-only" "--diff-filter=d" "-z")))
 
 (define (all-scheme-files)
   (let ((tracked (filter scheme-file-to-format?
-                         (run-command-lines "git" "ls-files" "*.scm"))))
+                         (run-command-nul "git" "ls-files" "-z" "*.scm"))))
     (if (and (file-exists? "guix/badb/packages/cl-indentify.scm")
              (not (member "guix/badb/packages/cl-indentify.scm" tracked)))
         (cons "guix/badb/packages/cl-indentify.scm" tracked)
