@@ -161,44 +161,96 @@
         (let*
             ((install
                (module-ref (resolve-interface '(badb geis bundle)) 'geis-bundle-install))
-             (report (install (cadr sub-args))))
+             (report
+               (catch 'geis-bundle-error
+                 (lambda ()
+                   (install (cadr sub-args)))
+                 (lambda (key . args)
+                   (format (current-error-port) "Error: ~a~%" (car args))
+                   (exit 1)))))
           (format #t
                   "~a\n~a\n~a\n"
-                  (format-cli-kv (current-output-port) "installed"
-                                 (format #f "~a (bundle-sha256 ~a)"
+                  (format-cli-kv (current-output-port)
+                                 "installed"
+                                 (format #f
+                                         "~a (bundle-sha256 ~a)"
                                          (assoc-ref report 'feature-id)
                                          (assoc-ref report 'bundle-sha256))
-                                 #:indent 0 #:width 11 #:color #f)
-                  (format-cli-kv (current-output-port) "locked"
+                                 #:indent
+                                 0
+                                 #:width
+                                 11
+                                 #:color
+                                 #f)
+                  (format-cli-kv (current-output-port)
+                                 "locked"
                                  (assoc-ref report 'locked)
-                                 #:indent 0 #:width 11 #:color #f)
-                  (format-cli-kv (current-output-port) "verify"
+                                 #:indent
+                                 0
+                                 #:width
+                                 11
+                                 #:color
+                                 #f)
+                  (format-cli-kv (current-output-port)
+                                 "verify"
                                  (assoc-ref report 'verify-verdict)
-                                 #:indent 0 #:width 11 #:color #f))))
+                                 #:indent
+                                 0
+                                 #:width
+                                 11
+                                 #:color
+                                 #f))))
 
 (define (run-geis-pack sub-args)
-        (if (member (cadr sub-args) '("--all" "-a" "all"))
-          (let ((res ((module-ref (resolve-interface '(badb geis bundle))
-                                  'geis-pack-base-collection)
-                      #:version %version)))
-            (format #t
-                    "~a\n"
-                    (format-cli-kv (current-output-port) "packed"
-                                   (format #f "~a (~a bundles)"
-                                           (assoc-ref res 'tarball)
-                                           (assoc-ref res 'bundle-count))
-                                   #:indent 0 #:width 8 #:color #f)))
+        (if
+            (member (cadr sub-args) '("--all" "-a" "all"))
           (let
               ((res
-                 ((module-ref (resolve-interface '(badb geis bundle)) 'geis-bundle-pack)
-                  (cadr sub-args))))
+                 (catch 'geis-bundle-error
+                   (lambda ()
+                     ((module-ref (resolve-interface '(badb geis bundle)) 'geis-pack-base-collection)
+                      #:version
+                      %version))
+                   (lambda (key . args)
+                     (format (current-error-port) "Error: ~a~%" (car args))
+                     (exit 1)))))
             (format #t
                     "~a\n"
-                    (format-cli-kv (current-output-port) "packed"
-                                   (format #f "~a (bundle-sha256 ~a)"
+                    (format-cli-kv (current-output-port)
+                                   "packed"
+                                   (format #f
+                                           "~a (~a bundles)"
+                                           (assoc-ref res 'tarball)
+                                           (assoc-ref res 'bundle-count))
+                                   #:indent
+                                   0
+                                   #:width
+                                   8
+                                   #:color
+                                   #f)))
+          (let
+              ((res
+                 (catch 'geis-bundle-error
+                   (lambda ()
+                     ((module-ref (resolve-interface '(badb geis bundle)) 'geis-bundle-pack)
+                      (cadr sub-args)))
+                   (lambda (key . args)
+                     (format (current-error-port) "Error: ~a~%" (car args))
+                     (exit 1)))))
+            (format #t
+                    "~a\n"
+                    (format-cli-kv (current-output-port)
+                                   "packed"
+                                   (format #f
+                                           "~a (bundle-sha256 ~a)"
                                            (assoc-ref res 'tarball)
                                            (assoc-ref res 'bundle-sha256))
-                                   #:indent 0 #:width 8 #:color #f)))))
+                                   #:indent
+                                   0
+                                   #:width
+                                   8
+                                   #:color
+                                   #f)))))
 
 (define (run-geis-verify sub-args)
         (cond
@@ -242,9 +294,14 @@
                             (or (assoc-ref result 'spec-hash) "none")
                             (or (assoc-ref result 'reason) "none"))
                     (unless (and verdict (string-ci=? verdict "pass")) (exit 1))))
-                (begin (display (spec-tool-verify feature-id))
-                       (format (current-error-port)
-                               "Note: verify replays the locked copy in .badb/ (read-only, generated). If you edited the authored spec, lock it again before verifying.~%")))))))
+                (begin
+                  (let ((out (spec-tool-verify feature-id)))
+                    (display out)
+                    (format (current-error-port)
+                            "Note: verify replays the locked copy in .badb/ (read-only, generated). If you edited the authored spec, lock it again before verifying.~%")
+                    ;; fail closed: a FAIL verdict (e.g. no locked spec for this fid) must
+                    ;; not exit 0
+                    (unless (string-contains out "verdict: PASS") (exit 1)))))))))
 
 (define (run-geis-distill sub-args)
         (let*

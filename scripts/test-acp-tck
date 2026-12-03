@@ -61,27 +61,36 @@
     (close-pipe stale))
   (let ((endpoint-pid (spawn-endpoint!
                         (string-append %root-dir "/test/e2e/fake-endpoint.scm"))))
-    (usleep 1500000)
-    (let ((report-path (string-append %root-dir "/.badb/acp-tck-report.json")))
-      (system* "mkdir" "-p" (dirname report-path))
-      (format #t "Running acp-tck against `badb acp` (fake endpoint ~a)...~%" %fake-endpoint)
-      (let ((status
-              (run! "uvx" "--from" %tck-repo "acp-tck"
-                    "--agent-cwd" %agent-cwd
-                    "--agent-env" (string-append "BADB_MODEL_ENDPOINT=" %fake-endpoint)
-                    "--agent-env" "BADB_MODEL_NAME=fake-model"
-                    "--timeout" "60" "--test-timeout" "120"
-                    "--report-json" report-path
-                    "--"
-                    (string-append %root-dir "/scripts/badb") "acp")))
-        (catch #t (lambda () (kill endpoint-pid SIGTERM)) (lambda _ #f))
-        (when (file-exists? report-path)
-          (let ((report (call-with-input-file report-path
-                          (lambda (p) (json-string->scm (get-string-all p))))))
-            (let ((verdict (assoc-ref report "verdict")))
-              (format #t "TCK verdict: conformant=~a~%"
-                      (or (assoc-ref verdict "conformant") #f)))))
-        (format #t "acp-tck exit status: ~a~%" status)
-        (exit (if (zero? status) 0 1))))))
+    ;; dynamic-wind: the endpoint child must be reaped even if the TCK run
+    ;; throws (uvx missing, malformed report JSON, ...).
+    (let ((status
+            (dynamic-wind
+              (lambda () #f)
+              (lambda ()
+                (usleep 1500000)
+                (let ((report-path (string-append %root-dir "/.badb/acp-tck-report.json")))
+                  (system* "mkdir" "-p" (dirname report-path))
+                  (format #t "Running acp-tck against `badb acp` (fake endpoint ~a)...~%" %fake-endpoint)
+                  (let ((s (run! "uvx" "--from" %tck-repo "acp-tck"
+                                 "--agent-cwd" %agent-cwd
+                                 "--agent-env" (string-append "BADB_MODEL_ENDPOINT=" %fake-endpoint)
+                                 "--agent-env" "BADB_MODEL_NAME=fake-model"
+                                 "--timeout" "60" "--test-timeout" "120"
+                                 "--report-json" report-path
+                                 "--"
+                                 (string-append %root-dir "/scripts/badb") "acp")))
+                    (when (file-exists? report-path)
+                      (let ((report (call-with-input-file report-path
+                                      (lambda (p) (json-string->scm (get-string-all p))))))
+                        (let ((verdict (assoc-ref report "verdict")))
+                          (format #t "TCK verdict: conformant=~a~%"
+                                  (or (assoc-ref verdict "conformant") #f)))))
+                    s)))
+              (lambda ()
+                (catch #t (lambda () (kill endpoint-pid SIGTERM)) (lambda _ #f))))))
+      (format #t "acp-tck exit status: ~a~%" status)
+      ;; status:exit-val is #f when the child died on a signal: never call
+      ;; zero? on #f.
+      (exit (if (and (integer? status) (zero? status)) 0 1)))))
 
 (main (command-line))

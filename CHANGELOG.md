@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.03.6] - 2026-12-03
+## [2026.12.03.12] - 2026-12-03
 
 ### Bug Fixes
 
@@ -73,6 +73,11 @@ All notable changes to `badb` will be documented in this file.
 - *(surfaces-tui)* Collect configured secrets and pass them to debug dumps
 - *(surfaces-geis-updater)* Rename cached-locally-modified? to cached-locally-modified!
 - *(providers-model)* Make stalled LLM requests bounded, interruptible, and visible
+- *(geis)* Refresh targeted bundle verification and stabilize manifests
+- *(kernel)* Reject '.'/'..' in gate sanitize-feature-id (path traversal)
+- *(kernel)* Make journal fallback safe; journal distinct gate skip value
+- *(cli)* Geis verify fails closed; install/pack catch bundle errors
+- *(scripts)* Validate commit-feature fid; NUL-safe git paths; guard acp-tck endpoint
 
 ### CI
 
