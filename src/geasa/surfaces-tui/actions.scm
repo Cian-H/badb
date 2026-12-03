@@ -138,17 +138,12 @@
         "Masked password prompt modal for safe sudo execution (never echoes or logs)."
         (let*
             ((nref (tui-nref st)) (stdscr (tui-stdscr st))
-             (getmaxy (nref 'getmaxy))
-             (getmaxx (nref 'getmaxx))
-             (move (nref 'move))
-             (refresh (nref 'refresh))
-             (getch (nref 'getch))
              (KEY_ENTER (nref 'KEY_ENTER))
              (KEY_BACKSPACE (nref 'KEY_BACKSPACE))
              (nodelay-proc (tui-nodelay-proc st))
              (pw "")
-             (maxy (getmaxy stdscr))
-             (maxx (getmaxx stdscr)))
+             (maxy ((nref 'getmaxy) stdscr))
+             (maxx ((nref 'getmaxx) stdscr)))
           (when nodelay-proc (nodelay-proc stdscr #f))
           (let pw-loop
             ()
@@ -160,9 +155,9 @@
               (tui-safe-addstr st stdscr y 0 (make-string maxx #\space) maxx)
               (tui-safe-addstr st stdscr y 0 line maxx)
               (tui-draw-role! st 'warning #f)
-              (move stdscr y (min (- maxx 1) (string-length line)))
-              (refresh stdscr)
-              (let ((ch (key->code (getch stdscr))))
+              ((nref 'move) stdscr y (min (- maxx 1) (string-length line)))
+              ((nref 'refresh) stdscr)
+              (let ((ch (key->code ((nref 'getch) stdscr))))
                 (cond
                   ((or (eqv? ch 27) (eqv? ch 3) (eqv? ch 4)) #f)
                   ((or (eqv? ch KEY_ENTER) (eqv? ch 10) (eqv? ch 13)) pw)
@@ -828,7 +823,6 @@ model api-key plus every provider api-key nested under options."
              (nref (tui-nref st))
              (stdscr (tui-stdscr st))
              (getch (and nref (nref 'getch)))
-             (beep (nref 'beep))
              (trimmed (string-trim-both arg))
              (space-pos (string-index trimmed #\space))
              (sub
@@ -866,7 +860,7 @@ model api-key plus every provider api-key nested under options."
                 (show-geis-bindings-uplot! stdscr
                                            jrn
                                            (lambda ()
-                                             (getch stdscr))))
+                                             ((and nref (nref 'getch)) stdscr))))
               (tui-add-sys-msg! st (format-geis-bindings-graph jrn reg)))
             ((string=? sub "add")
               (if (string-null? rest-arg)
@@ -895,7 +889,7 @@ model api-key plus every provider api-key nested under options."
                                                                            (build-geis-add-prompt rest-arg)
                                                                            (lambda (pair)
                                                                              (tui-handle-command! st pair hooks)))
-                                                 (beep))
+                                                 ((nref 'beep)))
                                                (lambda (key . args)
                                                  (tui-add-err-msg! st (format #f "Geis synthesis error (~a): ~s" key args))
                                                  (set-tui-status-text! st "READY")

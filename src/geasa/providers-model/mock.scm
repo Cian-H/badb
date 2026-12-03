@@ -5,6 +5,8 @@
 
 (define-module (geasa providers-model mock)
                #:use-module
+               (geasa foundation-util plugin)
+               #:use-module
                (web client)
                #:use-module
                (web uri)
@@ -69,7 +71,7 @@ substituting ACCEPT for the accept header."
             (lambda () (force-output in))
             (lambda () (read-char in))
             (lambda ()
-              (catch #t (lambda () (close-port in)) (lambda _ #f))
+              (close-port-if-open in)
               (for-each
                 (lambda (p)
                   (catch 'system-error

@@ -107,7 +107,22 @@
               (test-assert "ensure-parent-directory! creates nested parents"
                            (begin
                              (ensure-parent-directory! target-file)
-                             (file-exists? nested-dir)))))
+                             (file-exists? nested-dir)))
+              (test-assert "delete-file-if-exists removes an existing file"
+                           (begin
+                             (string->file target-file "x" #:ensure-dir? #f)
+                             (delete-file-if-exists target-file)))
+              (test-assert "delete-file-if-exists returns #f for a missing file"
+                           (not (delete-file-if-exists
+                                  (string-append tmp-dir "/no-such-file-999"))))
+              (test-assert "close-port-if-open closes an open port"
+                           (let ((p (open-output-string)))
+                             (close-port-if-open p)
+                             (port-closed? p)))
+              (test-assert "close-port-if-open swallows double-close"
+                           (let ((p (open-output-string)))
+                             (close-port p)
+                             (not (close-port-if-open p))))))
 
 (test-group "util-helpers"
             (test-assert "non-empty-string? valid string" (non-empty-string? "hello"))

@@ -24,6 +24,8 @@
                (srfi srfi-1)
                #:export
                (mkdir-p ensure-parent-directory!
+                        delete-file-if-exists
+                        close-port-if-open
                         file->string
                         string->file
                         valid-dir-entry?
@@ -115,6 +117,25 @@ resolved before anything is created on disk."
           (let ((dir (dirname file-path)))
             (when (and dir (not (string-null? dir)) (not (string=? dir ".")))
               (mkdir-p dir)))))
+
+(define (delete-file-if-exists path)
+        "Delete PATH if it exists; return #t on success and #f when the file is
+missing or cannot be removed.  Never raises."
+        (and (string? path)
+             (catch #t
+               (lambda ()
+                 (delete-file path)
+                 #t)
+               (lambda _ #f))))
+
+(define (close-port-if-open port)
+        "Close PORT, swallowing any error (already-closed, closed fd, etc.).
+Always returns #f so it can be used as a cleanup thunk."
+        (catch #t
+          (lambda ()
+            (close-port port)
+            #f)
+          (lambda _ #f)))
 
 (define (valid-dir-entry? name)
         "Return #t if NAME is not '.' or '..'."

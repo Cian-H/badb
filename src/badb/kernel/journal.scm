@@ -121,7 +121,20 @@
         (scm->json-string (entry->alist entry)))
 
 (define (json-string->journal-entry str)
-        (json-string->scm str))
+        ;; json-string->scm parses a JSON object as an alist whose empty
+        ;; objects become bare symbols, e.g. {"metadata":{}} -> ((metadata)).
+        ;; Normalize those back to (key . ()) so entries stay proper alists.
+        (let ((parsed (json-string->scm str)))
+          (define (fixup x)
+                  (cond ((and (pair? x) (null? (cdr x)) (or (symbol? (car x)) (string? (car x))))
+                          (list (car x) '()))
+                        ((pair? x) (cons (fixup (car x)) (fixup (cdr x))))
+                        ((list? x) (map fixup x))
+                        (else x)))
+          (fixup parsed)))
+;; DEV-DEBT [empty-json-object]: guile-json parses {} as a bare
+;; symbol, so (metadata . '()) round-trips as ("metadata"); fixup
+;; above normalizes it back to (metadata . ()).
 
 (define (read-last-journal-entry journal)
         (let ((path (journal-path journal)))
@@ -216,7 +229,7 @@
                                                     (let loop ((acc '()))
                                                               (let ((line (read-line port)))
                                                                 (if (eof-object? line) (reverse acc)
-                                                                                       (let ((parsed (catch #t (lambda () (json-string->scm line)) (lambda _ #f))))
+                                                                                       (let ((parsed (catch #t (lambda () (json-string->journal-entry line)) (lambda _ #f))))
                                                                                          (if (and (list? parsed) (pair? parsed))
                                                                                            (loop (cons parsed acc)) (loop acc))))))))))
                (if feature-id (filter (lambda (e) (matches-feature? e feature-id)) entries) entries))
@@ -248,7 +261,7 @@
                 (cons 'error "Unexpected blank line in journal"))
           (catch #t
             (lambda ()
-              (let ((obj (json-string->scm line)))
+              (let ((obj (json-string->journal-entry line)))
                 (if
                     (and (list? obj) (or (null? obj) (pair? (car obj))))
                   obj

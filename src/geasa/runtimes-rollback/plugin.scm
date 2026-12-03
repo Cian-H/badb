@@ -503,7 +503,7 @@ Returns an alist describing restoration results."
                   (rollback-manager-checkpoints mgr)))
         (let ((chkpt-file (format #f "~a/~a.json" (rollback-manager-storage-dir mgr) id)))
           (when (file-exists? chkpt-file)
-            (catch #t (lambda () (delete-file chkpt-file)) (lambda _ #f))))
+            (delete-file-if-exists chkpt-file)))
         #t)
 
 ;;;

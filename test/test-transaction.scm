@@ -2,6 +2,7 @@
 
 (define-module (test test-transaction)
                #:use-module (srfi srfi-64)
+               #:use-module (srfi srfi-1)
                #:use-module (badb kernel registry)
                #:use-module (badb kernel transaction)
                #:use-module (badb kernel journal))
@@ -316,6 +317,16 @@
                 (test-equal "entry 1 checkpoint is commit" "commit" (assoc-ref e1 "checkpoint"))
                 (test-equal "entry 1 status is pass" "pass" (assoc-ref e1 "status"))
                 (test-equal "entry 1 feature-id matches" "feat-alpha" (assoc-ref e1 "feature-id"))
+                ;; every element of a parsed journal entry must be a pair
+                ;; (proper alist) — never a bare symbol like ("metadata")
+                (test-assert "entry 1 is a proper alist (no bare elements)"
+                             (every pair? e1))
+                ;; metadata round-trips as (metadata) -> (metadata . ()) after
+                ;; fixup; assoc-ref must find it as a proper pair
+                ;; metadata round-trips as ("metadata" ()) — a proper pair
+                (test-assert "entry 1 metadata is a proper pair, not a bare element"
+                             (equal? (assoc "metadata" e1)
+                                     '("metadata" ("version" . "1.0"))))
 
                 ;; Checkpoint 2: Revert fail
                 (test-equal "entry 2 checkpoint is revert" "revert" (assoc-ref e2 "checkpoint"))

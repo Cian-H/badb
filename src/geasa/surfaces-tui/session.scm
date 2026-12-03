@@ -807,7 +807,7 @@ Return (values ok? exit-code-or-error)."
                      (values #t (or (file->string path) ""))
                      (values #f rc)))))
              (lambda ()
-               (catch #t (lambda () (delete-file path)) (lambda _ #f))))))
+               (delete-file-if-exists path)))))
 
 ;;;
 ;;; Chat Session Persistence (/resume)

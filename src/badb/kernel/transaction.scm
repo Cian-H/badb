@@ -57,7 +57,7 @@
                 (lambda (p)
                   (cons (ensure-string (car p)) (sanitize-for-json (cdr p))))
                 val)
-              (list->vector (map sanitize-for-json val))))
+              (map sanitize-for-json val)))
           ((pair? val)
             (if (or (symbol? (car val)) (string? (car val)))
               (cons (ensure-string (car val)) (sanitize-for-json (cdr val)))
