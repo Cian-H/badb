@@ -647,6 +647,110 @@
                     (join-thread srv-thread (+ (car (gettimeofday)) 2))))
     (system* "rm" "-rf" tmp-dir)))
 
+(test-group
+  "acp-workspace-scoping-uses-registration-metadata"
+  (let*
+      ((tmp-dir (mkdtemp "/tmp/badb-acp-scope-XXXXXX"))
+       (root (canonicalize-path tmp-dir))
+       (reg (make-registry))
+       (_
+         (registry-attach! reg
+                           "meta_read"
+                           (lambda (p)
+                             p)
+                           #:metadata
+                           '((workspace-scope . path) (tool-kind . "read"))))
+       (_
+         (registry-attach! reg
+                           "meta_shell"
+                           (lambda (c)
+                             (if (and (list? c) (assoc "command" c))
+                               (cdr (assoc "command" c))
+                               c))
+                           #:metadata
+                           '((workspace-scope . shell))))
+       (_
+         (registry-attach! reg
+                           "mystery_tool"
+                           (lambda (p)
+                             p)))
+       (_
+         (registry-attach! reg
+                           "read_file"
+                           (lambda (p)
+                             p)))
+       (_ (acp-scope-registry-to-workspace! reg tmp-dir))
+       (meta-read (registry-lookup reg "meta_read"))
+       (meta-shell (registry-lookup reg "meta_shell"))
+       (mystery (registry-lookup reg "mystery_tool"))
+       (legacy-read (registry-lookup reg "read_file")))
+    (test-equal
+      "metadata-scoped path tool resolves a relative path against the workspace"
+      (string-append root "/a.txt")
+      (meta-read "a.txt"))
+    (test-equal
+      "metadata-scoped path tool passes absolute paths through unchanged"
+      "/etc/hostname"
+      (meta-read "/etc/hostname"))
+    (test-equal
+      "metadata-scoped path tool rewrites alist path keys"
+      (string-append root "/b.txt")
+      (assoc-ref (meta-read '(("path" . "b.txt"))) "path"))
+    (test-equal
+      "metadata-scoped shell tool prefixes a plain command with cd <root>"
+      (string-append "cd '" root "' && ls")
+      (meta-shell "ls"))
+    (test-equal
+      "metadata-scoped shell tool rewrites alist command keys"
+      (string-append "cd '" root "' && make")
+      (meta-shell '(("command" . "make"))))
+    (test-equal
+      "unknown tool without metadata stays unscoped"
+      "x.txt"
+      (mystery "x.txt"))
+    (test-equal
+      "legacy-listed tool without metadata stays scoped (backward compatibility)"
+      (string-append root "/c.txt")
+      (legacy-read "c.txt"))
+    (test-equal
+      "legacy-listed tool passes absolute paths through unchanged"
+      "/abs/path"
+      (legacy-read "/abs/path"))
+    (test-equal
+      "workspace-scope metadata survives the wrapping re-attach"
+      'path
+      (assoc-ref (registry-metadata reg "meta_read") 'workspace-scope))
+    (test-equal
+      "acp-tool-kind reads tool-kind metadata"
+      "execute"
+      (acp-tool-kind "meta_read" '((tool-kind . "execute"))))
+    (test-equal
+      "acp-tool-kind metadata wins over the legacy table"
+      "search"
+      (acp-tool-kind "read_file" '((tool-kind . "search"))))
+    (test-equal
+      "acp-tool-kind falls back to the legacy table without metadata"
+      "read"
+      (acp-tool-kind "read_file"))
+    (test-equal
+      "acp-tool-kind defaults to other for unknown tools"
+      "other"
+      (acp-tool-kind "mystery_tool"))
+    (test-equal
+      "tool_call notification reports the metadata kind"
+      "execute"
+      (prop-ref
+        (prop-ref
+          (prop-ref
+            (acp-tool-call-notification "sess_x"
+                                        '((name . "meta_read"))
+                                        #:meta
+                                        '((tool-kind . "execute")))
+            'params)
+          'update)
+        'kind))
+    (system* "rm" "-rf" tmp-dir)))
+
 (spec-end)
 
 (spec-exit)
