@@ -2,7 +2,7 @@
 
 badb is a Guile Scheme agentic microharness: a small microkernel
 (`src/badb/kernel/`) plus contract-verified **geis bundles**
-(`src/geasa/<feature-id>/`). User docs: `readme.md`. Longer reference (manifest
+(`src/geasa/<feature-id>/`). User docs: `README.md`. Longer reference (manifest
 schema, kernel limits, test inventory):
 `.agents/rules/geasa-kernel-reference.md`.
 
@@ -55,9 +55,8 @@ schema, kernel limits, test inventory):
 ## Layout
 
 - `src/badb/kernel/`: the kernel.
-- `src/badb/`: harness code outside the kernel.
-  `src/badb/{registry,journal,digest,transaction}.scm` are compatibility shims
-  (`DEV-DEBT [shim]`); new code imports `(badb kernel …)` directly.
+- `src/badb/`: harness code outside the kernel. New code imports
+  `(badb kernel …)` directly.
 - `src/geasa/<fid>/`: bundles (`manifest.scm`, `spec.geis.scm`, usually
   `plugin.scm`; optional extra modules, `prompts/`, `fixtures/`, `cassettes/`,
   `workflow.sema`).
@@ -121,8 +120,8 @@ schema, kernel limits, test inventory):
   `scripts/commit-feature <fid> "<msg>"` runs `./scripts/test`, stages **only**
   `src/geasa/<fid>/`, commits, and force-tags `geis/<fid>`. Other touched paths
   (e.g. `surfaces-tui` wiring) need separate staging.
-- For TUI scenario work, use the existing `tui-test` skill and
-  `test/e2e/lib.sh`.
+- For TUI scenario work, use the existing `tui-test` skill and the harness in
+  `test/e2e/tui-harness.scm` (scenarios live in `test/e2e/tui-suite.scm`).
 
 <!-- gortex:communities:start -->
 ## Community Skills
