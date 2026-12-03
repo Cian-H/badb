@@ -31,7 +31,6 @@
 ;;;
 ;;; Policy record
 ;;;
-
 (define-record-type <retry-policy>
                     (%make-retry-policy max-attempts initial-delay multiplier max-delay
                                         jitter sleeper retryable? on-retry)
@@ -87,11 +86,29 @@ classifies a caught failure; ON-RETRY, when set, is invoked as
 ;;;
 ;;; Failure classification
 ;;;
-
 ;; Errnos treated as transient infrastructure failures by
 ;; DEFAULT-RETRYABLE?: EAGAIN, EPIPE, ENETUNREACH, ECONNRESET,
 ;; ETIMEDOUT, ECONNREFUSED, EHOSTUNREACH.
-(define %transient-errnos '(11 32 101 104 110 111 113))
+(define (errno-constant name linux-value)
+        ;; The numeric fallbacks are the LINUX errno values; where Guile exposes the
+        ;; named errno constants (any POSIX platform), those are used instead so the
+        ;; classification stays correct off-Linux (e.g. macOS has different numbers);
+        ;; when neither is available, classification falls back to the exception key
+        ;; alone ('transient / 'system-error shape).
+        (catch #t
+          (lambda ()
+            (let
+                ((v (module-ref (resolve-module '(guile)) name #f)))
+              (if (integer? v)
+                v
+                linux-value)))
+          (lambda _
+            linux-value)))
+
+(define %transient-errnos
+        (map errno-constant
+             '(EAGAIN EPIPE ENETUNREACH ECONNRESET ETIMEDOUT ECONNREFUSED EHOSTUNREACH)
+             '(11 32 101 104 110 111 113)))
 
 (define* (default-retryable? key . args)
          "Classify a caught failure: #t for the synthetic 'transient key and
@@ -106,7 +123,6 @@ for system errors carrying a transient errno, #f otherwise."
 ;;;
 ;;; Backoff computation
 ;;;
-
 (define (retry-delay-for-attempt policy attempt)
         "Delay (seconds) before the retry following failure number ATTEMPT:
 exponential growth from INITIAL-DELAY capped at MAX-DELAY, jittered by
@@ -122,7 +138,6 @@ exponential growth from INITIAL-DELAY capped at MAX-DELAY, jittered by
 ;;;
 ;;; Retry driver
 ;;;
-
 (define* (call-with-retry policy thunk)
          "Apply THUNK under POLICY and return its value.  A failure classified
 non-retryable by POLICY rethrows immediately.  A retryable failure

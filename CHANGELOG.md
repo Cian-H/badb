@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.03.13] - 2026-12-03
+## [2026.12.03.14] - 2026-12-03
 
 ### Bug Fixes
 
@@ -80,6 +80,7 @@ All notable changes to `badb` will be documented in this file.
 - *(runtimes-context)* Optional #:used-tokens on compaction predicates
 - *(runtimes-workflows)* Kill blocked sema subprocess on workflow timeout
 - *(runtimes-loop-guard)* Prune expired masks, cap memoized signatures, drop local truncate-string
+- *(foundation-util)* Capped chunked subprocess reads, per-port pid tracking, small guards
 
 ### CI
 
