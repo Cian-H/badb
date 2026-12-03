@@ -55,7 +55,7 @@
 
 (define (clear-local-mod-cache!) (hash-clear! %local-mod-cache))
 
-(define (cached-locally-modified? scope fid ws)
+(define (cached-locally-modified! scope fid ws)
         (let*
             ((key (cons scope fid)) (existing (hash-get-handle %local-mod-cache key)))
           (if existing
@@ -78,7 +78,7 @@
        (fid (entry-fid entry))
        (meta (entry-alist entry))
        (pinned? (assoc-ref meta 'pinned?))
-       (modified? (cached-locally-modified? scope fid ws))
+       (modified? (cached-locally-modified! scope fid ws))
        (upd (find-updater-entry scope fid ws))
        (upd-meta
          (if (pair? upd)

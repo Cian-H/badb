@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.03] - 2026-12-03
+## [2026.12.03.1] - 2026-12-03
 
 ### Bug Fixes
 
@@ -172,6 +172,7 @@ All notable changes to `badb` will be documented in this file.
 - *(capabilities-mcp)* Deduplicate HTTP header normalization and response decoding
 - *(capabilities-code-nav)* Deduplicate find-ts-node and simplify classify-ts-scheme
 - *(cli)* Extract arg validation and result reporting in run-geis-pkg-subcommand
+- Extract shared safe-delete/safe-close helpers, fix journal empty-object round-trip
 
 ### Testing
 
