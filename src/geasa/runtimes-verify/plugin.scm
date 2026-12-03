@@ -5,28 +5,40 @@
 ;;; and transactional rollback on verification failure.
 
 (define-module (geasa runtimes-verify plugin)
-               #:use-module (geasa runtimes-rollback plugin)
-               #:use-module (ice-9 popen)
-               #:use-module (ice-9 rdelim)
-               #:use-module (ice-9 format)
-               #:use-module (srfi srfi-1)
-               #:use-module (srfi srfi-9)
-               #:export (<verifier>
-                          verify-scheme-syntax
-                          verify-test-suite
-                          make-verifier
-                          verifier?
-                          verifier-check-syntax?
-                          set-verifier-check-syntax!
-                          verifier-run-tests?
-                          set-verifier-run-tests!
-                          verifier-test-command
-                          set-verifier-test-command!
-                          verifier-custom-validators
-                          set-verifier-custom-validators!
-                          add-verifier-validator!
-                          verify-action
-                          with-neuro-symbolic-gate))
+               #:use-module
+               (geasa runtimes-rollback plugin)
+               #:use-module
+               (ice-9 popen)
+               #:use-module
+               (ice-9 rdelim)
+               #:use-module
+               (ice-9 textual-ports)
+               #:use-module
+               (ice-9 format)
+               #:use-module
+               (srfi srfi-1)
+               #:use-module
+               (srfi srfi-9)
+               #:use-module
+               (srfi srfi-13)
+               #:use-module
+               (srfi srfi-11)
+               #:export
+               (<verifier> verify-scheme-syntax
+                           verify-test-suite
+                           make-verifier
+                           verifier?
+                           verifier-check-syntax?
+                           set-verifier-check-syntax!
+                           verifier-run-tests?
+                           set-verifier-run-tests!
+                           verifier-test-command
+                           set-verifier-test-command!
+                           verifier-custom-validators
+                           set-verifier-custom-validators!
+                           add-verifier-validator!
+                           verify-action
+                           with-neuro-symbolic-gate))
 
 ;;;
 ;;; Symbolic Checks
@@ -63,29 +75,134 @@ Returns '((passed? . #t)) or '((passed? . #f) (error . reason))."
           (lambda (key . args)
             `((passed? . #f) (error . ,(format #f "Syntax error (~a): ~s" key args))))))
 
-(define* (verify-test-suite #:key (command "./scripts/test") (dir #f))
-         "Execute test suite COMMAND and capture exit code and output.
-Returns '((passed? . #t/#f) (exit-code . code) (output . output-string))."
-         (catch #t
-           (lambda ()
-             (let ((orig-dir (and dir (getcwd))))
-               (dynamic-wind
-                 (lambda ()
-                   (when dir (chdir dir)))
-                 (lambda ()
-                   (let*
-                       ((pipe (open-input-pipe (string-append command " 2>&1")))
-                        (output (read-string pipe))
-                        (status (close-pipe pipe))
-                        (exit-code (status:exit-val status)))
-                     `((passed? . ,(zero? exit-code))
-                       (exit-code . ,exit-code)
-                       (output . ,(or output "")))))
-                 (lambda ()
-                   (when orig-dir (chdir orig-dir))))))
-           (lambda (key . args)
-             `((passed? . #f) (exit-code . -1)
-               (output . ,(format #f "Failed to run test suite (~a): ~s" key args))))))
+(define %test-output-max-chars 65536)
+
+(define %shell-metachar-set
+        (char-set #\;
+                  #\&
+                  #\|
+                  #\<
+                  #\>
+                  #\(
+                  #\)
+                  #\$
+                  #\`
+                  #\\
+                  #\"
+                  #\'
+                  #\space
+                  #\tab
+                  #\newline
+                  #\*
+                  #\?
+                  #\[
+                  #\]
+                  #\#
+                  #\~))
+
+(define (%command-string->argv command)
+        "Split COMMAND into an argv list when it is a plain whitespace-separated
+command line containing no shell metacharacters; return #f when COMMAND
+needs a shell (pipes, redirections, quoting, globs, ...)."
+        (and (string? command)
+             (not (string-null? (string-trim-both command)))
+             (not (string-any %shell-metachar-set command))
+             (let
+                 ((argv
+                    (filter
+                      (lambda (s)
+                        (not (string-null? s)))
+                      (string-split command #\space))))
+               (and (pair? argv) argv))))
+
+(define (%read-bounded port max-chars)
+        "Drain PORT to EOF (so the child never blocks on a full pipe) while
+keeping at most MAX-CHARS characters.  Returns (values kept-string
+total-chars truncated?)."
+        (let loop
+          ((kept '()) (kept-n 0) (total 0) (trunc? #f))
+          (let ((chunk (get-string-n port 8192)))
+            (if (eof-object? chunk)
+              (values (string-join (reverse kept) "") total trunc?)
+              (let ((cl (string-length chunk)))
+                (if (< (+ kept-n cl) max-chars)
+                  (loop (cons chunk kept) (+ kept-n cl) (+ total cl) trunc?)
+                  (let ((room (- max-chars kept-n)))
+                    (loop
+                      (if (positive? room)
+                        (cons (substring chunk 0 room) kept)
+                        kept)
+                      (+ kept-n (max 0 room)) (+ total cl) #t))))))))
+
+(define (%open-argv-pipe argv)
+        "Spawn ARGV (a list of strings) directly, without a shell, with the
+child's stdout and stderr merged into a single pipe.  Returns (values
+read-port pid)."
+        (let*
+            ((p (pipe)) (write-end (cdr p))
+             (write-fdes (port->fdes write-end))
+             (pid (spawn (car argv) argv #:output write-fdes #:error write-fdes)))
+          (close-port write-end)
+          (values (car p) pid)))
+
+(define*
+  (verify-test-suite #:key (command "./scripts/test") (dir #f))
+  "Execute test suite COMMAND (a shell command string, or an argv list)
+in DIR and capture exit code and output.  Plain command lines run in
+argv form without a shell; output is bounded to %test-output-max-chars
+characters.  Returns '((passed? . #t/#f) (exit-code . code) (output .
+output-string))."
+  (catch #t
+    (lambda ()
+      (let ((orig-dir (and dir (getcwd))))
+        (dynamic-wind
+          (lambda ()
+            (when dir (chdir dir)))
+          (lambda ()
+            (let*
+                ((argv
+                   (cond
+                     ((and (list? command) (pair? command)) command)
+                     (else (%command-string->argv command))))
+                 (shell-cmd
+                   (and (not argv)
+                        (if (string? command)
+                          (string-append command " 2>&1")
+                          "./scripts/test 2>&1"))))
+              (let-values
+                (((port pid)
+                  (if argv
+                    (%open-argv-pipe argv)
+                    (values (open-input-pipe shell-cmd) #f))))
+                (let-values
+                  (((output total-chars truncated?) (%read-bounded port %test-output-max-chars)))
+                  (let
+                      ((status
+                         (if pid
+                           (begin (close-port port) (cdr (waitpid pid)))
+                           (close-pipe port))))
+                    (let
+                        ((exit-code
+                           (catch #t
+                             (lambda ()
+                               (status:exit-val status))
+                             (lambda _
+                               -1))))
+                      `((passed? . ,(zero? exit-code))
+                        (exit-code . ,exit-code)
+                        (output .
+                                ,(if truncated?
+                                   (format #f
+                                           "~a~%[Output truncated: kept first ~a of ~a chars.]"
+                                           output
+                                           %test-output-max-chars
+                                           total-chars)
+                                   output)))))))))
+          (lambda ()
+            (when orig-dir (chdir orig-dir))))))
+    (lambda (key . args)
+      `((passed? . #f) (exit-code . -1)
+        (output . ,(format #f "Failed to run test suite (~a): ~s" key args))))))
 
 ;;;
 ;;; Verifier Record
