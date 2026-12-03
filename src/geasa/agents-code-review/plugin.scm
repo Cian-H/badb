@@ -34,15 +34,6 @@
                                     (max_iterations . ((type . "integer") (description . "Max ReAct iterations per pass (default: unlimited)")))))
                        (required . #("target"))))))
 
-(define (normalize-string-list raw)
-        (let ((items (cond
-                       ((vector? raw) (vector->list raw))
-                       ((list? raw) raw)
-                       ((string? raw) (list raw))
-                       (else '()))))
-          (filter (lambda (s) (and (string? s) (not (string-null? (string-trim-both s)))))
-                  items)))
-
 (define (build-review-prompt target aspect context)
         "Construct a focused read-only review prompt for TARGET, optional ASPECT, and CONTEXT."
         (let ((ctx-part (if (and (string? context) (not (string-null? (string-trim-both context))))
@@ -55,10 +46,7 @@
                   target asp-part ctx-part)))
 
 (define (resolve-review-remote persona)
-        (let* ((ext? (agentic-tool-external? persona))
-               (cmd-str (and ext? (assoc-ref persona 'command)))
-               (argv (and (string? cmd-str) (string-tokenize cmd-str))))
-          (values ext? (and ext? (pair? argv) `((transport . spawn) (command . ,argv))))))
+        (values (agentic-tool-external? persona) (agentic-tool-remote persona)))
 
 (define* (make-code-review-tool #:key
                                 (parent-reg #f)

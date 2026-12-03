@@ -497,6 +497,8 @@ CLASSIFY-NODE should return (list name type line) or #f. Returns list of symbols
                   (list path (car range) (cdr range)))
                 #f)))))
 
+;; DEV-DEBT [mutation-safety]: find-symbol-in-workspace's scan! recurses without a symlink-cycle guard and only skips .git/.badb; a symlink loop can hang the scan.
+
 (define* (find-symbol-in-workspace name #:optional (root (getcwd)))
          "Search workspace ROOT for declarations matching NAME."
          (let ((found '()))
@@ -533,6 +535,8 @@ CLASSIFY-NODE should return (list name type line) or #f. Returns list of symbols
                    (target-lines (take (drop lines start) (- end start))))
               (string-join target-lines "\n"))
             (format #f "Symbol '~a' not found in '~a'." name file))))
+
+;; DEV-DEBT [mutation-safety]: replace-symbol-in-file writes via call-with-output-file without fs-path-escapes?/rollback/verifier, unlike fs-tools' fs-edit-file; routing it through the fs-tools mutation path (or structural editing) is future work.
 
 (define (replace-symbol-in-file file name new-body)
         "Replace the declaration/body of symbol NAME in FILE with NEW-BODY."

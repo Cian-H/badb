@@ -18,36 +18,38 @@
 ;;;
 ;;; Fixture helpers
 ;;;
+(define %root-a (mkdtemp "/tmp/badb-skills-test-a-XXXXXX"))
 
-(define %root-a "/tmp/badb-skills-test-a")
-(define %root-b "/tmp/badb-skills-test-b")
+(define %root-b (mkdtemp "/tmp/badb-skills-test-b-XXXXXX"))
 
 (define (write-text! path text)
         (call-with-output-file path
                                (lambda (port) (display text port))))
 
 (define (setup-fixtures!)
-        (system (format #f "rm -rf ~a ~a" %root-a %root-b))
         ;; root A: a full skill with frontmatter, one without, and a bare dir.
-        (system (format #f "mkdir -p ~a/alpha ~a/plain ~a/empty-dir" %root-a %root-a %root-a))
-        (write-text! (string-append %root-a "/alpha/SKILL.md")
-                     "---\nname: Alpha Skill\ndescription: Drives the alpha workflow.\n---\n\n# Alpha\n\nRun the alpha steps in order.\n")
-        (write-text! (string-append %root-a "/plain/SKILL.md")
-                     "# Just a body\n\nNo frontmatter here.\n")
+        (system
+          (format #f "mkdir -p ~a/alpha ~a/plain ~a/empty-dir" %root-a %root-a %root-a))
+        (write-text!
+          (string-append %root-a "/alpha/SKILL.md")
+          "---\nname: Alpha Skill\ndescription: Drives the alpha workflow.\n---\n\n# Alpha\n\nRun the alpha steps in order.\n")
+        (write-text!
+          (string-append %root-a "/plain/SKILL.md")
+          "# Just a body\n\nNo frontmatter here.\n")
         ;; root B: shadows alpha with different content, plus a broken skill.
         (system (format #f "mkdir -p ~a/alpha ~a/broken" %root-b %root-b))
-        (write-text! (string-append %root-b "/alpha/SKILL.md")
-                     "---\nname: Shadowed Alpha\ndescription: Should lose to root A.\n---\n\nShadow body.\n")
-        (write-text! (string-append %root-b "/broken/SKILL.md")
-                     "---\nname: Broken\nno closing delimiter ever\n"))
+        (write-text!
+          (string-append %root-b "/alpha/SKILL.md")
+          "---\nname: Shadowed Alpha\ndescription: Should lose to root A.\n---\n\nShadow body.\n")
+        (write-text!
+          (string-append %root-b "/broken/SKILL.md")
+          "---\nname: Broken\nno closing delimiter ever\n"))
 
-(define (teardown-fixtures!)
-        (system (format #f "rm -rf ~a ~a" %root-a %root-b)))
+(define (teardown-fixtures!) (system* "rm" "-rf" %root-a %root-b))
 
 ;;;
 ;;; 1. Skill record construction
 ;;;
-
 (test-group "skill-record"
             (let ((skill (make-skill "demo" #:name "Demo" #:description "A demo."
                                      #:path "/tmp/x/SKILL.md" #:body "Body text.")))
@@ -71,7 +73,6 @@
 ;;;
 ;;; 2. Frontmatter parsing
 ;;;
-
 (test-group "skills-frontmatter"
             (let* ((text "---\nname: Alpha Skill\ndescription: Drives the alpha workflow.\n---\n\n# Alpha\n\nRun the alpha steps.\n")
                    (parsed (parse-skill-frontmatter text)))
@@ -112,7 +113,6 @@
 ;;;
 ;;; 3. File loading & registry discovery
 ;;;
-
 (test-group "skills-discovery"
             (setup-fixtures!)
             (let* ((registry (make-skill-registry #:roots (list %root-a %root-b)))
@@ -172,7 +172,6 @@
 ;;;
 ;;; 4. Enable / disable filtering
 ;;;
-
 (test-group "skills-enable-disable"
             (setup-fixtures!)
             (let* ((registry (make-skill-registry #:roots (list %root-a)))
@@ -205,7 +204,6 @@
 ;;;
 ;;; 5. Prompt rendering
 ;;;
-
 (test-group "skills-prompt"
             (setup-fixtures!)
             (let* ((registry (make-skill-registry #:roots (list %root-a)))
@@ -227,7 +225,6 @@
 ;;;
 ;;; 6. Catalog summary
 ;;;
-
 (test-group "skills-catalog-summary"
             (setup-fixtures!)
             (let* ((registry (make-skill-registry #:roots (list %root-a)))
@@ -268,7 +265,6 @@
 ;;;
 ;;; 7. Tool registration (skill_load, skill_list, _badb_defer flags)
 ;;;
-
 (test-group "skills-tool-registration"
             (setup-fixtures!)
             (let* ((skill-reg (make-skill-registry #:roots (list %root-a)))

@@ -495,19 +495,31 @@ Returns (values <response> body-string)."
         "Serve SERVER over stdio forever (until stdin EOF), speaking
 JSON-RPC 2.0 MCP: initialize, notifications/initialized, ping,
 tools/list, and tools/call."
-        (let loop ()
-                  (let ((line (catch #t (lambda () (read-line (current-input-port)))
-                                        (lambda _ #f))))
-                    (cond
-                      ((or (not line) (eof-object? line)) #t)
-                      ((string-null? (string-trim-both line)) (loop))
-                      (else
-                        (let* ((msg (catch #t
-                                      (lambda () (json-string->scm (string-trim-both line)))
-                                      (lambda _ #f)))
-                               (id (and msg (assoc-ref msg "id")))
-                               (method (and msg (assoc-ref msg "method"))))
-                          (when (and msg (string? method))
-                            (handle-message server id method
-                                            (or (assoc-ref msg "params") '())))
-                          (loop)))))))
+        (let loop
+          ()
+          (let
+              ((line
+                 (catch #t
+                   (lambda ()
+                     (read-line (current-input-port)))
+                   (lambda _
+                     #f))))
+            (cond
+              ((or (not line) (eof-object? line)) #t)
+              ((string-null? (string-trim-both line)) (loop))
+              (else
+                (let*
+                    ((msg
+                       (catch #t
+                         (lambda ()
+                           (json-string->scm (string-trim-both line)))
+                         (lambda _
+                           #f)))
+                     (id (and (list? msg) (assoc-ref msg "id")))
+                     (method (and (list? msg) (assoc-ref msg "method"))))
+                  (when (and (list? msg) (string? method))
+                    (handle-message server
+                                    id
+                                    method
+                                    (or (and (list? msg) (assoc-ref msg "params")) '())))
+                  (loop)))))))

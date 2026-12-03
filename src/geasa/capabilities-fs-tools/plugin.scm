@@ -30,6 +30,8 @@
   (srfi srfi-13)
   #:use-module
   (rnrs bytevectors)
+  #:use-module
+  (ice-9 textual-ports)
   #:export
   (fs-read-file fs-write-file
                 fs-edit-file
@@ -43,18 +45,11 @@
 
 (define %read-file-max-chars-per-line 2000)
 
-;;; Read-cache: avoid re-dumping file ranges already returned this session.
-;;; Each entry pairs a (start . end) range with a content hash of the file
-;;; at read time, so any change to the file (by us or anything else)
-;;; invalidates the cached ranges automatically.
-(define %read-file-cache (make-hash-table 64))
-
-(define (read-cache-invalidate! path)
-        (hash-remove! %read-file-cache path))
-
 (define (read-cache-clear!)
-        "Clear all cached read ranges (e.g. after context compaction)."
-        (hash-clear! %read-file-cache))
+        "No-op retained for the runtimes-react hook: the old read cache was
+removed (bounded reads are now O(slice) memory), so there is nothing left
+to clear. Called after context compaction."
+        #f)
 
 (define (fs-path-escapes? path)
         "Return #t if PATH attempts directory traversal: it carries `..'
@@ -107,19 +102,7 @@ Runs READ-POST-HOOKS (lambda (path bounded? raw-text result) ...) on the output.
         (lambda ()
           (if (file-exists? path)
             (let*
-                ((raw-lines
-                   (call-with-input-file path
-                                         (lambda (p)
-                                           (let loop
-                                             ((acc '()))
-                                             (let ((l (read-line p)))
-                                               (if (eof-object? l)
-                                                 (reverse acc)
-                                                 (loop (cons l acc))))))))
-                 (total (length raw-lines))
-                 (raw-text (string-join raw-lines "\n"))
-                 (file-bytes (string-length raw-text))
-                 (start
+                ((start
                    (max 0
                         (or (and sline (- sline 1))
                             (if (integer? offset)
@@ -132,11 +115,24 @@ Runs READ-POST-HOOKS (lambda (path bounded? raw-text result) ...) on the output.
                             (if (integer? limit)
                               limit
                               (string->number (or limit "800"))))))
+                 (total
+                   (call-with-input-file path
+                                         (lambda (p)
+                                           (let loop
+                                             ((n 0))
+                                             (if (eof-object? (read-line p))
+                                               n
+                                               (loop (1+ n)))))))
+                 (file-bytes (stat:size (stat path)))
                  (end (min total (+ start max-lines)))
                  (bounded-slice? (or sline eline (> start 0) (< max-lines 800) force))
+                 (delegate?
+                   (and ctx-idx (not bounded-slice?) (> file-bytes %context-mode-threshold-bytes)))
+                 (raw-text
+                   (and (or delegate? (pair? read-post-hooks))
+                        (call-with-input-file path get-string-all)))
                  (initial-result
-                   (if
-                       (and ctx-idx (not bounded-slice?) (> file-bytes %context-mode-threshold-bytes))
+                   (if delegate?
                      (let
                          ((n-chunks
                             (ctx-index-content! ctx-idx
@@ -153,49 +149,53 @@ Runs READ-POST-HOOKS (lambda (path bounded? raw-text result) ...) on the output.
                                path
                                path
                                path))
-                     (let loop
-                       ((i start) (cur (drop raw-lines (min total start))) (acc '()))
-                       (cond
-                         ((or (>= i end) (null? cur))
-                           (let*
-                               ((shown (reverse acc))
-                                (last-shown
-                                  (if (null? shown)
-                                    start
-                                    (+ i -1)))
-                                (header
-                                  (format #f
-                                          "[file ~a - ~a total lines - showing lines ~a..~a]~%"
-                                          path
-                                          total
-                                          start
-                                          last-shown))
-                                (body (string-join shown "\n"))
-                                (footer
-                                  (if (>= end total)
-                                    (format #f "~%[end of file at line ~a of ~a]" total total)
-                                    (format #f
-                                            "~%[~a more lines elided - call read_file with offset=~a to continue (total ~a lines)]"
-                                            (- total i)
-                                            i
-                                            total)))
-                                (tip
-                                  (if (> total 200)
-                                    "~%[Tip: For large files, use symbols_overview, find_symbol, ctx_search, or ctx_execute_file.]"
-                                    "")))
-                             (string-append header body footer (format #f tip))))
-                         (else
-                           (let*
-                               ((line (car cur))
-                                (trim
-                                  (if
-                                      (> (string-length line) %read-file-max-chars-per-line)
-                                    (string-append
-                                      (substring line 0 %read-file-max-chars-per-line)
-                                      " ... [line truncated]")
-                                    line))
-                                (numbered (format #f "~a:~a→~a" i (fs-line-anchor line) trim)))
-                             (loop (+ i 1) (cdr cur) (cons numbered acc)))))))))
+                     (call-with-input-file path
+                                           (lambda (p)
+                                             (let loop
+                                               ((i 0) (acc '()))
+                                               (let ((l (read-line p)))
+                                                 (cond
+                                                   ((or (eof-object? l) (>= i end))
+                                                     (let*
+                                                         ((shown (reverse acc))
+                                                          (last-shown
+                                                            (if (null? shown)
+                                                              start
+                                                              (+ i -1)))
+                                                          (header
+                                                            (format #f
+                                                                    "[file ~a - ~a total lines - showing lines ~a..~a]~%"
+                                                                    path
+                                                                    total
+                                                                    start
+                                                                    last-shown))
+                                                          (body (string-join shown "\n"))
+                                                          (footer
+                                                            (if (>= end total)
+                                                              (format #f "~%[end of file at line ~a of ~a]" total total)
+                                                              (format #f
+                                                                      "~%[~a more lines elided - call read_file with offset=~a to continue (total ~a lines)]"
+                                                                      (- total i)
+                                                                      i
+                                                                      total)))
+                                                          (tip
+                                                            (if (> total 200)
+                                                              "\n[Tip: For large files, use symbols_overview, find_symbol, ctx_search, or ctx_execute_file.]"
+                                                              "")))
+                                                       (string-append header body footer tip)))
+                                                   ((< i start) (loop (+ i 1) acc))
+                                                   (else
+                                                     (let*
+                                                         ((line l)
+                                                          (trim
+                                                            (if
+                                                                (> (string-length line) %read-file-max-chars-per-line)
+                                                              (string-append
+                                                                (substring line 0 %read-file-max-chars-per-line)
+                                                                " ... [line truncated]")
+                                                              line))
+                                                          (numbered (format #f "~a:~a→~a" i (fs-line-anchor line) trim)))
+                                                       (loop (+ i 1) (cons numbered acc))))))))))))
               (fold
                 (lambda (hook res)
                   (or (hook path bounded-slice? raw-text res) res))
@@ -242,7 +242,6 @@ Runs READ-POST-HOOKS (lambda (path bounded? raw-text result) ...) on the output.
                (call-with-output-file path
                                       (lambda (p)
                                         (display new-text p)))
-               (read-cache-invalidate! path)
                (for-each
                  (lambda (hook)
                    (hook path new-text))

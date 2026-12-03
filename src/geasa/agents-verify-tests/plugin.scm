@@ -40,45 +40,52 @@
           (format #f "Run the following test command and diagnose any failures:\n\nCommand: ~a\n\nReturn a concise report with pass/fail status, counts, failing test names, and exact error/file:line locations."
                   command)))
 
-(define* (make-verify-tests-tool #:key
-                                 (parent-reg #f)
-                                 (default-allowed-tools %default-verify-tests-tools)
-                                 (journal-dir ".badb/journal/subagents"))
-         "Construct the 'verify_tests' <agentic-tool> bound to persona-test-runner."
-         (make-agentic-tool
-           #:name "verify_tests"
-           #:persona-name "verify_tests"
-           #:default-persona-id "persona-test-runner"
-           #:schema %verify-tests-tool-schema
-           #:runner
-           (lambda (persona client args)
-             (with-tool-args args
-                             ((command command "")
-                              (focus focus #f)
-                              (tools-raw allowed_tools #f)
-                              (max-iter max_iterations #f))
-                             (if (or (not (string? command)) (string-null? (string-trim-both command)))
-                               "Error: verify_tests requires a non-empty 'command' string."
-                               (let* ((ext? (agentic-tool-external? persona))
-                                      (cmd-str (and ext? (assoc-ref persona 'command)))
-                                      (argv (and (string? cmd-str) (string-tokenize cmd-str)))
-                                      (remote (and ext? (pair? argv) `((transport . spawn) (command . ,argv))))
-                                      (tools
-                                        (if ext?
-                                          '()
-                                          (cond
-                                            ((vector? tools-raw) (vector->list tools-raw))
-                                            ((list? tools-raw) tools-raw)
-                                            (else default-allowed-tools))))
-                                      (prompt (build-verify-tests-prompt command focus)))
-                                 (run-subagent prompt
-                                               #:client client
-                                               #:parent-reg parent-reg
-                                               #:allowed-tools tools
-                                               #:max-iterations max-iter
-                                               #:system-prompt (and persona (assoc-ref persona 'persona-text))
-                                               #:journal-dir journal-dir
-                                               #:remote remote)))))))
+(define*
+  (make-verify-tests-tool #:key
+                          (parent-reg #f)
+                          (default-allowed-tools %default-verify-tests-tools)
+                          (journal-dir ".badb/journal/subagents"))
+  "Construct the 'verify_tests' <agentic-tool> bound to persona-test-runner."
+  (make-agentic-tool #:name
+                     "verify_tests"
+                     #:persona-name
+                     "verify_tests"
+                     #:default-persona-id
+                     "persona-test-runner"
+                     #:schema
+                     %verify-tests-tool-schema
+                     #:runner
+                     (lambda (persona client args)
+                       (with-tool-args args
+                                       ((command command "") (focus focus #f)
+                                        (tools-raw allowed_tools #f)
+                                        (max-iter max_iterations #f))
+                                       (if
+                                           (or (not (string? command)) (string-null? (string-trim-both command)))
+                                         "Error: verify_tests requires a non-empty 'command' string."
+                                         (let*
+                                             ((ext? (agentic-tool-external? persona))
+                                              (remote (agentic-tool-remote persona))
+                                              (tools
+                                                (if ext?
+                                                  '()
+                                                  (normalize-string-list tools-raw default-allowed-tools)))
+                                              (prompt (build-verify-tests-prompt command focus)))
+                                           (run-subagent prompt
+                                                         #:client
+                                                         client
+                                                         #:parent-reg
+                                                         parent-reg
+                                                         #:allowed-tools
+                                                         tools
+                                                         #:max-iterations
+                                                         max-iter
+                                                         #:system-prompt
+                                                         (and persona (assoc-ref persona 'persona-text))
+                                                         #:journal-dir
+                                                         journal-dir
+                                                         #:remote
+                                                         remote)))))))
 
 (define* (register-verify-tests-tool! reg
                                       #:key

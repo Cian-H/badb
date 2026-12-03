@@ -133,37 +133,50 @@ Returns a list of alists: ((index . i) (start-line . a) (end-line . b) (text . s
                    kept)
               "\n\n"))))
 
-(define* (make-extract-chunks-tool #:key
-                                   (parent-reg #f)
-                                   (journal-dir ".badb/journal/subagents"))
-         "Construct the 'extract_chunks' <agentic-tool> bound to persona-extractor."
-         (make-agentic-tool
-           #:name "extract_chunks"
-           #:persona-name "extract_chunks"
-           #:default-persona-id "persona-extractor"
-           #:schema %extract-chunks-tool-schema
-           #:runner
-           (lambda (persona client args)
-             (with-tool-args args
-                             ((instruction instruction "")
-                              (file-path file_path #f)
-                              (raw-text text #f)
-                              (max-chars max_chunk_chars %default-max-chunk-chars)
-                              (max-iter max_iterations 1))
-                             (if (or (not (string? instruction)) (string-null? (string-trim-both instruction)))
-                               "Error: extract_chunks requires a non-empty 'instruction' string."
-                               (let ((src (read-chunk-source file-path raw-text)))
-                                 (if (not (car src))
-                                   (cdr src)
-                                   (let* ((chunks (chunk-text (cdr src) #:max-chars max-chars))
-                                          (ext? (agentic-tool-external? persona))
-                                          (cmd-str (and ext? (assoc-ref persona 'command)))
-                                          (argv (and (string? cmd-str) (string-tokenize cmd-str)))
-                                          (remote (and ext? (pair? argv) `((transport . spawn) (command . ,argv))))
-                                          (sys (and persona (assoc-ref persona 'persona-text)))
-                                          (iters (if (and (integer? max-iter) (> max-iter 0)) max-iter 1)))
-                                     (run-chunk-extractions chunks instruction client parent-reg
-                                                            iters sys journal-dir remote)))))))))
+(define*
+  (make-extract-chunks-tool #:key
+                            (parent-reg #f)
+                            (journal-dir ".badb/journal/subagents"))
+  "Construct the 'extract_chunks' <agentic-tool> bound to persona-extractor."
+  (make-agentic-tool #:name
+                     "extract_chunks"
+                     #:persona-name
+                     "extract_chunks"
+                     #:default-persona-id
+                     "persona-extractor"
+                     #:schema
+                     %extract-chunks-tool-schema
+                     #:runner
+                     (lambda (persona client args)
+                       (with-tool-args args
+                                       ((instruction instruction "")
+                                        (file-path file_path #f)
+                                        (raw-text text #f)
+                                        (max-chars max_chunk_chars %default-max-chunk-chars)
+                                        (max-iter max_iterations 1))
+                                       (if
+                                           (or (not (string? instruction)) (string-null? (string-trim-both instruction)))
+                                         "Error: extract_chunks requires a non-empty 'instruction' string."
+                                         (let
+                                             ((src (read-chunk-source file-path raw-text)))
+                                           (if (not (car src))
+                                             (cdr src)
+                                             (let*
+                                                 ((chunks (chunk-text (cdr src) #:max-chars max-chars))
+                                                  (remote (agentic-tool-remote persona))
+                                                  (sys (and persona (assoc-ref persona 'persona-text)))
+                                                  (iters
+                                                    (if (and (integer? max-iter) (> max-iter 0))
+                                                      max-iter
+                                                      1)))
+                                               (run-chunk-extractions chunks
+                                                                      instruction
+                                                                      client
+                                                                      parent-reg
+                                                                      iters
+                                                                      sys
+                                                                      journal-dir
+                                                                      remote)))))))))
 
 (define* (register-extract-chunks-tool! reg
                                         #:key

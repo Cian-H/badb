@@ -295,6 +295,17 @@ centers the retained slice around the first match while keeping the header."
 (define %error-pattern
         (make-regexp "(^[[:space:]]*(ERROR|FAIL|FAILED|FATAL|CRITICAL|PANIC|TRACEBACK|EXCEPTION|ASSERTION FAILED|DENIED)(:|[[:space:]])|:[[:space:]]*(error|failure|failed|fatal|panic|exception|assertion failed|denied)(:|[[:space:]])|^[[:space:]]*Traceback([[:space:]]|:))" regexp/icase))
 
+(define (%tag-error-lines lines)
+        "Return an alist of (1-based line number . line) for LINES matching %error-pattern."
+        (let loop
+          ((i 1) (rem lines) (acc '()))
+          (if (null? rem)
+            (reverse acc)
+            (let ((l (car rem)))
+              (if (regexp-exec %error-pattern l)
+                (loop (1+ i) (cdr rem) (cons (cons i l) acc))
+                (loop (1+ i) (cdr rem) acc))))))
+
 (define*
   (ctx-exec! idx
              command
@@ -361,16 +372,7 @@ oversized outputs and indexes them into BM25."
                                      (- max-return-chars 300))
                          ;; Extract failure lines or window
                          (let*
-                             ((tagged-lines
-                                (let loop
-                                  ((i 1) (rem lines) (acc '()))
-                                  (if (null? rem)
-                                    (reverse acc)
-                                    (let ((l (car rem)))
-                                      (if (regexp-exec %error-pattern l)
-                                        (loop (+ i 1) (cdr rem) (cons (cons i l) acc))
-                                        (loop (+ i 1) (cdr rem) acc))))))
-                              (error-count (length tagged-lines)))
+                             ((tagged-lines (%tag-error-lines lines)) (error-count (length tagged-lines)))
                            (cond
                              ((> error-count 0)
                                (let*
@@ -508,15 +510,18 @@ oversized outputs and indexes them into BM25."
 ;;;
 ;;; Offload Hook
 ;;;
-(define* (make-ctx-offload-hook idx #:key (offload-dir ".badb/ctx"))
-         "Return a hook procedure (lambda (filename tc-name content-str) ...) that
+(define (make-ctx-offload-hook idx)
+        "Return a hook procedure (lambda (filename tc-name content-str) ...) that
 indexes oversized tool outputs and returns a compact virtualized pointer."
-         (lambda (filename tc-name content-str)
-           (let* ((doc-id (or filename tc-name "offload"))
-                  (bytes (string-length content-str)))
-             (ctx-index-content! idx doc-id content-str)
-             (format #f "[Output virtualized to ~a (~a bytes). Query via ctx_search(query: \"...\", source_id: ~s)]"
-                     doc-id bytes doc-id))))
+        (lambda (filename tc-name content-str)
+          (let*
+              ((doc-id (or filename tc-name "offload")) (bytes (string-length content-str)))
+            (ctx-index-content! idx doc-id content-str)
+            (format #f
+                    "[Output virtualized to ~a (~a bytes). Query via ctx_search(query: \"...\", source_id: ~s)]"
+                    doc-id
+                    bytes
+                    doc-id))))
 
 (define %context-mode-threshold-bytes 5120)
 
@@ -552,15 +557,7 @@ into IDX and returns a compact summary with ctx_search instructions."
         (set-index-next-doc-id! idx (+ doc-n 1))
         (ctx-index-content! idx doc-id output)
         (let*
-            ((tagged-lines
-               (let loop
-                 ((i 1) (rem lines) (acc '()))
-                 (if (null? rem)
-                   (reverse acc)
-                   (let ((l (car rem)))
-                     (if (regexp-exec %error-pattern l)
-                       (loop (+ i 1) (cdr rem) (cons (cons i l) acc))
-                       (loop (+ i 1) (cdr rem) acc))))))
+            ((tagged-lines (%tag-error-lines lines))
              (error-count (length tagged-lines))
              (head-str (string-join (take-n lines 8) "\n"))
              (tail-str (string-join (reverse (take-n (reverse lines) 5)) "\n"))

@@ -132,7 +132,7 @@ the output; return the responses parsed from JSON, in order."
 ;;;
 ;;; 3. Filetree fixtures: a temp directory with known contents.
 ;;;
-(define %fixture-dir "/tmp/badb-test-filetree")
+(define %fixture-dir (mkdtemp "/tmp/badb-test-filetree-XXXXXX"))
 
 (define (write-file! path contents)
         "Write CONTENTS to PATH, creating it fresh."
@@ -142,16 +142,17 @@ the output; return the responses parsed from JSON, in order."
         "Recreate the %fixture-dir tree of known contents: two top-level
 files, a nested sub/deep directory, plus .git and hidden entries that
 must never be listed."
-        (system* "rm" "-rf" %fixture-dir)
-        (mkdir %fixture-dir)
-        (write-file! (string-append %fixture-dir "/alpha.scm")
-                     ";;; fixture\n(define %fixture-constant 42)\n\n(define (fixture-handler args)\n  \"doc\"\n  (assoc-ref args \"x\"))\n")
-        (write-file! (string-append %fixture-dir "/notes.txt")
-                     "first note line\nsecond note line\n")
+        (write-file!
+          (string-append %fixture-dir "/alpha.scm")
+          ";;; fixture\n(define %fixture-constant 42)\n\n(define (fixture-handler args)\n  \"doc\"\n  (assoc-ref args \"x\"))\n")
+        (write-file!
+          (string-append %fixture-dir "/notes.txt")
+          "first note line\nsecond note line\n")
         (mkdir (string-append %fixture-dir "/sub"))
         (mkdir (string-append %fixture-dir "/sub/deep"))
-        (write-file! (string-append %fixture-dir "/sub/deep/buried.scm")
-                     "(define buried 1)\n")
+        (write-file!
+          (string-append %fixture-dir "/sub/deep/buried.scm")
+          "(define buried 1)\n")
         (mkdir (string-append %fixture-dir "/.git"))
         (write-file! (string-append %fixture-dir "/.git/config") "[core]\n")
         (write-file! (string-append %fixture-dir "/.hidden") "hidden\n"))
@@ -208,22 +209,26 @@ must never be listed."
                          (string-contains (filetree-find %fixture-dir '()) "missing argument: pattern")))
 
 (test-group "filetree-find-cap"
-            (let ((dir "/tmp/badb-test-filetree-cap"))
-              (system* "rm" "-rf" dir)
-              (mkdir dir)
-              (let loop ((i 0))
-                        (when (< i 105)
-                          (write-file! (string-append dir "/hit-" (number->string i) ".txt") "x\n")
-                          (loop (+ i 1))))
-              (let* ((out (filetree-find dir '(("pattern" . "hit"))))
-                     (hits (filter (lambda (l) (string-contains l "hit-"))
-                                   (string-split out #\newline))))
-                (test-assert "find reports the full count past the cap"
-                             (string-contains out "105 matches:"))
+            (let
+                ((dir (mkdtemp "/tmp/badb-test-filetree-cap-XXXXXX")))
+              (let loop
+                ((i 0))
+                (when (< i 105)
+                  (write-file! (string-append dir "/hit-" (number->string i) ".txt") "x\n")
+                  (loop (+ i 1))))
+              (let*
+                  ((out (filetree-find dir '(("pattern" . "hit"))))
+                   (hits
+                     (filter
+                       (lambda (l)
+                         (string-contains l "hit-"))
+                       (string-split out #\newline))))
+                (test-assert
+                  "find reports the full count past the cap"
+                  (string-contains out "105 matches:"))
                 (test-equal "find caps listed matches at 100" 100 (length hits))
                 (test-assert "find notes the truncation"
-                             (string-contains out "showing first 100")))
-              (system* "rm" "-rf" dir)))
+                             (string-contains out "showing first 100")))))
 
 ;;;
 ;;; 6. outline: per-file structure.
