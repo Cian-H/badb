@@ -901,9 +901,17 @@ capped at MAX-PAGES pages (default %mcp-max-pages) to bound acc size."
                 (let
                     ((merged (append (reverse (tools->list page)) acc)))
                   (if next-cursor
-                    (if (>= pages max-pages)
-                      (reverse merged)
-                      (loop (cons `(cursor . ,next-cursor) base) merged #f (+ pages 1)))
+                    (let
+                        ((base
+                           (if (list? params)
+                             (filter
+                               (lambda (p)
+                                 (not (equal? (ensure-string (car p)) "cursor")))
+                               params)
+                             '())))
+                      (if (>= pages max-pages)
+                        (reverse merged)
+                        (loop (cons `(cursor . ,next-cursor) base) merged #f (+ pages 1))))
                     (reverse merged)))))))))))
 
 (define*

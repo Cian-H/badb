@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.03.20] - 2026-12-03
+## [2026.12.03.21] - 2026-12-03
 
 ### Bug Fixes
 
@@ -83,6 +83,7 @@ All notable changes to `badb` will be documented in this file.
 - *(agents-subagent)* Honor target-branch guard, delegate git tools, dedup git plumbing
 - *(agents-verified-lookup)* Unreadable files verify as UNVERIFIED, never crash
 - *(capabilities-fs-tools)* Drop dead read cache, bounded-slice reads, no format-injection tip
+- *(agents-tool)* Restore helper defines lost to a workspace reload
 
 ### CI
 
