@@ -399,23 +399,29 @@
 ;;;
 ;;; Git Diff, OSC Title & Theme Helpers
 ;;;
-(define* (format-git-diff-output #:optional (arg "") (width 78))
-         "Run git diff (optionally with safe path/ref tokens from ARG) and format
+(define*
+  (format-git-diff-output #:optional (arg "") (width 78))
+  "Run git diff (optionally with safe path/ref tokens from ARG) and format
 the output with WP1 format-git-diff-view."
-         (let* ((extra-args
-                  (filter (lambda (s) (not (string-null? s)))
-                          (string-split (string-trim-both (or arg "")) #\space)))
-                (out
-                  (catch #t
-                    (lambda ()
-                      (let* ((p (apply open-pipe* OPEN_READ "git" "diff" extra-args))
-                             (txt (read-string p))
-                             (_st (close-pipe p)))
-                        (or txt "")))
-                    (lambda _ ""))))
-           (if (string-null? (string-trim-both out))
-             "No unstaged git diff changes."
-             (span-rows->text (format-git-diff-view out width #:title "git diff")))))
+  (let*
+      ((extra-args
+         (filter
+           (lambda (s)
+             (and (not (string-null? s)) (not (string-prefix? "-" s))))
+           (string-split (string-trim-both (or arg "")) #\space)))
+       (out
+         (catch #t
+           (lambda ()
+             (let*
+                 ((p (apply open-pipe* OPEN_READ "git" "diff" extra-args))
+                  (txt (read-string p))
+                  (_st (close-pipe p)))
+               (or txt "")))
+           (lambda _
+             ""))))
+    (if (string-null? (string-trim-both out))
+      "No unstaged git diff changes."
+      (span-rows->text (format-git-diff-view out width #:title "git diff")))))
 
 (define (format-geis-help-text)
         "Return help text for the /geis slash command."
@@ -832,7 +838,8 @@ when running in a live notcurses session. Returns #t if displayed, #f otherwise.
         (lambda ()
           (discover-skills! skill-reg)
           (discover-and-mount-project-geasa! reg #:workspace (getcwd))
-          (mount-bundle-workflows! reg #:workspace (getcwd)))
+          (mount-bundle-workflows! reg #:workspace (getcwd))
+          (clear-local-mod-cache!))
         (lambda _
           #f))
       (register-builtin-tui-tools! reg

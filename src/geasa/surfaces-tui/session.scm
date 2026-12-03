@@ -8,6 +8,8 @@
                #:use-module
                (geasa capabilities-history-tools plugin)
                #:use-module
+               (geasa foundation-log plugin)
+               #:use-module
                (geasa capabilities-mcp plugin)
                #:use-module
                (geasa foundation-config plugin)
@@ -816,26 +818,41 @@ Return (values ok? exit-code-or-error)."
 
 (define (default-sessions-dir)
         "Return the standard directory for persisted chat sessions
-(~/.local/share/badb/sessions, honoring XDG_DATA_HOME)."
-        (let ((xdg (getenv "XDG_DATA_HOME"))
-              (home (getenv "HOME")))
+(~/.local/share/badb/sessions, honoring XDG_DATA_HOME).  When neither
+XDG_DATA_HOME nor HOME is set, fall back to XDG_RUNTIME_DIR (created
+0700); when no safe location exists at all, refuse by returning #f
+instead of using a world-readable /tmp path."
+        (let
+            ((xdg (getenv "XDG_DATA_HOME"))
+             (home (getenv "HOME"))
+             (runtime (getenv "XDG_RUNTIME_DIR")))
           (cond
-            ((and xdg (not (string-null? xdg)))
-              (string-append xdg "/badb/sessions"))
+            ((and xdg (not (string-null? xdg))) (string-append xdg "/badb/sessions"))
             ((and home (not (string-null? home)))
               (string-append home "/.local/share/badb/sessions"))
-            (else
-              "/tmp/badb/sessions"))))
+            ((and runtime (not (string-null? runtime)))
+              (let
+                  ((dir (string-append runtime "/badb/sessions")))
+                (catch 'system-error
+                  (lambda ()
+                    (unless (file-exists? dir) (mkdir dir #o700)))
+                  (lambda _
+                    #f))
+                dir))
+            (else #f))))
 
 (define (session-file-path)
         "Return the JSONL path for this TUI process's session log: a
-<timestamp>-<pid> name under (default-sessions-dir)."
-        (string-append
-          (default-sessions-dir) "/"
-          (date->string (current-date 0) "~Y~m~dT~H~M~SZ")
-          "-"
-          (number->string (getpid))
-          ".jsonl"))
+<timestamp>-<pid> name under (default-sessions-dir), or #f when no safe
+sessions directory is available."
+        (let ((dir (default-sessions-dir)))
+          (and dir
+               (string-append dir
+                              "/"
+                              (date->string (current-date 0) "~Y~m~dT~H~M~SZ")
+                              "-"
+                              (number->string (getpid))
+                              ".jsonl"))))
 
 (define (session-title-file path)
         "Return the sidecar file path storing the custom title for session PATH."
@@ -920,23 +937,36 @@ assistant/tool structure the model expects."
                 ("content" . ,(message-content msg)))
               (%turn-extras msg role)))))
 
+(define %session-persist-mutex (make-mutex))
+
 (define (persist-session-file! path history)
         "Write the whole conversation HISTORY to the session JSONL file at PATH,
 one JSON turn object per line (the system prompt first, as-is), creating
-the enclosing directory when missing. Return #t on success and #f on any
-filesystem failure."
-        (catch #t
-          (lambda ()
-            (ensure-parent-directory! path)
-            (call-with-output-file path
-                                   (lambda (port)
-                                     (for-each
-                                       (lambda (msg)
-                                         (display (turn->jsonl-line msg) port)
-                                         (newline port))
-                                       history)))
-            #t)
-          (lambda _ #f)))
+the enclosing directory when missing.  The write is atomic: content goes
+to a temporary sibling file that is renamed over PATH, and the whole
+operation is serialized under %session-persist-mutex so concurrent
+agent/daemon threads cannot interleave partial writes.  Returns #t on
+success; failures are logged and #f is returned."
+        (with-mutex %session-persist-mutex
+                    (catch #t
+                      (lambda ()
+                        (ensure-parent-directory! path)
+                        (let
+                            ((tmp (string-append path ".tmp-" (number->string (getpid)))))
+                          (call-with-output-file tmp
+                                                 (lambda (port)
+                                                   (for-each
+                                                     (lambda (msg)
+                                                       (display (turn->jsonl-line msg) port)
+                                                       (newline port))
+                                                     history)))
+                          (rename-file tmp path)
+                          #t))
+                      (lambda (key . args)
+                        (log-error!
+                          (format #f "Failed to persist session file ~a (~a): ~s" path key args)
+                          "tui")
+                        #f))))
 
 (define (load-session-file path)
         "Load the conversation turns persisted in the session JSONL file at PATH,
