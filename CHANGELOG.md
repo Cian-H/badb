@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.03.14] - 2026-12-03
+## [2026.12.03.15] - 2026-12-03
 
 ### Bug Fixes
 
@@ -197,6 +197,7 @@ All notable changes to `badb` will be documented in this file.
 - Added gortex to codebase
 - *(runtimes-geis-pkg)* Remove unused prin1-to-string helper
 - Hook-generated version/changelog bump
+- Bump version/changelog after review-2026-12 merges
 
 ### Performance
 
