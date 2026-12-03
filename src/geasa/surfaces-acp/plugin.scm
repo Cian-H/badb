@@ -285,8 +285,6 @@ without metadata fall back to the legacy table and default to \"other\"."
           (cdr entry)
           "other")))))
 
-;; DEV-DEBT [surfaces-tui-registration-metadata]: built-in tools are still scoped via the legacy name lists below because register-builtin-tui-tools! (surfaces-tui/tools.scm, owned by another workstream) registers them without workspace-scope/tool-kind metadata; see acp-entry-workspace-scope.
-
 (define %acp-legacy-path-tool-names
         '("read_file" "fs-read-file"
           "write_file"
@@ -321,15 +319,7 @@ without metadata fall back to the legacy table and default to \"other\"."
             (else #f))))
 
 (define (acp-entry-workspace-scope entry)
-        "Return a registry-list ENTRY's workspace scope: 'path, 'shell, or #f when unscoped.
-A (workspace-scope . path|shell) metadata entry wins.  Entries registered
-without metadata fall back to the legacy name lists below (backward
-compatibility: identical behavior to the pre-metadata name-list scoping),
-and a tool found in neither stays unscoped with kind \"other\".
-DEV-DEBT [surfaces-tui-registration-metadata]: once register-builtin-tui-tools!
-in src/geasa/surfaces-tui/tools.scm (owned by another workstream) attaches
-#:metadata '((workspace-scope . path) (tool-kind . \"read\")) at registration
-time, the legacy lists can be dropped and scoping becomes metadata-only."
+        "Return a registry-list ENTRY's workspace scope: 'path, 'shell, or #f when unscoped.\nA (workspace-scope . path|shell) metadata entry wins.  Entries registered\nwithout metadata fall back to the legacy name lists below (backward\ncompatibility: identical behavior to the pre-metadata name-list scoping),\nand a tool found in neither stays unscoped with kind \"other\"."
         (let*
             ((name (acp-entry-tool-name entry))
              (meta (assoc-ref entry 'metadata))

@@ -751,6 +751,125 @@
         'kind))
     (system* "rm" "-rf" tmp-dir)))
 
+(test-group
+  "acp-builtin-tools-carry-registration-metadata"
+  (let*
+      ((tmp-dir (mkdtemp "/tmp/badb-acp-builtin-meta-XXXXXX"))
+       (server
+         (make-acp-server #:client
+                          (acp-mock-client)
+                          #:workspace
+                          tmp-dir
+                          #:initialized?
+                          #t))
+       (session (acp-new-session server #:cwd tmp-dir))
+       (reg (acp-session-reg session)))
+    (test-equal
+      "read_file carries workspace-scope path metadata"
+      'path
+      (assoc-ref (registry-metadata reg "read_file") 'workspace-scope))
+    (test-equal
+      "read_file carries tool-kind read metadata"
+      "read"
+      (assoc-ref (registry-metadata reg "read_file") 'tool-kind))
+    (test-equal
+      "read_file keeps its schema metadata alongside the scope entries"
+      #t
+      (if
+          (assoc-ref (registry-metadata reg "read_file") 'parameters)
+        #t
+        #f))
+    (test-equal "edit_file carries path scope"
+                'path
+                (assoc-ref (registry-metadata reg "edit_file") 'workspace-scope))
+    (test-equal
+      "edit_file carries tool-kind edit metadata"
+      "edit"
+      (assoc-ref (registry-metadata reg "edit_file") 'tool-kind))
+    (test-equal "file_search carries path scope"
+                'path
+                (assoc-ref (registry-metadata reg "file_search") 'workspace-scope))
+    (test-equal
+      "bash carries workspace-scope shell metadata"
+      'shell
+      (assoc-ref (registry-metadata reg "bash") 'workspace-scope))
+    (test-equal
+      "bash carries tool-kind execute metadata"
+      "execute"
+      (assoc-ref (registry-metadata reg "bash") 'tool-kind))
+    (test-equal "execute_command carries shell scope"
+                'shell
+                (assoc-ref (registry-metadata reg "execute_command") 'workspace-scope))
+    (test-equal "sh carries shell scope"
+                'shell
+                (assoc-ref (registry-metadata reg "sh") 'workspace-scope))
+    (test-equal "run_tests carries shell scope"
+                'shell
+                (assoc-ref (registry-metadata reg "run_tests") 'workspace-scope))
+    (test-equal "spec.lock carries path scope"
+                'path
+                (assoc-ref (registry-metadata reg "spec.lock") 'workspace-scope))
+    (let
+        ((probe (string-append tmp-dir "/probe.txt")))
+      (call-with-output-file probe
+                             (lambda (p)
+                               (display "probe-content" p)))
+      (let
+          ((res ((registry-lookup reg "read_file") "probe.txt" 0 5 #f #f #f)))
+        (test-assert
+          "session built-in read_file is workspace-scoped via its metadata"
+          (and (string? res) (string-contains res "probe-content")))))
+    (let*
+        ((legacy-reg (make-registry))
+         (_
+           (registry-attach! legacy-reg
+                             "read_file"
+                             (lambda (p)
+                               p)))
+         (_
+           (registry-attach! legacy-reg
+                             "bash"
+                             (lambda (c)
+                               c)))
+         (_ (acp-scope-registry-to-workspace! legacy-reg tmp-dir))
+         (meta-reg (make-registry))
+         (_
+           (registry-attach! meta-reg
+                             "read_file"
+                             (lambda (p)
+                               p)
+                             #:metadata
+                             '((workspace-scope . path) (tool-kind . "read"))))
+         (_
+           (registry-attach! meta-reg
+                             "bash"
+                             (lambda (c)
+                               c)
+                             #:metadata
+                             '((workspace-scope . shell) (tool-kind . "execute"))))
+         (_ (acp-scope-registry-to-workspace! meta-reg tmp-dir)))
+      (test-equal
+        "metadata-scoped path tool resolves like the legacy-scoped tool (relative)"
+        ((registry-lookup legacy-reg "read_file") "a.txt")
+        ((registry-lookup meta-reg "read_file") "a.txt"))
+      (test-equal
+        "metadata-scoped path tool resolves like the legacy-scoped tool (absolute)"
+        ((registry-lookup legacy-reg "read_file") "/abs/x")
+        ((registry-lookup meta-reg "read_file") "/abs/x"))
+      (test-equal
+        "metadata-scoped path tool rewrites alist keys like the legacy-scoped tool"
+        (assoc-ref
+          ((registry-lookup legacy-reg "read_file") '(("path" . "b.txt")))
+          "path")
+        (assoc-ref
+          ((registry-lookup meta-reg "read_file") '(("path" . "b.txt")))
+          "path"))
+      (test-equal
+        "metadata-scoped shell tool prefixes like the legacy-scoped tool"
+        ((registry-lookup legacy-reg "bash") "ls")
+        ((registry-lookup meta-reg "bash") "ls")))
+    (system* "rm" "-rf" tmp-dir)))
+
 (spec-end)
 
 (spec-exit)

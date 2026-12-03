@@ -91,6 +91,7 @@
                                exec-shell-tool-impl
                                geis-tui-enabled?
                                register-builtin-tui-tools!
+                               attach-builtin-tool-metadata!
                                auto-start-mcp-servers!))
 
 ;;;
@@ -240,7 +241,8 @@ FEATURE-ID into the kernel-owned locked spec store."
                                  ((type . "string") (description . "Path to the authored spec file to lock")))
                                 (feature-id .
                                  ((type . "string") (description . "Feature identifier the spec gates")))))
-                              (required . #("spec-path" "feature-id"))))))
+                              (required . #("spec-path" "feature-id"))))
+                            (workspace-scope . path)))
         (registry-attach! reg
                           "spec.verify"
                           spec-tool-verify
@@ -496,6 +498,57 @@ unbounded raw search on the next turn."
             (and (geis-pkg-enabled? 'user fid workspace)
                  (geis-pkg-enabled? 'project fid workspace))))
 
+;; Registration metadata for surfaces-acp workspace scoping (see attach-builtin-tool-metadata! below)
+
+(define %builtin-tool-registration-metadata
+        '(("read_file" (workspace-scope . path) (tool-kind . "read"))
+          ("fs-read-file" (workspace-scope . path) (tool-kind . "read"))
+          ("write_file" (workspace-scope . path) (tool-kind . "edit"))
+          ("fs-write-file" (workspace-scope . path) (tool-kind . "edit"))
+          ("edit_file" (workspace-scope . path) (tool-kind . "edit"))
+          ("fs-edit-file" (workspace-scope . path) (tool-kind . "edit"))
+          ("edit_lines" (workspace-scope . path))
+          ("fs-edit-lines" (workspace-scope . path))
+          ("file_search" (workspace-scope . path))
+          ("symbols_overview" (workspace-scope . path) (tool-kind . "read"))
+          ("find_symbol" (workspace-scope . path) (tool-kind . "search"))
+          ("read_symbol" (workspace-scope . path) (tool-kind . "read"))
+          ("replace_symbol_body" (workspace-scope . path) (tool-kind . "edit"))
+          ("git_diff" (workspace-scope . path))
+          ("git_log" (workspace-scope . path))
+          ("bash" (workspace-scope . shell) (tool-kind . "execute"))
+          ("ctx_exec" (workspace-scope . shell) (tool-kind . "execute"))
+          ("ctx_search" (tool-kind . "search"))
+          ("ctx_batch_exec" (tool-kind . "execute"))
+          ("scheme_eval" (tool-kind . "execute"))
+          ("memory_read" (tool-kind . "read"))
+          ("memory_write" (tool-kind . "edit"))
+          ("skill_list" (tool-kind . "search"))
+          ("skill_load" (tool-kind . "read"))))
+
+(define (attach-builtin-tool-metadata! reg)
+        "Merge the workspace-scope / tool-kind registration metadata from
+%BUILTIN-TOOL-REGISTRATION-METADATA into every listed tool present in REG,
+prepending the new entries so they win assoc-ref lookups while keeping the
+JSON-schema metadata the register-*-tools! helpers attached at their own
+attach sites.  The register-*-tools! helpers live in their own geis bundles,
+so this runs here, where all built-ins are wired together.  surfaces-acp
+scopes tools by this metadata (acp-entry-workspace-scope / acp-tool-kind);
+its legacy name lists remain as fallback for entries registered without
+metadata (e.g. project geasa).  Returns REG."
+        (for-each
+          (lambda (entry)
+            (let*
+                ((name (car entry)) (extra (cdr entry)) (impl (registry-lookup reg name)))
+              (when (procedure? impl)
+                (registry-attach! reg
+                                  name
+                                  impl
+                                  #:metadata
+                                  (append extra (or (registry-metadata reg name) '()))))))
+          %builtin-tool-registration-metadata)
+        reg)
+
 (define*
   (register-builtin-tui-tools! reg
                                rollback-mgr
@@ -602,7 +655,9 @@ unbounded raw search on the next turn."
                        ((type . "object")
                         (properties .
                          ((cmd . ((type . "string") (description . "Shell command to run")))))
-                        (required . #("cmd"))))))
+                        (required . #("cmd"))))
+                      (workspace-scope . shell)
+                      (tool-kind . "execute")))
   (registry-attach! reg
                     "sh"
                     (lambda (command)
@@ -612,7 +667,9 @@ unbounded raw search on the next turn."
                        ((type . "object")
                         (properties .
                          ((command . ((type . "string") (description . "Shell command line")))))
-                        (required . #("command"))))))
+                        (required . #("command"))))
+                      (workspace-scope . shell)
+                      (tool-kind . "execute")))
   (registry-attach! reg
                     "checkpoint_create"
                     (lambda* (#:optional description)
@@ -672,7 +729,8 @@ unbounded raw search on the next turn."
                       (_badb_defer . #t)
                       (parameters .
                        ((type . "object")
-                        (properties . ((cmd . ((type . "string") (description . "Test command")))))))))
+                        (properties . ((cmd . ((type . "string") (description . "Test command")))))))
+                      (workspace-scope . shell)))
   (registry-attach! reg
                     "history/summarize"
                     (lambda ()
@@ -886,7 +944,8 @@ unbounded raw search on the next turn."
               args)
       #f))
   ;; Register kernel-owned spec gate tools
-  (register-spec-tools! reg))
+  (register-spec-tools! reg)
+  (attach-builtin-tool-metadata! reg))
 
 (define (auto-start-mcp-servers! cfg mcp-mgr)
         "Auto-start configured MCP servers that specify auto-start: #t."
