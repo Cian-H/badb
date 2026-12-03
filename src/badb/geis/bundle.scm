@@ -1105,13 +1105,15 @@ manifests, preserving existing enabled?/pinned?/rollback/non-base entries."
           #f))
 
 (define (%manifest-with manifest key value)
-        "Return MANIFEST with KEY bound to VALUE (replacing any prior binding)."
-        (append
-          (remove
-            (lambda (pair)
-              (eq? (car pair) key))
-            manifest)
-          (list (cons key value))))
+        "Return MANIFEST with KEY bound to VALUE in canonical key order."
+        (sort
+          (cons (cons key value)
+                (remove
+                  (lambda (pair)
+                    (eq? (car pair) key))
+                  manifest))
+          (lambda (left right)
+            (string<? (symbol->string (car left)) (symbol->string (car right))))))
 
 (define
   (geis-capture-pending-prompt! request rendered)

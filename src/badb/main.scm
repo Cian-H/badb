@@ -211,10 +211,40 @@
                 ((status (system* "./scripts/verify-geasa")))
               (exit (status:exit-val status))))
           (else
-            (display (spec-tool-verify (cadr sub-args)))
-            (format (current-error-port)
-                    "Note: verify replays the locked copy in .badb/ (read-only, generated). If you edited src/geasa/~a, re-pin and re-lock via ./scripts/verify-geasa; never copy files into .badb/ by hand.~%"
-                    (cadr sub-args)))))
+            (let*
+                ((feature-id (cadr sub-args))
+                 (bundle-mod (resolve-interface '(badb geis bundle)))
+                 (bundle-dir ((module-ref bundle-mod 'find-geis-bundle) feature-id)))
+              (if bundle-dir
+                (let*
+                    ((errors ((module-ref bundle-mod 'geis-manifest-valid?) bundle-dir)))
+                  (unless (null? errors)
+                    (format (current-error-port) "Error: bundle manifest invalid: ~s~%" errors)
+                    (exit 1))
+                  ((module-ref (resolve-interface '(badb kernel geis-gate)) 'lock-geis-bundle)
+                   bundle-dir
+                   feature-id)
+                  (let*
+                      ((result
+                         ((module-ref
+                            (resolve-interface '(badb kernel geis-gate))
+                            'verify-locked-geis-bundle)
+                          feature-id
+                          #:timeout
+                          120))
+                       (verdict (assoc-ref result 'verdict)))
+                    (format #t
+                            "Kernel bundle replay verdict: ~a for feature '~a'.~%"
+                            (string-upcase (or verdict "fail"))
+                            feature-id)
+                    (format #t
+                            "spec-hash: ~a~%reason: ~a~%"
+                            (or (assoc-ref result 'spec-hash) "none")
+                            (or (assoc-ref result 'reason) "none"))
+                    (unless (and verdict (string-ci=? verdict "pass")) (exit 1))))
+                (begin (display (spec-tool-verify feature-id))
+                       (format (current-error-port)
+                               "Note: verify replays the locked copy in .badb/ (read-only, generated). If you edited the authored spec, lock it again before verifying.~%")))))))
 
 (define (run-geis-distill sub-args)
         (let*
