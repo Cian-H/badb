@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.03.11] - 2026-12-03
+## [2026.12.03.12] - 2026-12-03
 
 ### Bug Fixes
 
@@ -78,6 +78,7 @@ All notable changes to `badb` will be documented in this file.
 - *(policies-systemone-gate)* Return fresh fail-open verdict copies
 - *(runtimes-react)* Per-step token estimate, no double tool exec, quit rethrow, offload cap
 - *(runtimes-context)* Optional #:used-tokens on compaction predicates
+- *(runtimes-workflows)* Kill blocked sema subprocess on workflow timeout
 
 ### CI
 
