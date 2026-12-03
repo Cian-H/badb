@@ -72,7 +72,12 @@
                         truncate-string
                         truncate-display
                         normalize-env-alist
-                        env-alist->exec-strings))
+                        env-alist->exec-strings
+                        %exec-max-output-chars
+                        read-pipe-capped
+                        set-port-subprocess-pid!
+                        port-subprocess-pid
+                        kill-subprocess-of-port!))
 
 ;;;
 ;;; Filesystem Helpers
@@ -492,20 +497,23 @@ by get-prop/prop-ref/assq, so the effective configuration is unchanged."
                (format #f "~a=~a" (ensure-string (car pair)) (ensure-string (cdr pair))))
              env-alist))
 (define (split-words str)
-        "Split string STR on whitespace, discarding empty tokens."
+        "Split string STR on whitespace (any character satisfying
+char-whitespace?, not just #\\space), discarding empty tokens."
         (if (or (not (string? str)) (string-null? str))
           '()
           (filter
             (lambda (s)
               (not (string-null? s)))
-            (string-split (string-trim-both str) #\space))))
+            (string-split (string-trim-both str) char-whitespace?))))
 
 (define (truncate-string text max-chars)
         "Return TEXT capped at MAX-CHARS characters, the tail replaced by an
-ellipsis when it had to be cut."
-        (if (> (string-length text) max-chars)
-          (string-append (substring text 0 (- max-chars 3)) "...")
-          text))
+ellipsis when it had to be cut. MAX-CHARS is clamped at 0 so small caps
+(e.g. < 3) do not throw."
+        (let ((m (max 0 max-chars)))
+          (if (> (string-length text) m)
+            (string-append (substring text 0 (max 0 (- m 3))) "...")
+            text)))
 
 (define truncate-display truncate-string)
 
@@ -583,8 +591,110 @@ ellipsis when it had to be cut."
                     (kill pid SIGTERM))
                   (lambda _ #f)))))))
 
+(define %exec-max-output-chars
+        ;; Cap on in-memory subprocess output for exec-shell-command (default 1 MiB;
+        ;; BADB_EXEC_OUTPUT_MAX_CHARS overrides). Larger outputs spill to a temp file.
+        (make-parameter
+          (or (and=> (getenv "BADB_EXEC_OUTPUT_MAX_CHARS") string->number) 1048576)))
+
+(define*
+  (read-pipe-capped pipe #:optional (max-chars (%exec-max-output-chars)))
+  "Read PIPE in 64 KiB chunks instead of one unbounded read-string. Returns
+(values text spill-path): TEXT holds at most MAX-CHARS of the output; when
+the output is longer, the remainder is spilled to a fresh 0600 temp file,
+SPILL-PATH names it (#f when everything fit in memory), and TEXT ends with a
+pointer line naming the spill file."
+  (let ((buf (make-string 65536)))
+    (let loop
+      ((acc '()) (total 0) (spill-port #f) (spill-path #f))
+      (let
+          ((n
+             (catch #t
+               (lambda ()
+                 ;; read-string! can report EOF as 0 instead of eof-object
+                 (let ((r (read-string! buf pipe)))
+                   (if (and (number? r) (zero? r))
+                     'eof
+                     r)))
+               (lambda _
+                 'eof))))
+        (cond
+          ((or (eof-object? n) (eq? n 'eof))
+            (when spill-port
+              (force-output spill-port)
+              (close-port spill-port))
+            (values
+              (string-concatenate
+                (reverse
+                  (if spill-path
+                    (cons
+                      (format #f
+                              "\n[output truncated at ~a chars; full output spilled to ~a]"
+                              total
+                              spill-path)
+                      acc)
+                    acc)))
+              spill-path))
+          ((< total max-chars)
+            (let ((room (- max-chars total)))
+              (if (< n room)
+                (loop (cons (substring buf 0 n) acc) (+ total n) spill-port spill-path)
+                (let
+                    ((sp
+                       (mkstemp
+                         (string-append (or (getenv "TMPDIR") "/tmp") "/badb-exec-spill-XXXXXX"))))
+                  (display (substring buf room n) sp)
+                  (loop (cons (substring buf 0 room) acc) max-chars sp (port-filename sp))))))
+          (else (display (substring buf 0 n) spill-port)
+                (loop acc total spill-port spill-path)))))))
+
+(define %port-subprocess-pids (make-weak-key-hash-table 31))
+
+(define %port-subprocess-pids-lock (make-mutex))
+
+(define (set-port-subprocess-pid! port pid)
+        "Record PID as the subprocess PID of PORT in a weak per-port table, so
+overlapping subprocesses do not collide on the single *active-subprocess-pid*
+cell."
+        (with-mutex %port-subprocess-pids-lock
+                    (hash-set! %port-subprocess-pids port pid)))
+
+(define (port-subprocess-pid port)
+        "Return the subprocess PID recorded for PORT with set-port-subprocess-pid!,
+or #f."
+        (with-mutex %port-subprocess-pids-lock (hash-ref %port-subprocess-pids port #f)))
+
+(define (kill-subprocess-of-port! port)
+        "Send SIGINT (falling back to SIGTERM) to the subprocess recorded on PORT
+and its process group, if any."
+        (let ((pid (port-subprocess-pid port)))
+          (when (and (number? pid) (> pid 0))
+            (catch #t
+              (lambda ()
+                (catch #t
+                  (lambda ()
+                    (kill (- pid) SIGINT))
+                  (lambda _
+                    #f))
+                (kill pid SIGINT))
+              (lambda _
+                (catch #t
+                  (lambda ()
+                    (catch #t
+                      (lambda ()
+                        (kill (- pid) SIGTERM))
+                      (lambda _
+                        #f))
+                    (kill pid SIGTERM))
+                  (lambda _
+                    #f)))))))
+
 (define (exec-shell-command cmd)
-        "Execute shell CMD and return (values output-string exit-code error-or-#f)."
+        "Execute shell CMD and return (values output-string exit-code error-or-#f).
+Output is read in chunks capped at %exec-max-output-chars instead of one
+unbounded read-string; larger outputs spill to a 0600 temp file named in a
+trailing pointer line. The child PID is recorded in the per-port property
+(port-subprocess-pid) and, for compatibility, in *active-subprocess-pid*."
         (catch #t
           (lambda ()
             (let*
@@ -600,23 +710,27 @@ ellipsis when it had to be cut."
                          (with-mutex mutex (hashq-ref table pipe))))
                      (lambda _
                        #f))))
+              (when pid (set-port-subprocess-pid! pipe pid))
               (dynamic-wind
                 (lambda ()
                   (when pid (set-active-subprocess-pid! pid)))
                 (lambda ()
-                  (let*
-                      ((raw-out (read-string pipe))
-                       (status (close-pipe pipe))
-                       (exit-val
-                         (if (status:exit-val status)
-                           (status:exit-val status)
-                           0))
-                       (clean-out
-                         (if
-                             (or (eof-object? raw-out) (string-null? raw-out))
-                           ""
-                           (string-trim-right raw-out))))
-                    (values clean-out exit-val #f)))
+                  (call-with-values
+                    (lambda ()
+                      (read-pipe-capped pipe))
+                    (lambda (raw-out _spill-path)
+                      (let*
+                          ((status (close-pipe pipe))
+                           (exit-val
+                             (if (status:exit-val status)
+                               (status:exit-val status)
+                               0))
+                           (clean-out
+                             (if
+                                 (or (eof-object? raw-out) (string-null? raw-out))
+                               ""
+                               (string-trim-right raw-out))))
+                        (values clean-out exit-val #f)))))
                 (lambda ()
                   (when (eqv? *active-subprocess-pid* pid) (set-active-subprocess-pid! #f))))))
           (lambda (key . args)
