@@ -31,10 +31,7 @@
   (let ((devenv (string-append %root-dir "/scripts/devenv")))
     (apply execl devenv devenv "--" %script-path (cdr (command-line)))))
 
-(use-modules (ice-9 ftw)
-             (ice-9 format)
-             (ice-9 match)
-             (srfi srfi-1))
+(use-modules (ice-9 format))
 
 (define (utc-timestamp)
   (strftime "%Y-%m-%dT%H:%M:%SZ" (gmtime (current-time))))
@@ -66,20 +63,6 @@
       (system* "tui-test" "close" "--all")
       (system* "tui-test" "daemon" "stop" "--all"))
     (lambda _ #f)))
-
-(define (find-tui-scenarios)
-  (let ((dir (string-append %root-dir "/test/e2e")))
-    (if (file-exists? dir)
-        (sort
-         (filter-map
-          (lambda (name)
-            (and (string-suffix? ".sh" name)
-                 (let ((c (string-ref name 0)))
-                   (char-numeric? c))
-                 (string-append "test/e2e/" name)))
-          (scandir dir (lambda (n) (not (member n '("." ".."))))))
-         string<?)
-        '())))
 
 (define (run-tui-stage)
   (display "-----------------------------------------------------------------\n")

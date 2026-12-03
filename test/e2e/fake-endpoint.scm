@@ -8,8 +8,9 @@
 ;; to stream (the non-SSE path in read-sse-events), so no SSE framing is
 ;; needed. Bind loopback only; port via E2E_FAKE_PORT (default 18034).
 ;;
-;; Used by test/e2e/10-chat-roundtrip.sh when no real E2E_CHAT_ENDPOINT
-;; is configured, so the chat scenario is fully hermetic.
+;; Used by the 10-chat-roundtrip scenario in test/e2e/tui-suite.scm, which passes
+
+;; an ephemeral port via E2E_FAKE_PORT, so the chat scenario is fully hermetic (the 18034 default is only for standalone runs).
 
 (use-modules (web server) (web request) (web uri))
 

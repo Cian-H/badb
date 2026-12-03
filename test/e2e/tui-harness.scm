@@ -5,66 +5,54 @@
 ;;; and subgroup filtering for TUI E2E scenarios.
 
 (define-module (test e2e tui-harness)
-               #:use-module (srfi srfi-1)
-               #:use-module (srfi srfi-64)
-               #:use-module (ice-9 ftw)
-               #:use-module (ice-9 format)
-               #:use-module (ice-9 popen)
-               #:use-module (ice-9 rdelim)
-               #:use-module (web client)
-               #:use-module (web uri)
-               #:export (current-tui-session
-                          current-e2e-root
-                          current-e2e-scratch
-                          tui-run
-                          tui-capture
-                          with-tui-session
-                          launch-tui
-                          press
-                          type-text
-                          submit-line
-                          expect-visible
-                          expect-hidden
-                          expect-exited
-                          tui-state
-                          tui-text
-                          tui-resize
-                          tui-mouse-click
-                          tui-mouse-scroll
-                          tui-wait-idle
-                          wait-port
-                          mkdir-p
-                          write-text-file
-                          cleanup-all-tui-sessions!
-                          tui-group-enabled?
-                          with-tui-group))
+               #:use-module
+               (srfi srfi-1)
+               #:use-module
+               (srfi srfi-64)
+               #:use-module
+               (ice-9 ftw)
+               #:use-module
+               (ice-9 format)
+               #:use-module
+               (ice-9 popen)
+               #:use-module
+               (ice-9 rdelim)
+               #:use-module
+               (web client)
+               #:use-module
+               (web uri)
+               #:use-module
+               (test lib)
+               #:export
+               (current-tui-session current-e2e-root
+                                    current-e2e-scratch
+                                    tui-run
+                                    tui-capture
+                                    with-tui-session
+                                    launch-tui
+                                    press
+                                    type-text
+                                    submit-line
+                                    expect-visible
+                                    expect-hidden
+                                    expect-exited
+                                    tui-state
+                                    tui-text
+                                    tui-resize
+                                    tui-mouse-click
+                                    tui-mouse-scroll
+                                    tui-wait-idle
+                                    wait-port
+                                    ephemeral-port
+                                    scaled-timeout
+                                    cleanup-all-tui-sessions!
+                                    tui-group-enabled?
+                                    with-tui-group))
 
 (define current-tui-session (make-parameter #f))
 (define current-e2e-root
         (make-parameter (canonicalize-path (getcwd))))
 (define current-e2e-scratch (make-parameter #f))
-
-(define (mkdir-p dir)
-        (let loop ((parts (filter (lambda (s) (not (string-null? s)))
-                                  (string-split dir #\/)))
-                   (cur (if (string-prefix? "/" dir) "" ".")))
-                  (unless (null? parts)
-                    (let ((next (string-append cur "/" (car parts))))
-                      (unless (file-exists? next)
-                        (mkdir next))
-                      (loop (cdr parts) next)))))
-
-(define (write-text-file path content)
-        (mkdir-p (dirname path))
-        (call-with-output-file path
-                               (lambda (p) (display content p))))
-
-(define (rm-rf path)
-        (when (file-exists? path)
-          (catch #t
-            (lambda () (system* "chmod" "-R" "u+w" path))
-            (lambda _ #f))
-          (system* "rm" "-rf" path)))
 
 (define (tui-capture . args)
         "Run `tui-test --session <cur> ARGS...`, returning (values exit-code stdout-str)."
@@ -128,26 +116,61 @@
              '()))))
     (zero? (or (status:exit-val (apply system* cmd)) 1))))
 
-(define* (with-tui-session name thunk
-                           #:key (env '()) (clean? #t) (setup #f) (teardown #f))
-         "Run THUNK inside an isolated tui-test session and scratch directory."
-         (let* ((sess (string-append "badb-e2e-" name))
-                (scratch (mkdtemp "/tmp/badb-e2e-XXXXXX")))
-           (parameterize ((current-tui-session sess)
-                          (current-e2e-scratch scratch))
-                         (dynamic-wind
-                           (lambda () #f)
-                           (lambda ()
-                             (let ((extra-env (if setup (setup scratch) env)))
-                               (launch-tui #:env (or extra-env env) #:clean? clean?)
-                               (thunk)))
-                           (lambda ()
-                             (when teardown
-                               (catch #t (lambda () (teardown scratch)) (lambda _ #f)))
-                             (catch #t (lambda () (tui-run "key" "press" "ctrl+d")) (lambda _ #f))
-                             (catch #t (lambda () (tui-run "wait" "exit" "--timeout" "10000")) (lambda _ #f))
-                             (catch #t (lambda () (tui-run "close")) (lambda _ #f))
-                             (rm-rf scratch))))))
+(define*
+  (with-tui-session name
+                    thunk
+                    #:key
+                    (env '())
+                    (clean? #t)
+                    (setup #f)
+                    (teardown #f))
+  "Run THUNK inside an isolated tui-test session and scratch directory."
+  (let*
+      ((sess (string-append "badb-e2e-" name))
+       (scratch (mkdtemp "/tmp/badb-e2e-XXXXXX")))
+    (parameterize
+      ((current-tui-session sess) (current-e2e-scratch scratch))
+      (dynamic-wind
+        (lambda ()
+          #f)
+        (lambda ()
+          (let
+              ((extra-env
+                 (if setup
+                   (setup scratch)
+                   env)))
+            (launch-tui #:env (or extra-env env) #:clean? clean?)
+            ;; Fail fast per scenario: a failed screen assertion
+            ;; throws 'tui-expect-failed and aborts the rest of
+            ;; THUNK (teardown still runs via dynamic-wind).
+            (catch 'tui-expect-failed
+              (lambda ()
+                (thunk))
+              (lambda _
+                #f))))
+        (lambda ()
+          (when teardown
+            (catch #t
+              (lambda ()
+                (teardown scratch))
+              (lambda _
+                #f)))
+          (catch #t
+            (lambda ()
+              (tui-run "key" "press" "ctrl+d"))
+            (lambda _
+              #f))
+          (catch #t
+            (lambda ()
+              (tui-run "wait" "exit" "--timeout" "10000"))
+            (lambda _
+              #f))
+          (catch #t
+            (lambda ()
+              (tui-run "close"))
+            (lambda _
+              #f))
+          (rm-rf scratch))))))
 
 (define (press . keys)
         (apply tui-run "key" "press" keys))
@@ -158,31 +181,55 @@
 (define (submit-line text)
         (tui-run "submit" text))
 
-(define* (expect-visible text #:optional (timeout-ms 5000) . extra-args)
-         "Assert TEXT is visible on the terminal screen within TIMEOUT-MS."
-         (let ((ok (apply tui-run
-                          "expect" "text" text
-                          "--timeout" (number->string timeout-ms)
-                          extra-args)))
-           (test-assert (format #f "visible: ~a" text) ok)
-           ok))
+(define*
+  (expect-visible text #:optional (timeout-ms 5000) . extra-args)
+  "Assert TEXT is visible on the terminal screen within TIMEOUT-MS.
+On failure throws 'tui-expect-failed so the scenario fails fast."
+  (let
+      ((ok
+         (apply tui-run
+                "expect"
+                "text"
+                text
+                "--timeout"
+                (number->string timeout-ms)
+                extra-args)))
+    (test-assert (format #f "visible: ~a" text) ok)
+    (unless ok (throw 'tui-expect-failed))
+    ok))
 
-(define* (expect-hidden text #:optional (timeout-ms 2000) . extra-args)
-         "Assert TEXT is hidden from the terminal screen within TIMEOUT-MS."
-         (let ((ok (apply tui-run
-                          "expect" "text" text "--not"
-                          "--timeout" (number->string timeout-ms)
-                          extra-args)))
-           (test-assert (format #f "hidden: ~a" text) ok)
-           ok))
+(define*
+  (expect-hidden text #:optional (timeout-ms 2000) . extra-args)
+  "Assert TEXT is hidden from the terminal screen within TIMEOUT-MS.
+On failure throws 'tui-expect-failed so the scenario fails fast."
+  (let
+      ((ok
+         (apply tui-run
+                "expect"
+                "text"
+                text
+                "--not"
+                "--timeout"
+                (number->string timeout-ms)
+                extra-args)))
+    (test-assert (format #f "hidden: ~a" text) ok)
+    (unless ok (throw 'tui-expect-failed))
+    ok))
 
 (define (expect-exited)
-        "Assert the TUI child exited cleanly with status 0."
-        (let* ((waited? (tui-run "wait" "exit" "--timeout" "15000"))
-               (state-out (call-with-values (lambda () (tui-capture "state"))
-                                            (lambda (_rc out) out)))
-               (clean? (and waited? (string-contains state-out "exited: 0"))))
+        "Assert the TUI child exited cleanly with status 0.
+On failure throws 'tui-expect-failed so the scenario fails fast."
+        (let*
+            ((waited? (tui-run "wait" "exit" "--timeout" "15000"))
+             (state-out
+               (call-with-values
+                 (lambda ()
+                   (tui-capture "state"))
+                 (lambda (_rc out)
+                   out)))
+             (clean? (and waited? (string-contains state-out "exited: 0"))))
           (test-assert "tui exited cleanly" (and clean? #t))
+          (unless clean? (throw 'tui-expect-failed))
           clean?))
 
 (define (tui-state)
@@ -219,6 +266,23 @@
                        (if ok
                          #t
                          (begin (sleep 1) (loop (+ i 1))))))))
+
+(define (ephemeral-port)
+        "Return a currently free loopback TCP port (bind port 0, read the assigned
+port back, close the socket). Avoids hardcoding a port another process may
+already occupy."
+        (let ((sock (socket AF_INET SOCK_STREAM 0)))
+          (bind sock AF_INET INADDR_LOOPBACK 0)
+          (let ((port (sockaddr:port (getsockname sock))))
+            (close sock)
+            port)))
+
+(define (scaled-timeout ms)
+        "Scale MS by the BADB_E2E_TIMEOUT_SCALE env multiplier (default 1.0),
+rounded to a positive integer. Use for the long e2e wait timeouts."
+        (let
+            ((scale (or (and=> (getenv "BADB_E2E_TIMEOUT_SCALE") string->number) 1.0)))
+          (inexact->exact (max 1 (round (* ms scale))))))
 
 (define (tui-group-enabled? group-name selected-groups skipped-groups)
         "Return #t when GROUP-NAME should run given SELECTED-GROUPS and SKIPPED-GROUPS."
