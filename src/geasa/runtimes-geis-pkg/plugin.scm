@@ -1,31 +1,40 @@
 (define-module (geasa runtimes-geis-pkg plugin)
-               #:use-module (badb geis bundle)
-               #:use-module (badb kernel digest)
-               #:use-module (ice-9 ftw)
-               #:use-module (ice-9 match)
-               #:use-module (ice-9 popen)
-               #:use-module (ice-9 rdelim)
-               #:use-module (srfi srfi-1)
-               #:export (%core-protected-geasa
-                          geis-pkg-store-dir
-                          geis-pkg-lockfile-path
-                          geis-pkg-rollback-root
-                          geis-pkg-read-lockfile
-                          geis-pkg-write-lockfile!
-                          geis-pkg-lock-entry
-                          geis-pkg-repo-cache-dir
-                          geis-pkg-ls-remote
-                          geis-pkg-fetch-manifest!
-                          geis-pkg-install!
-                          geis-pkg-remove!
-                          geis-pkg-rollback!
-                          geis-pkg-locally-modified?
-                          geis-pkg-pin!
-                          geis-pkg-enabled?
-                          geis-pkg-enable!
-                          geis-pkg-disable!
-                          geis-pkg-list
-                          geis-pkg-sync!))
+               #:use-module
+               (badb geis bundle)
+               #:use-module
+               (badb kernel digest)
+               #:use-module
+               (geasa foundation-util plugin)
+               #:use-module
+               (ice-9 ftw)
+               #:use-module
+               (ice-9 match)
+               #:use-module
+               (ice-9 popen)
+               #:use-module
+               (ice-9 rdelim)
+               #:use-module
+               (srfi srfi-1)
+               #:export
+               (%core-protected-geasa geis-pkg-store-dir
+                                      geis-pkg-lockfile-path
+                                      geis-pkg-rollback-root
+                                      geis-pkg-read-lockfile
+                                      geis-pkg-write-lockfile!
+                                      geis-pkg-lock-entry
+                                      geis-pkg-repo-cache-dir
+                                      geis-pkg-ls-remote
+                                      geis-pkg-fetch-manifest!
+                                      geis-pkg-install!
+                                      geis-pkg-remove!
+                                      geis-pkg-rollback!
+                                      geis-pkg-locally-modified?
+                                      geis-pkg-pin!
+                                      geis-pkg-enabled?
+                                      geis-pkg-enable!
+                                      geis-pkg-disable!
+                                      geis-pkg-list
+                                      geis-pkg-sync!))
 
 (define %core-protected-geasa
         '("foundation-util"
@@ -38,14 +47,6 @@
           "surfaces-overlay"
           "surfaces-tui"
           "surfaces-geis-manager"))
-
-(define (ensure-dir-p dir)
-        (unless (or (string-null? dir) (string=? dir "/"))
-          (unless (file-exists? dir)
-            (ensure-dir-p (dirname dir))
-            (catch 'system-error
-              (lambda () (mkdir dir))
-              (lambda _ #f)))))
 
 (define (rm-rf path)
         (when (file-exists? path)
@@ -71,16 +72,17 @@
                   #f))
               (delete-file path)))))
 
-(define (copy-tree src dst)
-        (ensure-dir-p dst)
-        (for-each (lambda (entry)
-                    (unless (or (string=? entry ".") (string=? entry ".."))
-                      (let ((s (string-append src "/" entry))
-                            (d (string-append dst "/" entry)))
-                        (if (eq? 'directory (stat:type (lstat s)))
-                          (copy-tree s d)
-                          (copy-file s d)))))
-                  (scandir src)))
+(define (copy-tree src dst) (mkdir-p dst)
+        (for-each
+          (lambda (entry)
+            (unless
+                (or (string=? entry ".") (string=? entry ".."))
+              (let
+                  ((s (string-append src "/" entry)) (d (string-append dst "/" entry)))
+                (if (eq? 'directory (stat:type (lstat s)))
+                  (copy-tree s d)
+                  (copy-file s d)))))
+          (scandir src)))
 
 (define (run-cmd . args)
         (let* ((port (apply open-pipe* OPEN_READ args))
@@ -155,17 +157,19 @@
       (cons (cons 'geasa (append existing discovered))
             (alist-delete 'geasa base-lock eq?)))))
 
-(define* (geis-pkg-write-lockfile! scope lock-data #:optional (workspace (getcwd)))
-         (let* ((path (geis-pkg-lockfile-path scope workspace))
-                (dir (dirname path))
-                (tmp (string-append path ".tmp." (number->string (getpid)))))
-           (ensure-dir-p dir)
-           (call-with-output-file tmp
-                                  (lambda (p)
-                                    (write lock-data p)
-                                    (newline p)))
-           (rename-file tmp path)
-           path))
+(define*
+  (geis-pkg-write-lockfile! scope lock-data #:optional (workspace (getcwd)))
+  (let*
+      ((path (geis-pkg-lockfile-path scope workspace))
+       (dir (dirname path))
+       (tmp (string-append path ".tmp." (number->string (getpid)))))
+    (mkdir-p dir)
+    (call-with-output-file tmp
+                           (lambda (p)
+                             (write lock-data p)
+                             (newline p)))
+    (rename-file tmp path)
+    path))
 
 (define* (geis-pkg-lock-entry scope fid #:optional (workspace (getcwd)))
          (let* ((lock (geis-pkg-read-lockfile scope workspace))
@@ -197,19 +201,29 @@
 
 (define (ensure-repo-cached! url ref)
         (let ((cache-dir (geis-pkg-repo-cache-dir url)))
-          (ensure-dir-p (dirname cache-dir))
+          (mkdir-p (dirname cache-dir))
           (unless (file-exists? cache-dir)
-            (let ((res (run-cmd "git" "clone" "--bare" "--filter=blob:none"
-                                "--depth=1" "--branch" ref url cache-dir)))
+            (let
+                ((res
+                   (run-cmd "git"
+                            "clone"
+                            "--bare"
+                            "--filter=blob:none"
+                            "--depth=1"
+                            "--branch"
+                            ref
+                            url
+                            cache-dir)))
               (unless (zero? (car res))
                 (rm-rf cache-dir)
-                (let ((fallback (run-cmd "git" "clone" "--bare" "--depth=1"
-                                         "--branch" ref url cache-dir)))
+                (let
+                    ((fallback
+                       (run-cmd "git" "clone" "--bare" "--depth=1" "--branch" ref url cache-dir)))
                   (unless (zero? (car fallback))
                     (error "git clone failed" url ref (cdr fallback)))))))
-          (let ((fetch (run-cmd "git" "-C" cache-dir "fetch" "--depth=1" "origin" ref)))
-            (unless (zero? (car fetch))
-              (error "git fetch failed" url ref (cdr fetch))))
+          (let
+              ((fetch (run-cmd "git" "-C" cache-dir "fetch" "--depth=1" "origin" ref)))
+            (unless (zero? (car fetch)) (error "git fetch failed" url ref (cdr fetch))))
           cache-dir))
 
 (define* (geis-pkg-fetch-manifest! url subpath #:optional (ref "main"))
@@ -237,7 +251,7 @@
                  (string-split sp #\/))))
   (unless (safe-subpath? subpath)
     (error "invalid or unsafe bundle subpath" subpath))
-  (ensure-dir-p staging-dir)
+  (mkdir-p staging-dir)
   (let*
       ((tmpl (string-copy "/tmp/badb-pkg-archive-XXXXXX")) (port (mkstemp! tmpl)))
     (close-port port)
@@ -301,15 +315,15 @@
             #f)))
 
 (define (atomic-swap-bundle! src-dir dst-dir)
-        (let* ((parent (dirname dst-dir))
-               (tmp (string-append dst-dir ".swap." (number->string (getpid))))
-               (old (string-append dst-dir ".old." (number->string (getpid)))))
-          (ensure-dir-p parent)
+        (let*
+            ((parent (dirname dst-dir))
+             (tmp (string-append dst-dir ".swap." (number->string (getpid))))
+             (old (string-append dst-dir ".old." (number->string (getpid)))))
+          (mkdir-p parent)
           (rm-rf tmp)
           (rm-rf old)
           (copy-tree src-dir tmp)
-          (when (file-exists? dst-dir)
-            (rename-file dst-dir old))
+          (when (file-exists? dst-dir) (rename-file dst-dir old))
           (rename-file tmp dst-dir)
           (rm-rf old)))
 

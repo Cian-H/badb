@@ -1,16 +1,13 @@
 ;;; badb — Error Logging
-
 ;;;
-
-;;; Append-only error log inside the local .badb directory. Every error
-
-;;; surfaced by the harness (TUI error cards, react verdicts, render
-
-;;; failures) is written here with a UTC timestamp and a context tag so
-
-;;; failures can be diagnosed after the fact. Logging never throws: a
-
-;;; failed write returns #f and leaves the caller untouched.
+;;; Append-only error log inside the local .badb directory.  WRITES ARE
+;;; GATED on BADB_DEBUG: unless it is set to a non-empty value (checked
+;;; on every write), log-error! is a successful no-op and nothing is
+;;; written — set BADB_DEBUG=1 to enable error logging.  When enabled,
+;;; every harness error (TUI error cards, react verdicts, render
+;;; failures) is appended with a UTC timestamp and context tag, and
+;;; logging never throws: a failed write returns #f and leaves the
+;;; caller untouched.
 
 (define-module (geasa foundation-log plugin) #:use-module
                (geasa foundation-util plugin)

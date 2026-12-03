@@ -89,15 +89,30 @@ bundle, resolved against the load path.  Throws when not found."
                                   (get-string-all port)))
           #\newline))
 
+(define (file-fingerprint path)
+        "Return a (mtime . size) fingerprint of the file at PATH, or #f when it
+cannot be stat'ed.  Used to key persona text caches so that editing a
+persona file invalidates the cached text."
+        (catch #t
+          (lambda ()
+            (let ((st (stat path))) (cons (stat:mtime st) (stat:size st))))
+          (lambda _
+            #f)))
+
 (define (persona-service-identity service)
         "The persona: the content of the bundle's identity file with any
-trailing newline trimmed.  Throws when the file is unreadable."
-        (or (persona-service-identity-cache service)
-            (begin
-              (set-persona-service-identity-cache!
-                service
-                (read-utf8-trimmed (persona-service-identity-file service)))
-              (persona-service-identity-cache service))))
+trailing newline trimmed.  Throws when the file is unreadable.  The cache
+is keyed by the file's (mtime . size) fingerprint, so editing the identity
+file invalidates the cached text."
+        (let*
+            ((file (persona-service-identity-file service))
+             (fp (file-fingerprint file))
+             (cached (persona-service-identity-cache service)))
+          (if (and cached (equal? (car cached) fp))
+            (cdr cached)
+            (let ((text (read-utf8-trimmed file)))
+              (set-persona-service-identity-cache! service (cons fp text))
+              text))))
 
 (define (persona-service-directive-file service name)
         "Path of the shared directive NAME from this bundle's directive
@@ -107,19 +122,25 @@ library, resolved against the load path.  Throws when not found."
             (error (format #f "persona ~a: no such directive: ~a"
                            (persona-service-id service) name))))
 
-(define (persona-service-directive-text service name)
-        "The text of shared directive NAME, or #f when the persona does not
-include it."
-        (let ((cached (assoc name (persona-service-directive-cache service))))
-          (if cached
-            (cdr cached)
-            (and (member name (persona-service-directives service))
-                 (let ((text (read-utf8-trimmed
-                               (persona-service-directive-file service name))))
-                   (set-persona-service-directive-cache!
-                     service
-                     (acons name text (persona-service-directive-cache service)))
-                   text)))))
+(define
+  (persona-service-directive-text service name)
+  "The text of shared directive NAME, or #f when the persona does not
+include it.  Cached entries are keyed by the directive file's
+(mtime . size) fingerprint, so editing a directive file invalidates the
+cached text."
+  (if
+      (member name (persona-service-directives service))
+    (let*
+        ((file (persona-service-directive-file service name))
+         (fp (file-fingerprint file))
+         (cached (assoc name (persona-service-directive-cache service))))
+      (if (and cached (equal? (car (cdr cached)) fp))
+        (cdr (cdr cached))
+        (let ((text (read-utf8-trimmed file)))
+          (set-persona-service-directive-cache! service
+                                                (assoc-set! (persona-service-directive-cache service) name (cons fp text)))
+          text)))
+    #f))
 
 (define (persona-service-prompt service)
         "The full persona prompt: the identity followed by every directive
@@ -135,7 +156,8 @@ the persona includes, in declaration order."
 (identity plus its declared directives), falling back to the bare
 identity when the bundle exports no persona-prompt.  Accepts either
 \"persona-<name>\" or \"<name>\".  Throws when the bundle is not
-resolvable."
+resolvable or exports neither persona-prompt nor persona-identity as a
+procedure."
         (let*
             ((mod-name
                (if (string-prefix? "persona-" persona-id)
@@ -143,10 +165,15 @@ resolvable."
                  (string-append "persona-" persona-id)))
              (mod (resolve-interface `(geasa ,(string->symbol mod-name) plugin)))
              (prompt-fn (module-ref mod 'persona-prompt #f))
-             (identity-fn (module-ref mod 'persona-identity)))
-          (if prompt-fn
-            (prompt-fn)
-            (identity-fn))))
+             (identity-fn (module-ref mod 'persona-identity #f)))
+          (cond
+            ((procedure? prompt-fn) (prompt-fn))
+            ((procedure? identity-fn) (identity-fn))
+            (else
+              (error
+                (format #f
+                        "persona ~a: bundle exports neither a persona-prompt nor a persona-identity procedure"
+                        mod-name))))))
 
 (define*
   (resolve-persona config name #:key (default-persona #f) (agent-name #f))

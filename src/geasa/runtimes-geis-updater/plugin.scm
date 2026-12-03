@@ -1,17 +1,25 @@
-(define-module (geasa runtimes-geis-updater plugin)
-               #:use-module (ice-9 format)
-               #:use-module (ice-9 threads)
-               #:use-module (srfi srfi-1)
-               #:use-module (badb geis bundle)
-               #:use-module (geasa foundation-config plugin)
-               #:use-module (geasa runtimes-geis-pkg plugin)
-               #:export (geis-updater-cache-path
-                          geis-updater-read-cache
-                          geis-updater-write-cache!
-                          geis-updater-cache-fresh?
-                          geis-updater-snapshot
-                          geis-updater-check-scope!
-                          start-background-geasa-update-check!))
+(define-module
+  (geasa runtimes-geis-updater plugin) #:use-module
+  (ice-9 format)
+  #:use-module
+  (ice-9 threads)
+  #:use-module
+  (srfi srfi-1)
+  #:use-module
+  (badb geis bundle)
+  #:use-module
+  (geasa foundation-config plugin)
+  #:use-module
+  (geasa foundation-util plugin)
+  #:use-module
+  (geasa runtimes-geis-pkg plugin)
+  #:export
+  (geis-updater-cache-path geis-updater-read-cache
+                           geis-updater-write-cache!
+                           geis-updater-cache-fresh?
+                           geis-updater-snapshot
+                           geis-updater-check-scope!
+                           start-background-geasa-update-check!))
 
 (define %updater-mutex (make-mutex))
 (define %updater-snapshots '())
@@ -30,13 +38,6 @@
          "Return the update cache file path for SCOPE ('user or 'project)."
          (string-append (dirname (geis-pkg-store-dir scope workspace))
                         "/geasa-update-cache.scm"))
-
-(define (mkdir-p dir)
-        (unless (or (string-null? dir) (string=? dir "/") (file-exists? dir))
-          (mkdir-p (dirname dir))
-          (catch #t
-            (lambda () (mkdir dir))
-            (lambda _ #f))))
 
 (define* (geis-updater-read-cache scope #:optional (workspace (getcwd)))
          "Read the update cache alist for SCOPE, or return a fresh empty cache."
@@ -74,6 +75,10 @@
                (number? now)
                (< (- now last-check) (* ttl-hours 3600)))))
 
+;; DEV-DEBT [dedup-blocked]: load-scope-config below is duplicated in
+;; surfaces-geis-updater (owned by another workstream).  Moving the shared
+;; copy into foundation-util requires a foundation-util edit, which is
+;; owned by workstream E — left local here until that lands.
 (define (load-scope-config scope workspace)
         "Load the badb configuration visible to SCOPE rooted at WORKSPACE."
         (if (eq? scope 'project)
