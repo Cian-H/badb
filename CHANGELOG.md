@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.03.11] - 2026-12-03
+## [2026.12.03.12] - 2026-12-03
 
 ### Bug Fixes
 
@@ -77,6 +77,7 @@ All notable changes to `badb` will be documented in this file.
 - *(agents-capabilities)* Single-register investigate tools, semcp spawn, rtk binary cache
 - *(capabilities)* Mcp read deadline/page cap/batch guard, manifest drift
 - *(capabilities-lsp)* Lang->server map, incrementing request ids, deadline-aware reads
+- *(capabilities-scheme-eval)* Eval all expressions until EOF, document denylist limits
 
 ### CI
 
