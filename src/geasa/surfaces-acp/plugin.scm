@@ -268,10 +268,78 @@
           ("bash" . "execute") ("sh" . "execute") ("execute_command" . "execute")
           ("ctx_exec" . "execute") ("ctx_batch_exec" . "execute") ("scheme_eval" . "execute")))
 
-(define (acp-tool-kind name)
-        "Map tool NAME to its ACP tool kind: read, search, edit, execute or other."
-        (let ((entry (and (string? name) (assoc name %acp-tool-kinds))))
-          (if entry (cdr entry) "other")))
+(define*
+  (acp-tool-kind name #:optional (meta #f))
+  "Map tool NAME to its ACP tool kind: read, search, edit, execute or other.
+META is the tool's registry entry metadata; a (tool-kind . \"kind\") entry
+there wins over the legacy %acp-tool-kinds name table.  Tools registered
+without metadata fall back to the legacy table and default to \"other\"."
+  (let
+      ((kind (and (list? meta) (assoc-ref meta 'tool-kind))))
+    (if
+        (and (string? kind) (not (string-null? kind)))
+      kind
+      (let
+          ((entry (and (string? name) (assoc name %acp-tool-kinds))))
+        (if entry
+          (cdr entry)
+          "other")))))
+
+;; DEV-DEBT [surfaces-tui-registration-metadata]: built-in tools are still scoped via the legacy name lists below because register-builtin-tui-tools! (surfaces-tui/tools.scm, owned by another workstream) registers them without workspace-scope/tool-kind metadata; see acp-entry-workspace-scope.
+
+(define %acp-legacy-path-tool-names
+        '("read_file" "fs-read-file"
+          "write_file"
+          "fs-write-file"
+          "edit_file"
+          "fs-edit-file"
+          "edit_lines"
+          "fs-edit-lines"
+          "file_search"
+          "symbols_overview"
+          "find_symbol"
+          "read_symbol"
+          "replace_symbol_body"))
+
+(define %acp-legacy-shell-tool-names
+        '("bash" "sh" "execute_command" "ctx_exec"))
+
+(define (acp-normalize-workspace-scope value)
+        "Normalize a workspace-scope metadata VALUE to 'path, 'shell or #f."
+        (cond
+          ((memq value '(path shell)) value)
+          ((equal? value "path") 'path)
+          ((equal? value "shell") 'shell)
+          (else #f)))
+
+(define (acp-entry-tool-name entry)
+        "Return a registry-list ENTRY's tool id as a string, or #f."
+        (let ((raw-id (assoc-ref entry 'id)))
+          (cond
+            ((symbol? raw-id) (symbol->string raw-id))
+            ((string? raw-id) raw-id)
+            (else #f))))
+
+(define (acp-entry-workspace-scope entry)
+        "Return a registry-list ENTRY's workspace scope: 'path, 'shell, or #f when unscoped.
+A (workspace-scope . path|shell) metadata entry wins.  Entries registered
+without metadata fall back to the legacy name lists below (backward
+compatibility: identical behavior to the pre-metadata name-list scoping),
+and a tool found in neither stays unscoped with kind \"other\".
+DEV-DEBT [surfaces-tui-registration-metadata]: once register-builtin-tui-tools!
+in src/geasa/surfaces-tui/tools.scm (owned by another workstream) attaches
+#:metadata '((workspace-scope . path) (tool-kind . \"read\")) at registration
+time, the legacy lists can be dropped and scoping becomes metadata-only."
+        (let*
+            ((name (acp-entry-tool-name entry))
+             (meta (assoc-ref entry 'metadata))
+             (scope
+               (and (list? meta)
+                    (acp-normalize-workspace-scope (assoc-ref meta 'workspace-scope)))))
+          (or scope
+              (and name (member name %acp-legacy-path-tool-names) 'path)
+              (and name (member name %acp-legacy-shell-tool-names) 'shell)
+              #f)))
 
 (define (acp-tool-call-id tool-call)
         "Return the ACP tool call id for TOOL-CALL, deriving one when it has none."
@@ -280,17 +348,20 @@
             id
             (format #f "call_~a" (or (prop-ref tool-call 'name) "tool")))))
 
-(define (acp-tool-call-notification session-id tool-call)
-        "Build the tool_call session update announcing TOOL-CALL."
-        (let* ((name (or (prop-ref tool-call 'name) ""))
-               (args (or (prop-ref tool-call 'arguments) '())))
-          (acp-session-update session-id
-                              `((sessionUpdate . "tool_call")
-                                (toolCallId . ,(acp-tool-call-id tool-call))
-                                (title . ,name)
-                                (kind . ,(acp-tool-kind name))
-                                (status . "in_progress")
-                                (rawInput . ,args)))))
+(define*
+  (acp-tool-call-notification session-id tool-call #:key (meta #f))
+  "Build the tool_call session update announcing TOOL-CALL.
+META is the tool's registry entry metadata and drives the reported kind."
+  (let*
+      ((name (or (prop-ref tool-call 'name) ""))
+       (args (or (prop-ref tool-call 'arguments) '())))
+    (acp-session-update session-id
+                        `((sessionUpdate . "tool_call")
+                          (toolCallId . ,(acp-tool-call-id tool-call))
+                          (title . ,name)
+                          (kind . ,(acp-tool-kind name meta))
+                          (status . "in_progress")
+                          (rawInput . ,args)))))
 
 (define (acp-result-text result)
         "Render tool RESULT as text for the protocol."
@@ -484,31 +555,23 @@ or 'ask, and NOTIFIER receives every session/update notification."
 
 (define
   (acp-scope-registry-to-workspace! reg root)
-  "Scope relative-path filesystem and shell tools in REG to workspace ROOT."
+  "Scope relative-path filesystem and shell tools in REG to workspace ROOT.
+Scoping is driven by registration metadata: an entry whose metadata carries
+(workspace-scope . path) is path-wrapped and (workspace-scope . shell) is
+shell-wrapped.  Entries registered without metadata fall back to the legacy
+name lists, and any other tool stays unscoped."
   (let
       ((clean-root
          (if (file-exists? root)
            (canonicalize-path root)
            root)))
     (for-each
-      (lambda (name)
-        (%acp-wrap-path-tool reg name clean-root))
-      '("read_file" "fs-read-file"
-        "write_file"
-        "fs-write-file"
-        "edit_file"
-        "fs-edit-file"
-        "edit_lines"
-        "fs-edit-lines"
-        "file_search"
-        "symbols_overview"
-        "find_symbol"
-        "read_symbol"
-        "replace_symbol_body"))
-    (for-each
-      (lambda (name)
-        (%acp-wrap-shell-tool reg name clean-root))
-      '("bash" "sh" "execute_command" "ctx_exec"))
+      (lambda (entry)
+        (let ((scope (acp-entry-workspace-scope entry)))
+          (cond
+            ((eq? scope 'path) (%acp-wrap-path-tool reg (assoc-ref entry 'id) clean-root))
+            ((eq? scope 'shell) (%acp-wrap-shell-tool reg (assoc-ref entry 'id) clean-root)))))
+      (registry-list reg))
     reg))
 
 (define
@@ -643,9 +706,16 @@ or 'ask, and NOTIFIER receives every session/update notification."
       (else #t))
     #t))
 
-(define (acp-on-tool-call server session-id tool-call)
-        "Announce TOOL-CALL to the client."
-        (acp-notify! server (acp-tool-call-notification session-id tool-call)))
+(define
+  (acp-on-tool-call server session-id tool-call)
+  "Announce TOOL-CALL to the client, reporting the kind from registry metadata."
+  (let*
+      ((session (acp-session-find server session-id))
+       (name (or (prop-ref tool-call 'name) ""))
+       (meta
+         (and session (string? name) (registry-metadata (acp-session-reg session) name))))
+    (acp-notify! server
+                 (acp-tool-call-notification session-id tool-call #:meta meta))))
 
 (define (acp-on-tool-result server session-id tool-call result err?)
         "Report the RESULT of TOOL-CALL to the client."
@@ -715,12 +785,16 @@ The request id is a string so it can never collide with a client request id."
 A missing or unanswered request denies the call: the gate fails closed."
   (let*
       ((name (or (prop-ref tool-call 'name) ""))
+       (meta
+         (let
+             ((session (acp-session-find server session-id)))
+           (and session (string? name) (registry-metadata (acp-session-reg session) name))))
        (params
          `((sessionId . ,session-id)
            (toolCall .
                      ((toolCallId . ,(acp-tool-call-id tool-call))
                       (title . ,name)
-                      (kind . ,(acp-tool-kind name))
+                      (kind . ,(acp-tool-kind name meta))
                       (rawInput . ,(or (prop-ref tool-call 'arguments) '()))))
            (options .
                     #(((optionId . "allow") (name . "Allow") (kind . "allow_once"))
