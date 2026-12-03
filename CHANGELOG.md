@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.03.16] - 2026-12-03
+## [2026.12.03.17] - 2026-12-03
 
 ### Bug Fixes
 
@@ -81,6 +81,7 @@ All notable changes to `badb` will be documented in this file.
 - *(capabilities-context-index)* Dedup error-line tagging, drop unused offload-dir
 - *(agents)* Share agentic-tool-remote and normalize-string-list via agents-tool
 - *(agents-subagent)* Honor target-branch guard, delegate git tools, dedup git plumbing
+- *(agents-verified-lookup)* Unreadable files verify as UNVERIFIED, never crash
 
 ### CI
 
