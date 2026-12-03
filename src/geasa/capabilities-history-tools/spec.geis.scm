@@ -102,7 +102,7 @@ Topics: hello"
 ;;; 3. summarize-history-file against a temp JSONL file
 ;;;
 (define %temp-jsonl-path
-        (string-append "/tmp/badb-test-history-tools-" (number->string (getpid)) ".jsonl"))
+        (string-append (mkdtemp "/tmp/badb-test-history-tools-XXXXXX") "/history.jsonl"))
 
 (define (write-temp-jsonl! lines)
         (call-with-output-file %temp-jsonl-path

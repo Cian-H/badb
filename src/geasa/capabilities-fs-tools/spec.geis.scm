@@ -11,18 +11,10 @@
 
 (spec-begin "capabilities-fs-tools")
 
-(define %test-dir "/tmp/badb-test-fs-tools")
-
-(define (setup-test-dir!)
-        (when (file-exists? %test-dir)
-          (system (format #f "rm -rf ~a" %test-dir)))
-        (mkdir %test-dir))
+(define %test-dir (mkdtemp "/tmp/badb-test-fs-tools-XXXXXX"))
 
 (define (teardown-test-dir!)
-        (when (file-exists? %test-dir)
-          (system (format #f "rm -rf ~a" %test-dir))))
-
-(setup-test-dir!)
+        (when (file-exists? %test-dir) (system* "rm" "-rf" %test-dir)))
 
 (test-group "fs-read-file"
             (let ((sample (string-append %test-dir "/sample.txt")))
@@ -314,9 +306,8 @@
 (teardown-test-dir!)
 
 (test-group "fs-read-file compiler line numbers"
-            (let ((d "/tmp/badb-test-fs-lines"))
-              (when (file-exists? d) (system (format #f "rm -rf ~a" d)))
-              (mkdir d)
+            (let
+                ((d (mkdtemp "/tmp/badb-test-fs-lines-XXXXXX")))
               (let ((nums (string-append d "/numbers.txt")))
                 (call-with-output-file nums
                                        (lambda (p)
@@ -338,13 +329,11 @@
                                "before start_line"))
                 (let ((out2 (fs-read-file nums "3" "4")))
                   (test-assert "string offset/limit still accepted"
-                               (string-contains out2 "showing lines 3..6")))
-                (system (format #f "rm -rf ~a" d)))))
+                               (string-contains out2 "showing lines 3..6"))))))
 
 (test-group "fs-file-search"
-            (let ((d "/tmp/badb-test-fs-search"))
-              (when (file-exists? d) (system (format #f "rm -rf ~a" d)))
-              (mkdir d)
+            (let
+                ((d (mkdtemp "/tmp/badb-test-fs-search-XXXXXX")))
               (let
                   ((a (string-append d "/searchable.scm")) (b (string-append d "/notes.md")))
                 (call-with-output-file a
@@ -387,8 +376,7 @@
                                (fs-file-search "x" #:path "/no/such/dir-here")
                                "does not exist"))
                 (test-assert "invalid regexp errors cleanly"
-                             (string-contains (fs-file-search "[oops") "invalid regular expression"))
-                (system (format #f "rm -rf ~a" d)))))
+                             (string-contains (fs-file-search "[oops") "invalid regular expression")))))
 
 (test-group "fs-tools registration schemas"
             (let ((reg (make-registry)))
