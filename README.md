@@ -40,6 +40,7 @@ That is how this harness works: the harness morphs into whatever shape you requi
 - [Model & MCP Configuration](#model--mcp-configuration)
   - [Model Providers & Endpoints](#model-providers--endpoints)
   - [MCP Server Integration](#mcp-server-integration)
+- [Optional System-1 Geis Gate](#optional-system-1-geis-gate)
 - [Testing & Quality Verification](#testing--quality-verification)
 - [Project Layout](#project-layout)
 - [License](#license)
@@ -169,7 +170,11 @@ Running `./scripts/badb init` or `onboard` establishes project-scoped harness st
 
 ```sh
 # Launch the interactive TUI
-./scripts/badb [tui]
+./scripts/badb [tui] [--clean]
+#   --clean    start with stock defaults (no user/project config or geasa)
+#   --serve <stdio|unix://PATH|tcp://HOST:PORT>   serve the TUI for remote clients
+#   --attach <stdio|unix://PATH|tcp://HOST:PORT>  attach to a served TUI session
+#   --ssh <host>               attach to a served TUI over SSH
 
 # Initialize project geasa, workflows & memories in current workspace
 ./scripts/badb init
@@ -205,7 +210,7 @@ Running `./scripts/badb init` or `onboard` establishes project-scoped harness st
 
 ### `badb geis` Subcommands
 
-The `geis` CLI manages contract specifications, verification, packaging, and distillation:
+The `geis` CLI manages contract specifications, verification, packaging, and distillation. Package-management subcommands (`add`, `remove`, `update`, `sync`, `pin`, `unpin`, `repin`, `rollback`, `enable`, `disable`) accept a `--user` or `--project` scope flag (default: `--user`):
 
 | Subcommand | Description |
 | :--- | :--- |
@@ -221,6 +226,13 @@ The `geis` CLI manages contract specifications, verification, packaging, and dis
 | `badb geis replay <fid>` | Replay a synthesized bundle's recorded workflow and verify hash matches. |
 | `badb geis distill [--analyze-only]` | Distill recent agent execution trajectories into a reusable Geis bundle. |
 | `badb geis onboard [--workspace <dir>]` | Inspect workspace toolchains and synthesize baseline geasa. |
+| `badb geis add <url>#<subpath>[@<ref>]` | Fetch and lock a bundle from a remote git repository into a scope. |
+| `badb geis remove <fid>` | Remove an installed bundle from a scope. |
+| `badb geis update [fid]... [--force]` | Refresh installed bundles from their git sources (skips pinned or locally modified bundles unless forced). |
+| `badb geis sync` | Reconcile a scope with the geasa declared in the config (install missing, prune undeclared). |
+| `badb geis pin <fid>` / `unpin <fid>` | Pin or unpin a bundle's version so `update` skips it. |
+| `badb geis rollback <fid>` | Roll a bundle back to its previously installed version. |
+| `badb geis enable <fid>` / `disable <fid>` | Toggle whether a bundle is active in a scope. |
 
 ### `badb ctx` Subcommands
 
@@ -241,13 +253,14 @@ The terminal interface provides an interactive coding and steering environment f
 
 ### Modes & Navigation
 
-- **Input Prompt:** Type regular messages to talk to the agent. Use `@` to reference workspace files, `Ctrl + R` to search input history, and `Ctrl + X` to compose in `$EDITOR`.
+- **Input Prompt:** Type regular messages to talk to the agent. Use `@` to reference workspace files, `Tab` / `Shift + Tab` to complete slash commands and `@` mentions, `Ctrl + R` to fuzzy-search input history, `Ctrl + X` to compose in `$EDITOR`, `Shift + Enter` to insert a newline, and `Ctrl + Z` to undo input edits.
+- **Command Palette:** Press `Ctrl + K` (or `/keys`) to open the chord-free command palette with fuzzy search and the active keybinding table.
 - **Shell Commands:** Prefix input with `!` (or use `/sh <cmd>`) to execute local shell commands directly.
 - **Scheme Evaluation:** Prefix with `,` or enter an s-expression `(...)` (or use `/eval <expr>`) to evaluate Guile Scheme in the running harness.
-- **Message Selection:** Use `Ctrl + Up` and `Ctrl + Down` to navigate message history blocks.
-- **Fold/Unfold:** Press `Ctrl + E` to collapse or expand the selected message block (or the latest collapsed message when none is selected).
+- **Message Selection:** Use `Ctrl + Up` and `Ctrl + Down` to navigate message history blocks; `PageUp` / `PageDown` scroll the transcript; `Ctrl + F` (or `/find <query>`) searches it.
+- **Fold/Unfold:** Press `Ctrl + O` to collapse or expand the selected message card (`Ctrl + E` also toggles collapse while a card is selected; `/fold` toggles all tool and thinking cards).
 - **Interactive Steering:** While an agent loop is running, type text and press `Enter` to queue steering instructions (or use `/steer [--urgent|!] <text>`).
-- **Interrupt:** Press `Ctrl + I` (or `/interrupt`) to pause the agent at the next iteration boundary, or `/stop` to force-stop the active run.
+- **Interrupt:** While a run is active, `Esc` interrupts the agent at its next boundary and `Ctrl + C` force-stops the run and its subprocesses (equivalently `/interrupt` and `/stop`). In `chat` mode, `Ctrl + C` exits the TUI.
 - **Menus:** Typing `/` opens categorized, nested command menus (`Up`/`Down` to navigate, `Enter` to select, `Esc`/`Left` to go back or close), as do `/model`, `/endpoint`, and `/config`.
 
 ### Slash Commands
@@ -280,15 +293,29 @@ The TUI provides built-in commands for managing the session, models, tools, and 
 - `/replay <ID>` — Restore a saved conversation and workspace checkpoint.
 - `/compact` — Compact conversation history to reduce context window usage.
 - `/resume` — Resume a saved chat session from disk.
-- `/dump [PATH]` — Export current conversation transcript to a text file.
+- `/export [PATH]` — Export the current conversation as pretty Markdown.
+- `/rename [NAME]` — Rename the current chat (also updates the saved session title).
 - `/clear` — Clear the conversation buffer.
 
 #### Workspace & Execution
 - `/todo [add|toggle|remove|clear]` — Manage the interactive session task list.
-- `/diff [ARGS]` — View formatted unstaged `git diff` output in the transcript.
+- `/diff [ARGS]` — View formatted unstaged `git diff` output in the transcript (opens the diff-review modal when no args are given).
 - `/steer [--urgent|!] <TEXT>` — Queue steering text for the running or next agent loop.
 - `/interrupt` / `/stop` — Halt the agent at its next boundary or force-stop the active run.
 - `/subagents` — List active subagents for the current run.
+- `/debug [SUB]` — Debug helpers: `dump-chat`, `dump-trajectory`, `dump-state`, and Guile hooks.
+
+#### UI & Navigation
+- `/keys` — Open the command palette with fuzzy search and the active keybindings (`Ctrl + K`).
+- `/sessions` — Browse and resume saved chat sessions.
+- `/agents` — Open the live subagent mission-control monitor.
+- `/drawer [next]` — Toggle the right-hand side drawer (or cycle its panels).
+- `/notifications` — Open the notification history modal.
+- `/find <QUERY>` — Search the transcript (`Ctrl + F`).
+- `/copy [code]` — Copy the selected or last reply to the clipboard.
+- `/fold` — Fold or unfold all tool and thinking cards.
+- `/help` — Show the categorized help manual and shortcuts.
+- `/quit` — Exit the harness (`Ctrl + C` or `Ctrl + D` in chat mode).
 
 #### Context & Knowledge
 - `/rules` — View discovered project rules, conventions, and filetree structure.
@@ -304,7 +331,10 @@ The TUI provides built-in commands for managing the session, models, tools, and 
 - `/geis add <feature description>` — Trigger the agentic synthesis loop to create and verify a new feature bundle.
 - `/geis model [name]` — Inspect or set default LLM model for geis contract synthesis.
 - `/geis list` — Display status of all discovered and locked geasa bundles.
-- `/geis verify <fid>` — Run verification for a bundle.
+- `/geis status [fid]` — Check status and hash of locked contract(s).
+- `/geis verify <fid>` — Run verification for a bundle (replays the locked copy in `.badb/`).
+- `/geis synthesize <fid>` — Run the Sema plugin synthesis workflow for a locked feature.
+- `/geis bindings` — Show shifting geis bindings and the journal plot.
 - `/geis bootstrap` — Initialize project geasa structure.
 - `/geis distill` — Analyze recent tool usage patterns and distill into a new geis bundle.
 
@@ -478,14 +508,14 @@ badb/
 │   │   ├── surfaces/cli.scm      # CLI rendering, formatting & ANSI colors
 │   │   └── main.scm              # Command-line entrypoint & option dispatch
 │   └── geasa/                    # Modular capability bundles (the geasa):
-│       ├── agents-*              # coordination, lifecycle, subagent
-│       ├── capabilities-*        # bubblewrap, code-nav, context-index, fs-tools, git, history-tools, lsp, macro, mcp, mcp-server, rtk, scheme-eval, skills, structural-editing, treesitter
+│       ├── agents-*              # code-review, coordination, extract-chunks, lifecycle, subagent, tool, verified-lookup, verify-tests
+│       ├── capabilities-*        # bubblewrap, code-nav, context-index, fs-tools, git, history-tools, lsp, macro, mcp, mcp-server, rtk, scheme-eval, skills, structural-editing, treesitter, tui-git
 │       ├── foundation-*          # config, log, srfi-253, util
-│       ├── persona-*             # badb, base, synthesizer
-│       ├── policies-*            # guardrail, systemone-gate
+│       ├── persona-*             # badb, base, extractor, fact-checker, investigator, reviewer, synthesizer, test-runner
+│       ├── policies-*            # guardrail, systemone-gate, tui-handoff
 │       ├── providers-*           # model, systemone
-│       ├── runtimes-*            # context, freshness, geis-loader, geis-pkg, geis-updater, loop-guard, prompt, react, react-stream, retry, rollback, synthesis, verify, workflows
-│       └── surfaces-*            # acp, agent-monitor, command-palette, config-modal, context-inspector, diff-review, drawer, geis-manager, geis-updater, knowledge-browser, mcp-manager, notify, overlay, session-browser, spec-tools, theme, tui, widgets
+│       ├── runtimes-*            # context, editor, freshness, geis-loader, geis-pkg, geis-updater, loop-guard, prompt, react, react-stream, retry, rollback, synthesis, verify, workflows
+│       └── surfaces-*            # acp, agent-monitor, command-palette, config-modal, context-inspector, crud, debug, diff-review, drawer, geis-manager, geis-updater, knowledge-browser, mcp-manager, notify, overlay, session-browser, spec-tools, theme, tui, tui-handoff, widgets
 ├── workflows/                    # Declarative Sema workflows
 └── test/                         # Test fixtures, adversarial suites, specs & e2e tests
 ```

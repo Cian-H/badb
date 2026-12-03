@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.03.16] - 2026-12-03
+## [2026.12.03.17] - 2026-12-03
 
 ### Bug Fixes
 
@@ -199,6 +199,7 @@ All notable changes to `badb` will be documented in this file.
 - *(runtimes-geis-pkg)* Remove unused prin1-to-string helper
 - Hook-generated version/changelog bump
 - Bump version/changelog after review-2026-12 merges
+- *(scripts)* Fix screenshot-tui readiness check and refresh TUI screenshot
 
 ### Performance
 
