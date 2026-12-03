@@ -66,23 +66,31 @@
             (string-append workspace "/" path))
           (else #f)))
 
-(define* (verify-citation path quote #:key (workspace (getcwd)))
-         "Verify QUOTE verbatim against PATH on disk.
+(define*
+  (verify-citation path quote #:key (workspace (getcwd)))
+  "Verify QUOTE verbatim against PATH on disk.
 Returns ((path . path) (quote . quote) (verified? . bool) (line . int-or-#f))."
-         (let ((resolved (resolve-citation-path path workspace)))
-           (if (not resolved)
-             `((path . ,path) (quote . ,quote) (verified? . #f) (line . #f))
-             (let* ((content (call-with-input-file resolved
-                                                   (lambda (p)
-                                                     (set-port-encoding! p "UTF-8")
-                                                     (get-string-all p))))
-                    (idx (string-contains content quote)))
-               (if idx
-                 `((path . ,path)
-                   (quote . ,quote)
-                   (verified? . #t)
-                   (line . ,(line-number-at-offset content idx)))
-                 `((path . ,path) (quote . ,quote) (verified? . #f) (line . #f)))))))
+  (let
+      ((resolved (resolve-citation-path path workspace)))
+    (catch #t
+      (lambda ()
+        (if (not resolved)
+          `((path . ,path) (quote . ,quote) (verified? . #f) (line . #f))
+          (let*
+              ((content
+                 (call-with-input-file resolved
+                                       (lambda (p)
+                                         (set-port-encoding! p "UTF-8")
+                                         (get-string-all p))))
+               (idx (string-contains content quote)))
+            (if idx
+              `((path . ,path) (quote . ,quote)
+                (verified? . #t)
+                (line . ,(line-number-at-offset content idx)))
+              `((path . ,path) (quote . ,quote) (verified? . #f) (line . #f))))))
+      (lambda _
+        ;; unreadable/decoding-failing file: report UNVERIFIED, never crash
+        `((path . ,path) (quote . ,quote) (verified? . #f) (line . #f))))))
 
 (define (format-citation-status res)
         (if (assoc-ref res 'verified?)
