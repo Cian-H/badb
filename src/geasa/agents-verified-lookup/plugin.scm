@@ -124,47 +124,57 @@ and append a deterministic Verification Summary."
             (format #f "Answer this factual question focusing on [~a] with verbatim 'CITE: <file_path> | <verbatim_quote>' lines:\n\n~a"
                     (string-join paths ", ") query))))
 
-(define* (make-verified-lookup-tool #:key
-                                    (parent-reg #f)
-                                    (default-allowed-tools %default-verified-lookup-tools)
-                                    (journal-dir ".badb/journal/subagents")
-                                    (workspace (getcwd)))
-         "Construct the 'verified_lookup' <agentic-tool> bound to persona-fact-checker."
-         (make-agentic-tool
-           #:name "verified_lookup"
-           #:persona-name "verified_lookup"
-           #:default-persona-id "persona-fact-checker"
-           #:schema %verified-lookup-tool-schema
-           #:runner
-           (lambda (persona client args)
-             (with-tool-args args
-                             ((query query "")
-                              (paths-raw paths #f)
-                              (tools-raw allowed_tools #f)
-                              (max-iter max_iterations #f))
-                             (if (or (not (string? query)) (string-null? (string-trim-both query)))
-                               "Error: verified_lookup requires a non-empty 'query' string."
-                               (let* ((ext? (agentic-tool-external? persona))
-                                      (cmd-str (and ext? (assoc-ref persona 'command)))
-                                      (argv (and (string? cmd-str) (string-tokenize cmd-str)))
-                                      (remote (and ext? (pair? argv) `((transport . spawn) (command . ,argv))))
-                                      (tools (if ext?
-                                               '()
-                                               (cond
-                                                 ((vector? tools-raw) (vector->list tools-raw))
-                                                 ((list? tools-raw) tools-raw)
-                                                 (else default-allowed-tools))))
-                                      (prompt (build-verified-lookup-prompt query paths-raw))
-                                      (raw (run-subagent prompt
-                                                         #:client client
-                                                         #:parent-reg parent-reg
-                                                         #:allowed-tools tools
-                                                         #:max-iterations max-iter
-                                                         #:system-prompt (and persona (assoc-ref persona 'persona-text))
-                                                         #:journal-dir journal-dir
-                                                         #:workspace workspace
-                                                         #:remote remote)))
-                                 (verify-citations-in-response raw #:workspace workspace)))))))
+(define*
+  (make-verified-lookup-tool #:key
+                             (parent-reg #f)
+                             (default-allowed-tools %default-verified-lookup-tools)
+                             (journal-dir ".badb/journal/subagents")
+                             (workspace (getcwd)))
+  "Construct the 'verified_lookup' <agentic-tool> bound to persona-fact-checker."
+  (make-agentic-tool #:name
+                     "verified_lookup"
+                     #:persona-name
+                     "verified_lookup"
+                     #:default-persona-id
+                     "persona-fact-checker"
+                     #:schema
+                     %verified-lookup-tool-schema
+                     #:runner
+                     (lambda (persona client args)
+                       (with-tool-args args
+                                       ((query query "") (paths-raw paths #f)
+                                        (tools-raw allowed_tools #f)
+                                        (max-iter max_iterations #f))
+                                       (if
+                                           (or (not (string? query)) (string-null? (string-trim-both query)))
+                                         "Error: verified_lookup requires a non-empty 'query' string."
+                                         (let*
+                                             ((ext? (agentic-tool-external? persona))
+                                              (remote (agentic-tool-remote persona))
+                                              (tools
+                                                (if ext?
+                                                  '()
+                                                  (normalize-string-list tools-raw default-allowed-tools)))
+                                              (prompt (build-verified-lookup-prompt query paths-raw))
+                                              (raw
+                                                (run-subagent prompt
+                                                              #:client
+                                                              client
+                                                              #:parent-reg
+                                                              parent-reg
+                                                              #:allowed-tools
+                                                              tools
+                                                              #:max-iterations
+                                                              max-iter
+                                                              #:system-prompt
+                                                              (and persona (assoc-ref persona 'persona-text))
+                                                              #:journal-dir
+                                                              journal-dir
+                                                              #:workspace
+                                                              workspace
+                                                              #:remote
+                                                              remote)))
+                                           (verify-citations-in-response raw #:workspace workspace)))))))
 
 (define* (register-verified-lookup-tool! reg
                                          #:key

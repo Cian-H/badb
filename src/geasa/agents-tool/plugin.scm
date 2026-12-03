@@ -217,16 +217,11 @@ client before calling TOOL's runner."
                                         (max-iter max_iterations #f))
                                        (let*
                                            ((ext? (agentic-tool-external? persona))
-                                            (cmd-str (and ext? (assoc-ref persona 'command)))
-                                            (argv (and (string? cmd-str) (string-tokenize cmd-str)))
-                                            (remote (and ext? (pair? argv) `((transport . spawn) (command . ,argv))))
+                                            (remote (agentic-tool-remote persona))
                                             (tools
                                               (if ext?
                                                 '()
-                                                (cond
-                                                  ((vector? tools-raw) (vector->list tools-raw))
-                                                  ((list? tools-raw) tools-raw)
-                                                  (else default-allowed-tools)))))
+                                                (normalize-string-list tools-raw default-allowed-tools))))
                                          (run-subagent prompt
                                                        #:client
                                                        client
@@ -279,19 +274,12 @@ client before calling TOOL's runner."
                                        ((queries-raw queries '()) (max-iter max_iterations #f))
                                        (let*
                                            ((ext? (agentic-tool-external? persona))
-                                            (cmd-str (and ext? (assoc-ref persona 'command)))
-                                            (argv (and (string? cmd-str) (string-tokenize cmd-str)))
-                                            (remote (and ext? (pair? argv) `((transport . spawn) (command . ,argv))))
+                                            (remote (agentic-tool-remote persona))
                                             (tools
                                               (if ext?
                                                 '()
                                                 default-allowed-tools))
-                                            (queries
-                                              (cond
-                                                ((vector? queries-raw) (vector->list queries-raw))
-                                                ((list? queries-raw) queries-raw)
-                                                ((string? queries-raw) (list queries-raw))
-                                                (else '()))))
+                                            (queries (normalize-string-list queries-raw)))
                                          (run-subagents-parallel queries
                                                                  #:client
                                                                  client
