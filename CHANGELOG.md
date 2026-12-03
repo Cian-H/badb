@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.03.19] - 2026-12-03
+## [2026.12.03.20] - 2026-12-03
 
 ### Bug Fixes
 
@@ -197,6 +197,10 @@ All notable changes to `badb` will be documented in this file.
 - *(e2e)* Convert TUI scenarios to grouped Guile SRFI-64 suite
 - *(e2e)* Make 11-mouse theme-picker step independent of current theme
 - *(capabilities-specs)* Replace fixed /tmp dirs with mkdtemp
+
+### Style
+
+- *(agents-capabilities)* Resolve lint findings introduced by the fixes
 
 ## [0.144.9] - 2026-11-16
 

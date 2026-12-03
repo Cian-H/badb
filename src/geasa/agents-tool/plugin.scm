@@ -37,6 +37,8 @@
                                agentic-tool-resolve-persona
                                agentic-tool-geasa
                                agentic-tool-external?
+                               agentic-tool-remote
+                               normalize-string-list
                                agentic-tool-client
                                register-agentic-tool!
                                make-subagent-tool
@@ -144,6 +146,31 @@ command, external? is #t and geasa is forced to '() (geis disabled)."
 (define (agentic-tool-external? resolved)
         "Return #t when RESOLVED binds to a non-badb external agent command."
         (and resolved (eq? (assoc-ref resolved 'external?) #t)))
+
+(define (agentic-tool-remote persona)
+        "Return the spawn-transport remote spec ((transport . spawn) (command . ARGV))
+for PERSONA when it binds an external non-badb agent with a command, else #f."
+        (let*
+            ((ext? (agentic-tool-external? persona))
+             (cmd-str (and ext? (assoc-ref persona 'command)))
+             (argv (and (string? cmd-str) (string-tokenize cmd-str))))
+          (and ext? (pair? argv) `((transport . spawn) (command . ,argv)))))
+
+(define*
+  (normalize-string-list raw #:optional (fallback '()))
+  "Coerce RAW (vector, list, single string, or other) to a list of
+non-empty strings; return FALLBACK when RAW is absent or not coercible."
+  (let
+      ((items
+         (cond
+           ((vector? raw) (vector->list raw))
+           ((list? raw) raw)
+           ((string? raw) (list raw))
+           (else fallback))))
+    (filter
+      (lambda (s)
+        (and (string? s) (not (string-null? (string-trim-both s)))))
+      items)))
 
 (define* (agentic-tool-client resolved-persona #:key (fallback-client #f))
          "Return a <model-client> for RESOLVED-PERSONA.  When RESOLVED-PERSONA
