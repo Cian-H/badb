@@ -13,6 +13,8 @@
   #:use-module
   (badb kernel digest)
   #:use-module
+  (badb kernel geis-gate)
+  #:use-module
   (geasa capabilities-bubblewrap plugin)
   #:use-module
   (geasa foundation-util plugin)
@@ -232,32 +234,72 @@
                                          sub (cons key data)))
                    #f)))))
 
-(define* (discover-and-mount-project-geasa! reg
-                                            #:key
-                                            (workspace (getcwd))
-                                            (extra-search-paths '())
-                                            (capability-provider #f)
-                                            (sandbox-runner %run-bubblewrap-tool)
-                                            (logger #f))
-         "Discover and mount project bundles without evaluating plugin code in the host."
-         (let ((roots (filter file-exists?
-                              (append (list (string-append workspace "/.badb/geasa")
-                                            (string-append workspace "/.badb/workflows"))
-                                      extra-search-paths)))
-               (mounted '()))
-           (for-each
-             (lambda (root)
-               (for-each
-                 (lambda (sub)
-                   (let* ((bundle-dir (string-append root "/" sub))
-                          (fid (and (file-is-directory? bundle-dir)
-                                    (%mount-project-bundle! reg bundle-dir sub
-                                                            capability-provider
-                                                            sandbox-runner logger))))
-                     (when fid (set! mounted (cons fid mounted)))))
-                 (scandir-valid-entries root)))
-             roots)
-           (reverse mounted)))
+(define (%absolute-path path)
+        "PATH made absolute against the current working directory."
+        (if (absolute-file-name? path)
+          path
+          (string-append (getcwd) "/" path)))
+
+(define (%gate-lock-store-root)
+        "Absolute path of the spec gate's read-only locked-bundle store
+(<gate-root>/geasa; the gate root comes from BADB_GEIS_GATE_ROOT /
+BADB_SPEC_GATE_ROOT and defaults to .badb)."
+        (string-trim-right
+          (%absolute-path
+            (string-append (string-trim-right (geis-gate-root) #\/) "/geasa"))
+          #\/))
+
+(define (%in-gate-lock-store? path)
+        "Return #t when PATH is the gate's locked-bundle store or inside it.
+Locked gate copies are read-only snapshots, not project bundles: mounting
+them would double-register spec.* tools."
+        (let
+            ((p (string-trim-right (%absolute-path path) #\/))
+             (store (%gate-lock-store-root)))
+          (or (string=? p store) (string-prefix? (string-append store "/") p))))
+
+(define*
+  (discover-and-mount-project-geasa! reg
+                                     #:key
+                                     (workspace (getcwd))
+                                     (extra-search-paths '())
+                                     (capability-provider #f)
+                                     (sandbox-runner %run-bubblewrap-tool)
+                                     (logger #f))
+  "Discover and mount project bundles without evaluating plugin code in the host.
+Scan roots that are (or live inside) the spec gate's read-only lock store
+(<gate-root>/geasa — .badb/geasa in this repo) are skipped: locked gate
+copies are not project bundles and mounting them would double-register
+spec.* tools."
+  (let
+      ((roots
+         (filter
+           (lambda (root)
+             (and (file-exists? root) (not (%in-gate-lock-store? root))))
+           (append
+             (list (string-append workspace "/.badb/geasa")
+                   (string-append workspace "/.badb/workflows"))
+             extra-search-paths)))
+       (mounted '()))
+    (for-each
+      (lambda (root)
+        (for-each
+          (lambda (sub)
+            (let*
+                ((bundle-dir (string-append root "/" sub))
+                 (fid
+                   (and (file-is-directory? bundle-dir)
+                        (not (%in-gate-lock-store? bundle-dir))
+                        (%mount-project-bundle! reg
+                                                bundle-dir
+                                                sub
+                                                capability-provider
+                                                sandbox-runner
+                                                logger))))
+              (when fid (set! mounted (cons fid mounted)))))
+          (scandir-valid-entries root)))
+      roots)
+    (reverse mounted)))
 
 (define mount-all-project-geasa! discover-and-mount-project-geasa!)
 
@@ -278,19 +320,21 @@
 Returns a list of alists: ((fid . \"...\") (category . \"...\") (description . \"...\") (tools . (\"...\")))."
   (let*
       ((candidate-roots
-         (filter file-exists?
-                 (append
-                   (list (string-append workspace "/.badb/geasa")
-                         (string-append workspace "/.badb/workflows")
-                         (string-append workspace "/geis")
-                         (string-append workspace "/src/geasa")
-                         "src/geasa"
-                         (user-geis-store-dir))
-                   (map
-                     (lambda (lp)
-                       (string-append lp "/geasa"))
-                     %load-path)
-                   extra-search-paths)))
+         (filter
+           (lambda (root)
+             (and (file-exists? root) (not (%in-gate-lock-store? root))))
+           (append
+             (list (string-append workspace "/.badb/geasa")
+                   (string-append workspace "/.badb/workflows")
+                   (string-append workspace "/geis")
+                   (string-append workspace "/src/geasa")
+                   "src/geasa"
+                   (user-geis-store-dir))
+             (map
+               (lambda (lp)
+                 (string-append lp "/geasa"))
+               %load-path)
+             extra-search-paths)))
        (seen (make-hash-table))
        (results '()))
     ;; 1. Core built-in spec gate entry
