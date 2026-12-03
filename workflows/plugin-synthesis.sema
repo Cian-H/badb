@@ -21,8 +21,14 @@
         (last lines))))
 
 (define (sanitize-feature-id fid)
-  "Sanitize FID into a filename component."
-  (regex/replace-all #"[^a-zA-Z0-9_\-\.]" "_" (str fid)))
+  "Sanitize FID into a filename component. \".\" and \"..\" are path
+components, not names (mirrors the kernel gate sanitizer): they would make
+the locked-spec path escape the gate store."
+  (let* ((clean (regex/replace-all #"[^a-zA-Z0-9_\-\.]" "_" (str fid))))
+    (cond
+      ((empty? clean) "spec")
+      ((or (= clean ".") (= clean "..")) "invalid")
+      (else clean))))
 
 (define (run-spec-subprocess spec-file geis-root)
   "Run SPEC-FILE through guile --no-auto-compile (with the project geis

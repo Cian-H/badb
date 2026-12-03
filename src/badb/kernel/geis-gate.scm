@@ -28,12 +28,23 @@
         (string-append (geis-gate-root) "/specs"))
 
 (define (sanitize-feature-id feature-id)
-        (let* ((raw (string-trim-both (ensure-string feature-id)))
-               (clean (string-map (lambda (c)
-                                    (if (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_ #\.)))
-                                      c #\_))
-                                  raw)))
-          (if (string-null? clean) "spec" clean)))
+        (let*
+            ((raw (string-trim-both (ensure-string feature-id)))
+             (clean
+               (string-map
+                 (lambda (c)
+                   (if
+                       (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_ #\.)))
+                     c
+                     #\_))
+                 raw)))
+          ;; "." and ".." are path components, not feature names: they would
+          ;; make locked-geis-bundle-path resolve to the gate root itself and
+          ;; lock-geis-bundle's delete-tree! would erase the whole lock store.
+          (cond
+            ((string-null? clean) "spec")
+            ((member clean '("." "..")) "invalid")
+            (else clean))))
 
 (define* (locked-geis-path feature-id #:optional (root (geis-gate-root)))
          (string-append root "/specs/" (sanitize-feature-id feature-id) ".scm"))
