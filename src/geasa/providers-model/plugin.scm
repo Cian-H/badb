@@ -45,6 +45,7 @@
                  default-http-post
                  current-http-get
                  %request-timeout-seconds
+                 %stream-timeout-seconds
                  current-http-retry-sleeper
                  current-on-http-retry
                  parse-retry-delay-seconds
