@@ -515,6 +515,14 @@ entries until the serialized state fits MAX-CONTEXT-CHARS."
           (probabilities . ())
           (raw . #f)))
 
+(define (fresh-continue-verdict)
+        "Return a fresh copy of the fail-open continue verdict, so a mutating
+caller cannot corrupt the shared %continue-verdict constant."
+        (map
+          (lambda (p)
+            (cons (car p) (cdr p)))
+          %continue-verdict))
+
 (define*
   (systemone-gate-verdict->action verdict
                                   ok?
@@ -620,11 +628,11 @@ callback (lambda (action verdict) ...)."
                     (values
                       (if (pair? verdict)
                         verdict
-                        %continue-verdict)
+                        (fresh-continue-verdict))
                       (and ok? #t)))))
               (lambda _
-                (values %continue-verdict #f)))
-            (values %continue-verdict #f))))
+                (values (fresh-continue-verdict) #f)))
+            (values (fresh-continue-verdict) #f))))
 
 (define (verdict-ref verdict key default)
         (or (and (pair? verdict) (prop-ref verdict key #f)) default))
@@ -674,12 +682,13 @@ callback (lambda (action verdict) ...)."
 
 (define
   (gate-journal! gate checkpoint status summary verdict)
-  (safe-journal-append! (systemone-gate-journal gate)
-                        `((feature-id . "systemone-gate")
-                          (checkpoint . ,(symbol->string checkpoint))
-                          (status . ,status)
-                          (arguments . ,summary)
-                          (result . ,(or verdict %continue-verdict)))))
+  (safe-journal-append!
+    (systemone-gate-journal gate)
+    `((feature-id . "systemone-gate")
+      (checkpoint . ,(symbol->string checkpoint))
+      (status . ,status)
+      (arguments . ,summary)
+      (result . ,(or verdict (fresh-continue-verdict))))))
 
 (define* (gate-evaluate! gate session checkpoint)
          "Consult the decider for SESSION and apply the verdict: inject the

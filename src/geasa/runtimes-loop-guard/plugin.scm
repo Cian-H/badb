@@ -307,14 +307,27 @@ envelopes."
 (define (loop-guard-seen-signatures guard)
         (map car (loop-guard-seen guard)))
 
+(define %loop-guard-max-seen-signatures
+        ;; Cap on memoized signatures per epoch; the seen list is newest-first, so
+        ;; eviction drops the oldest tail entries and it cannot grow unboundedly.
+        256)
+
 (define (guard-seen-update! guard sig proc)
-        "Update SEEN entry for SIG with (PROC ENTRY) -> new entry alist."
-        (let* ((existing (loop-guard-signature-entry guard sig))
-               (entry (or existing `((turn . #f) (preview . "") (emissions . 0))))
-               (updated (proc entry))
-               (rest (filter (lambda (e) (not (string= (car e) sig)))
-                             (loop-guard-seen guard))))
-          (set-loop-guard-seen! guard (cons (cons sig updated) rest))))
+        "Update SEEN entry for SIG with (PROC ENTRY) -> new entry alist.
+The seen list is capped at %loop-guard-max-seen-signatures entries (oldest
+evicted from the tail)."
+        (let*
+            ((existing (loop-guard-signature-entry guard sig))
+             (entry (or existing `((turn . #f) (preview . "") (emissions . 0))))
+             (updated (proc entry))
+             (rest
+               (filter
+                 (lambda (e)
+                   (not (string= (car e) sig)))
+                 (loop-guard-seen guard)))
+             (new-seen (cons (cons sig updated) rest))
+             (cap (min %loop-guard-max-seen-signatures (length new-seen))))
+          (set-loop-guard-seen! guard (take new-seen cap))))
 
 ;;; Masks (mechanism 4b: dynamic tool masking)
 (define (loop-guard-active-masks guard)
@@ -324,37 +337,40 @@ envelopes."
              (filter (lambda (m) (> (cdr m) (loop-guard-turn guard)))
                      (loop-guard-masks guard))))
 
-(define (guard-mask-extend! guard name until-turn)
-        (set-loop-guard-masks!
-          guard
-          (cons (cons name until-turn)
-                (filter (lambda (m) (not (equal? (car m) name)))
-                        (loop-guard-masks guard)))))
+(define
+  (guard-mask-extend! guard name until-turn)
+  "Extend or renew the mask for NAME until UNTIL-TURN. Masks that have
+already expired at the guard's current turn are pruned here, so the mask
+list is not only filtered per call but actually shrinks over time."
+  (set-loop-guard-masks! guard
+                         (cons (cons name until-turn)
+                               (filter
+                                 (lambda (m)
+                                   (and (not (equal? (car m) name)) (> (cdr m) (loop-guard-turn guard))))
+                                 (loop-guard-masks guard)))))
 
 ;;;
 ;;; Mechanism texts
 ;;;
-(define (truncate-string s n)
-        (if (and (string? s) (> (string-length s) n))
-          (string-append (substring s 0 n) "...")
-          (or s "")))
-
 (define (guard-block-message guard tc entry)
         "The message body of the structured ERROR payload returned in the
 tool role for a vetoed duplicate call: references the original turn and
 embeds a preview of the memoized result so low-parameter models can
 recover the information without re-invoking the tool."
-        (let* ((name (or (assoc-ref tc 'name) ""))
-               (args (assoc-ref tc 'arguments))
-               (turn (assoc-ref entry 'turn))
-               (preview (assoc-ref entry 'preview))
-               (preview-chars (loop-guard-config-ref guard 'preview-chars))
-               (args-str (truncate-string (format #f "~a" (or args '())) 160)))
-          (format
-            #f
-            "Execution blocked: identical call to '~a' with args ~a already executed in turn ~a. Reuse that result, or change your arguments or your next action. Result preview from turn ~a: ~s"
-            name args-str (or turn "?") (or turn "?")
-            (truncate-string preview preview-chars))))
+        (let*
+            ((name (or (assoc-ref tc 'name) ""))
+             (args (assoc-ref tc 'arguments))
+             (turn (assoc-ref entry 'turn))
+             (preview (assoc-ref entry 'preview))
+             (preview-chars (loop-guard-config-ref guard 'preview-chars))
+             (args-str (truncate-string (format #f "~a" (or args '())) 160)))
+          (format #f
+                  "Execution blocked: identical call to '~a' with args ~a already executed in turn ~a. Reuse that result, or change your arguments or your next action. Result preview from turn ~a: ~s"
+                  name
+                  args-str
+                  (or turn "?")
+                  (or turn "?")
+                  (truncate-string (ensure-string (or preview "")) preview-chars))))
 
 (define %guard-note-marker "[badb loop-guard")
 
@@ -463,7 +479,7 @@ original turn/preview stay authoritative) but do advance the ladder."
                                 (result . ,(assoc-ref entry 'result))
                                 (emissions . ,emissions))
                               `((turn . ,turn)
-                                (preview . ,(truncate-string raw-content preview-chars))
+                                (preview . ,(truncate-string (ensure-string raw-content) preview-chars))
                                 (result . ,raw-content)
                                 (emissions . ,emissions))))))
     (let

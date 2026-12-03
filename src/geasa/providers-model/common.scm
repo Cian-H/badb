@@ -378,13 +378,61 @@ Returns:
             ;; Other SSE fields (event, id, retry)
             (else #f))))
 
+(define (sse-body-error-message cleaned)
+        "Return the error message when CLEANED is a JSON object carrying a
+top-level \"error\" key, otherwise #f. Key-based detection avoids false
+positives on JSON bodies that merely contain the substring \"error\"."
+        (let
+            ((obj
+               (catch #t
+                 (lambda ()
+                   (json-string->scm cleaned))
+                 (lambda _
+                   #f))))
+          (and (pair? obj)
+               (let
+                   ((err (or (assoc-ref obj "error") (assoc-ref obj 'error))))
+                 (and err
+                      (cond
+                        ((string? err) err)
+                        ((pair? err) (or (assoc-ref err "message") (assoc-ref err 'message) cleaned))
+                        (else cleaned)))))))
+
+(define (classify-sse-line cleaned parsed)
+        "Classify one cleaned SSE line whose parse-sse-line result is PARSED.
+Returns 'done for '[DONE]', (data . payload-string) for data events,
+(error . message) when the line is a JSON body with a top-level \"error\"
+key, (body . alist) for a non-SSE complete JSON completion response, or #f
+to skip the line."
+        (cond
+          ((eq? parsed 'done) 'done)
+          ((string? parsed) (cons 'data parsed))
+          ((and (string-prefix? "{" cleaned) (sse-body-error-message cleaned))
+            =>
+            (lambda (msg)
+              (cons 'error msg)))
+          ((and (string-prefix? "{" cleaned)
+                (catch #t
+                  (lambda ()
+                    (json-string->scm cleaned))
+                  (lambda _
+                    #f)))
+            =>
+            (lambda (obj)
+              (if (and (pair? obj) (json-ref obj "choices"))
+                (cons 'body obj)
+                #f)))
+          (else #f)))
+
 (define (sse-event-generator port)
         "Return a lazy (srfi-158) generator that yields parsed SSE events
 from PORT.  Each yield is one of:
   (data . OBJ-OR-STRING)  a 'data: ' SSE event payload
   (body . ALIST)          a non-SSE complete JSON completion response
   done                      '[DONE]' was seen
-  eof                       the port reached end of file"
+  eof                       the port reached end of file
+Lines are classified by the shared classify-sse-line; a JSON body with a
+top-level \"error\" key raises an error."
         (make-coroutine-generator
           (lambda (yield)
             (let loop
@@ -394,104 +442,51 @@ from PORT.  Each yield is one of:
                   (yield 'eof)
                   (let*
                       ((cleaned (clean-sse-line line)) (parsed (parse-sse-line cleaned)))
-                    (cond
-                      ((eq? parsed 'done) (yield 'done))
-                      ((string? parsed)
-                        (let
-                            ((data
-                               (catch #t
-                                 (lambda ()
-                                   (json-string->scm parsed))
-                                 (lambda _
-                                   parsed))))
-                          (yield (cons 'data data))
-                          (loop)))
-                      ((and (string-prefix? "{" cleaned)
-                            (or (string-contains cleaned "\"error\"") (string-contains cleaned "'error'")))
-                        (let
-                            ((err-obj
-                               (catch #t
-                                 (lambda ()
-                                   (json-string->scm cleaned))
-                                 (lambda _
-                                   #f))))
-                          (error "SSE stream received error response"
-                                 (or
-                                   (and (pair? err-obj)
-                                        (let ((err-inner (assoc-ref err-obj "error")))
-                                          (and (pair? err-inner) (assoc-ref err-inner "message"))))
-                                   cleaned))))
-                      ((and (string-prefix? "{" cleaned)
-                            (catch #t
-                              (lambda ()
-                                (json-string->scm cleaned))
-                              (lambda _
-                                #f)))
-                        =>
-                        (lambda (obj)
-                          (if (and (pair? obj) (json-ref obj "choices"))
-                            (yield (cons 'body obj))
-                            (loop))))
-                      (else (loop))))))))))
+                    (let
+                        ((sse-class (classify-sse-line cleaned parsed)))
+                      (cond
+                        ((eq? sse-class 'done) (yield 'done))
+                        ((not sse-class) (loop))
+                        ((eq? (car sse-class) 'data)
+                          (let
+                              ((data
+                                 (catch #t
+                                   (lambda ()
+                                     (json-string->scm (cdr sse-class)))
+                                   (lambda _
+                                     (cdr sse-class)))))
+                            (yield (cons 'data data))
+                            (loop)))
+                        ((eq? (car sse-class) 'error)
+                          (error "SSE stream received error response" (cdr sse-class)))
+                        (else (yield sse-class)))))))))))
 
 (define (read-sse-events port callback)
-        "Read lines from PORT, parse SSE 'data: ' events, and invoke
-(CALLBACK data-json-or-string) for each event until EOF or '[DONE]'.
-Returns 'done when [DONE] is encountered, 'eof upon reaching EOF, or the
-parsed alist when the body is a non-SSE complete JSON response (an
-endpoint that ignored stream:true)."
-        (let loop
-          ()
-          (let ((line (read-line port)))
-            (if (eof-object? line)
-              'eof
-              (let*
-                  ((cleaned (clean-sse-line line)) (parsed (parse-sse-line cleaned)))
-                (cond
-                  ((eq? parsed 'done) 'done)
-                  ((string? parsed)
-                    (let*
-                        ((data
-                           (catch #t
-                             (lambda ()
-                               (json-string->scm parsed))
-                             (lambda _
-                               parsed)))
-                         (res (callback data)))
-                      (if (eq? res 'stop)
-                        'done
-                        (loop))))
-                  ((and (string-prefix? "{" cleaned)
-                        (or (string-contains cleaned "\"error\"") (string-contains cleaned "'error'")))
-                    (let
-                        ((err-obj
-                           (catch #t
-                             (lambda ()
-                               (json-string->scm cleaned))
-                             (lambda _
-                               #f))))
-                      (error "SSE stream received error response"
-                             (or
-                               (and (pair? err-obj)
-                                    (let ((err-inner (assoc-ref err-obj "error")))
-                                      (and (pair? err-inner) (assoc-ref err-inner "message"))))
-                               cleaned))))
-                  ((and (string-prefix? "{" cleaned)
-                        (catch #t
-                          (lambda ()
-                            (json-string->scm cleaned))
-                          (lambda _
-                            #f)))
-                    =>
-                    (lambda (obj)
-                      (if (and (pair? obj) (json-ref obj "choices"))
-                        obj
-                        (loop))))
-                  (else (loop))))))))(define (structured-payload? val)
-                                             "Return #t when VAL is a structured JSON payload (decoded object or
+        "Read SSE events from PORT via sse-event-generator, invoking
+(CALLBACK data-json-or-string) for each data event until EOF or '[DONE]'.
+Returns 'done when [DONE] is encountered or the callback returns 'stop,
+'eof upon reaching EOF, or the parsed alist when the body is a non-SSE
+complete JSON response (an endpoint that ignored stream:true)."
+        (let ((gen (sse-event-generator port)))
+          (let loop
+            ()
+            (let ((ev (gen)))
+              (cond
+                ((eq? ev 'done) 'done)
+                ((eq? ev 'eof) 'eof)
+                ((and (pair? ev) (eq? (car ev) 'data))
+                  (let ((res (callback (cdr ev))))
+                    (if (eq? res 'stop)
+                      'done
+                      (loop))))
+                ((and (pair? ev) (eq? (car ev) 'body)) (cdr ev))
+                (else (loop)))))))
+
+(define (structured-payload? val)
+        "Return #t when VAL is a structured JSON payload (decoded object or
 array) rather than a scalar — e.g. OpenAI-style content-block vectors or
 GLM-style thinking-trace arrays."
-                                             (or (vector? val) (pair? val)))
+        (or (vector? val) (pair? val)))
 
 (define
   (decode-structured-payload val . mode-args)

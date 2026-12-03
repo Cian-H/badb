@@ -191,6 +191,14 @@ wrapper."
               (cons 'probabilities '())
               (cons 'raw #f)))
 
+(define (fresh-fail-open-verdict)
+        "Return a fresh copy of the fail-open verdict alist, so a mutating caller
+cannot corrupt the shared %systemone-fail-open-verdict constant."
+        (map
+          (lambda (p)
+            (cons (car p) (cdr p)))
+          %systemone-fail-open-verdict))
+
 (define %systemone-decisions '("continue" "generate_geis" "ask_user"))
 
 (define*
@@ -207,7 +215,11 @@ continue verdict with OK? = #f and never throws."
           (non-empty-string? (systemone-client-api-key client))
         (let*
             ((answers
-               (systemone-ask client state (systemone-gate-questions) #:http-poster http-poster))
+               (systemone-ask client
+                              state
+                              (systemone-gate-questions)
+                              #:http-poster
+                              http-poster))
              (decision-answer (json-ref answers "decision"))
              (noul-answer (json-ref answers "activity_is_reusable_capability"))
              (choice (and (pair? decision-answer) (json-ref decision-answer "choice")))
@@ -231,7 +243,7 @@ continue verdict with OK? = #f and never throws."
                             '()))
                     (cons 'raw answers))
               #t)
-            (values %systemone-fail-open-verdict #f)))
-        (values %systemone-fail-open-verdict #f)))
+            (values (fresh-fail-open-verdict) #f)))
+        (values (fresh-fail-open-verdict) #f)))
     (lambda _
-      (values %systemone-fail-open-verdict #f))))
+      (values (fresh-fail-open-verdict) #f))))

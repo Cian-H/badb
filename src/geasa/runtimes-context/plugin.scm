@@ -493,20 +493,25 @@ Executes each configured strategy in order until the token ceiling is satisfied.
         (max 1 (inexact->exact (floor (* (context-compactor-effective-ceiling compactor)
                                          (context-compactor-watermark compactor))))))
 
-(define (compaction-needed? compactor messages)
-        "Return #t if MESSAGES exceed the effective trigger of COMPACTOR."
-        (let
-            ((trigger (context-compactor-effective-trigger compactor))
-             (estimator (context-compactor-estimator compactor)))
-          (> (estimate-conversation-tokens messages estimator) trigger)))
+(define*
+  (compaction-needed? compactor messages #:key (used-tokens #f))
+  "Return #t if MESSAGES exceed the effective trigger of COMPACTOR.
+USED-TOKENS, when non-#f, is a precomputed token estimate for MESSAGES and
+skips the full-conversation token scan."
+  (let
+      ((trigger (context-compactor-effective-trigger compactor))
+       (estimator (context-compactor-estimator compactor)))
+    (> (or used-tokens (estimate-conversation-tokens messages estimator)) trigger)))
 
-(define* (compact-messages compactor messages #:key (force #f))
-         "Apply the configured strategy to MESSAGES if token count exceeds ceiling or FORCE is #t."
-         (if
-             (or force (compaction-needed? compactor messages))
-           (let
-               ((ceiling (context-compactor-effective-ceiling compactor))
-                (estimator (context-compactor-estimator compactor))
-                (strategy (context-compactor-strategy compactor)))
-             (strategy messages ceiling estimator))
-           messages))
+(define*
+  (compact-messages compactor messages #:key (force #f) (used-tokens #f))
+  "Apply the configured strategy to MESSAGES if token count exceeds ceiling or FORCE is #t.
+USED-TOKENS, when non-#f, is a precomputed token estimate for MESSAGES."
+  (if
+      (or force (compaction-needed? compactor messages #:used-tokens used-tokens))
+    (let
+        ((ceiling (context-compactor-effective-ceiling compactor))
+         (estimator (context-compactor-estimator compactor))
+         (strategy (context-compactor-strategy compactor)))
+      (strategy messages ceiling estimator))
+    messages))

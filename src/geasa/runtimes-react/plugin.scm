@@ -518,7 +518,11 @@ of silent."
 
 (define
   (invoke-registry-procedure impl meta args)
-  "Invoke registry IMPL with ARGS, adapting alist arguments to schema properties if available."
+  "Invoke registry IMPL with ARGS, adapting alist arguments to schema properties if available.
+The alist fallback after a positional apply runs ONLY for pre-body dispatch
+errors (wrong-number-of-args / wrong-type-arg raised by apply itself, before
+IMPL's body starts); any error raised from inside IMPL is rethrown, so a
+mutating tool that partially executed and then threw is never run twice."
   (if
       (and (pair? meta)
            (or (assoc-ref meta '_badb_alist_args) (assoc-ref meta "_badb_alist_args")))
@@ -550,7 +554,10 @@ of silent."
                   (apply impl ordered-vals))
                 (apply impl (map cdr args)))))
           (lambda (k . a)
-            (impl args))))
+            (if
+                (memq k '(wrong-number-of-args wrong-type-arg))
+              (impl args)
+              (apply throw k a)))))
       ((list? args) (apply impl args))
       (else (impl args)))))
 
@@ -839,6 +846,54 @@ and investigation tools."
                      %high-offload-threshold-chars
                      0)))
     (max threshold tool-min group-min)))
+(define %result-offload-max-files
+        ;; Cap on offload files kept in the result-offload dir (default
+        ;; .badb/ctx); oldest are pruned by mtime. BADB_OFFLOAD_MAX_FILES
+        ;; overrides.
+        (make-parameter
+          (or (and=> (getenv "BADB_OFFLOAD_MAX_FILES") string->number) 64)))
+
+(define (offload-file-name? name)
+        "Return #t for files written by offload-tool-result!:
+<tool>-<uuidv4>.txt (uuid tail is 36 chars after the last dash)."
+        (and (string-suffix? ".txt" name)
+             (let*
+                 ((stem (substring name 0 (- (string-length name) 4)))
+                  (dash (string-rindex stem #\-)))
+               (and dash (= (- (string-length stem) dash) 37)))))
+
+(define (prune-offload-dir! dir max-files)
+        "Delete the oldest offload files in DIR beyond MAX-FILES (by mtime), so
+offloaded tool results do not accumulate forever in the offload dir."
+        (catch #t
+          (lambda ()
+            (let*
+                ((names (scandir-valid-entries dir offload-file-name?))
+                 (statted
+                   (filter-map
+                     (lambda (n)
+                       (catch #t
+                         (lambda ()
+                           (let ((p (string-append dir "/" n))) (cons p (stat:mtime (stat p)))))
+                         (lambda _
+                           #f)))
+                     names))
+                 (sorted
+                   (sort statted
+                         (lambda (a b)
+                           (> (cdr a) (cdr b)))))
+                 (to-delete (drop sorted (max 0 max-files))))
+              (for-each
+                (lambda (entry)
+                  (catch #t
+                    (lambda ()
+                      (delete-file (car entry)))
+                    (lambda _
+                      #f)))
+                to-delete)))
+          (lambda _
+            #f)))
+
 (define*
   (offload-tool-result! dir tc-name content-str threshold #:key (offload-hook #f))
   "When content-str length exceeds threshold and dir is non-#f:
@@ -891,7 +946,9 @@ return content-str unchanged (fail-open). If OFFLOAD-HOOK is given, invoke
           (call-with-output-file filename
                                  (lambda (port)
                                    (display content-str port)))
-          (string-append first-part pointer-line last-part)))
+          (begin
+            (prune-offload-dir! dir (%result-offload-max-files))
+            (string-append first-part pointer-line last-part))))
       (lambda (key . args)
         content-str))
     content-str))
@@ -1677,13 +1734,16 @@ observations for calls that never ran. Return #t when a turn was appended."
             (when mod
               (let ((fn (module-ref mod 'read-cache-clear! #f))) (when (procedure? fn) (fn)))))))
 
-(define
-  (compact-step-messages! session compactor)
-  "Compact SESSION messages when COMPACTOR says so; return the effective messages."
+(define*
+  (compact-step-messages! session compactor #:key (used-tokens #f))
+  "Compact SESSION messages when COMPACTOR says so; return the effective messages.
+USED-TOKENS, when non-#f, is a precomputed token estimate for the session
+messages and skips the estimate inside compaction-needed?."
   (let
       ((raw-msgs (react-session-messages session)))
     (if
-        (and compactor (compaction-needed? compactor raw-msgs))
+        (and compactor
+             (compaction-needed? compactor raw-msgs #:used-tokens used-tokens))
       (let
           ((compacted (compact-messages compactor raw-msgs)))
         (set-react-session-messages! session compacted)
@@ -1922,15 +1982,19 @@ hooks, so a stalled request is visible while it is still in flight."
           (when (procedure? on-step-fn) (on-step-fn step-n 'tools-executed))
           (values 'continue results))))))
 
-(define (approaching-token-limit? msgs compactor)
-        "Return #t when MSGS are at or above 85% of COMPACTOR's effective token ceiling."
-        (and (context-compactor? compactor)
-             (let*
-                 ((ceiling (context-compactor-effective-ceiling compactor))
-                  (threshold (inexact->exact (floor (* 0.85 ceiling))))
-                  (used
-                    (estimate-conversation-tokens msgs (context-compactor-estimator compactor))))
-               (>= used threshold))))
+(define*
+  (approaching-token-limit? msgs compactor #:key (used-tokens #f))
+  "Return #t when MSGS are at or above 85% of COMPACTOR's effective token ceiling.
+USED-TOKENS, when non-#f, is a precomputed token estimate for MSGS and skips
+the full-conversation token scan."
+  (and (context-compactor? compactor)
+       (let*
+           ((ceiling (context-compactor-effective-ceiling compactor))
+            (threshold (inexact->exact (floor (* 0.85 ceiling))))
+            (used
+              (or used-tokens
+                  (estimate-conversation-tokens msgs (context-compactor-estimator compactor)))))
+         (>= used threshold))))
 
 (define
   (%react-step-execute! session
@@ -1949,14 +2013,26 @@ hooks, so a stalled request is visible while it is still in flight."
                         set-step-state!
                         mark-committed!)
   (let*
-      ((compacted-msgs (compact-step-messages! session compactor))
+      ((raw-msgs (react-session-messages session))
+       (used-tokens
+         (and (context-compactor? compactor)
+              (estimate-conversation-tokens raw-msgs (context-compactor-estimator compactor))))
+       (compacted-msgs
+         (compact-step-messages! session compactor #:used-tokens used-tokens))
+       (compacted? (not (eq? compacted-msgs raw-msgs)))
        (msgs (repair-conversation-messages compacted-msgs))
        (advisories
          (append
            (if (react-session-recitation? session)
              (list `((role . "user") (content . ,(react-recitation-text session))))
              '())
-           (if (approaching-token-limit? msgs compactor)
+           ;; one token estimate per step: reuse used-tokens unless compaction
+           ;; rewrote the transcript (then re-estimate the compacted messages)
+           (if
+               (approaching-token-limit? msgs
+                                         compactor
+                                         #:used-tokens
+                                         (and (not compacted?) used-tokens))
              (list
                '((role . "user")
                  (content .
@@ -2054,27 +2130,40 @@ call (decoding constraints, re-rolls, forced reflection turns),
                                  (stream-acc (cons '() '())))
                               (catch #t
                                 (lambda ()
-                                  (%react-step-execute!
-                                    session iter client reg mcp-mgr max-tokens compactor hooks
-                                    on-step-fn on-delta-fn steering-q
-                                    step-progress stream-acc
-                                    (lambda (c r tc pt)
-                                      (set! step-content c)
-                                      (set! step-reasoning r)
-                                      (set! step-tool-calls tc)
-                                      (set! step-pre-turns pt))
-                                    (lambda () (set! step-committed? #t))))
+                                  (%react-step-execute! session
+                                                        iter
+                                                        client
+                                                        reg
+                                                        mcp-mgr
+                                                        max-tokens
+                                                        compactor
+                                                        hooks
+                                                        on-step-fn
+                                                        on-delta-fn
+                                                        steering-q
+                                                        step-progress
+                                                        stream-acc
+                                                        (lambda (c r tc pt)
+                                                          (set! step-content c)
+                                                          (set! step-reasoning r)
+                                                          (set! step-tool-calls tc)
+                                                          (set! step-pre-turns pt))
+                                                        (lambda ()
+                                                          (set! step-committed? #t))))
                                 (lambda (key . args)
-                                  (react-step-failure! session
-                                                       step-committed?
-                                                       step-content
-                                                       step-reasoning
-                                                       step-tool-calls
-                                                       step-pre-turns
-                                                       step-progress
-                                                       stream-acc
-                                                       key
-                                                       args)))))))))
+                                  (if (memq key '(quit sigint))
+                                    ;; user interrupt (C-c / quit): never swallow it as a step failure
+                                    (apply throw key args)
+                                    (react-step-failure! session
+                                                         step-committed?
+                                                         step-content
+                                                         step-reasoning
+                                                         step-tool-calls
+                                                         step-pre-turns
+                                                         step-progress
+                                                         stream-acc
+                                                         key
+                                                         args))))))))))
 
 (define (latest-assistant-content session)
         "Return the content of the most recent assistant message in SESSION, or #f."
