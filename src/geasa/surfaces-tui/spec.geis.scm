@@ -188,62 +188,75 @@
 ;;; 4. Scheme REPL Evaluation (eval-scheme-code & make-repl-mod)
 ;;;
 (test-group "tui-scheme-eval"
-            (let* ((reg (make-registry))
-                   (jrn (make-journal "/tmp/badb-test-tui-jrn.jsonl"))
-                   (mgr (make-transaction-manager reg #:journal jrn))
-                   (client (make-model-client #:endpoint "http://127.0.0.1:10100" #:model "dummy"))
-                   (cfg (make-badb-config #:model-name "test-model"))
-                   (mcp-mgr (make-mcp-manager cfg))
-                   (repl-mod (make-repl-mod reg jrn mgr client cfg mcp-mgr)))
-
+            (let*
+                ((reg (make-registry))
+                 (jrn
+                   (make-journal
+                     (string-append (mkdtemp "/tmp/badb-tui-spec-XXXXXX") "/jrn.jsonl")))
+                 (mgr (make-transaction-manager reg #:journal jrn))
+                 (client (make-model-client #:endpoint "http://127.0.0.1:10100" #:model "dummy"))
+                 (cfg (make-badb-config #:model-name "test-model"))
+                 (mcp-mgr (make-mcp-manager cfg))
+                 (repl-mod (make-repl-mod reg jrn mgr client cfg mcp-mgr)))
               ;; Simple arithmetic
-              (call-with-values (lambda () (eval-scheme-code "(+ 10 25)" repl-mod))
-                                (lambda (res err)
-                                  (test-assert "eval arithmetic succeeds" (not err))
-                                  (test-equal "eval arithmetic result" "=> 35" res)))
-
+              (call-with-values
+                (lambda ()
+                  (eval-scheme-code "(+ 10 25)" repl-mod))
+                (lambda (res err)
+                  (test-assert "eval arithmetic succeeds" (not err))
+                  (test-equal "eval arithmetic result" "=> 35" res)))
               ;; Definitions and state preservation across evaluations
-              (call-with-values (lambda () (eval-scheme-code "(define (double n) (* n 2))" repl-mod))
-                                (lambda (res err)
-                                  (test-assert "eval define succeeds" (not err))))
-
-              (call-with-values (lambda () (eval-scheme-code "(double 21)" repl-mod))
-                                (lambda (res err)
-                                  (test-assert "eval function call succeeds" (not err))
-                                  (test-equal "eval function call result" "=> 42" res)))
-
+              (call-with-values
+                (lambda ()
+                  (eval-scheme-code "(define (double n) (* n 2))" repl-mod))
+                (lambda (res err)
+                  (test-assert "eval define succeeds" (not err))))
+              (call-with-values
+                (lambda ()
+                  (eval-scheme-code "(double 21)" repl-mod))
+                (lambda (res err)
+                  (test-assert "eval function call succeeds" (not err))
+                  (test-equal "eval function call result" "=> 42" res)))
               ;; Accessing kernel handles
-              (call-with-values (lambda () (eval-scheme-code "(registry? reg)" repl-mod))
-                                (lambda (res err)
-                                  (test-assert "reg handle accessible" (not err))
-                                  (test-equal "reg handle is registry" "=> #t" res)))
-
-              (call-with-values (lambda () (eval-scheme-code "(journal? jrn)" repl-mod))
-                                (lambda (res err)
-                                  (test-assert "jrn handle accessible" (not err))
-                                  (test-equal "jrn handle is journal" "=> #t" res)))
-
-              (call-with-values (lambda () (eval-scheme-code "(badb-config? cfg)" repl-mod))
-                                (lambda (res err)
-                                  (test-assert "cfg handle accessible" (not err))
-                                  (test-equal "cfg handle is config" "=> #t" res)))
-
-              (call-with-values (lambda () (eval-scheme-code "(mcp-manager? mcp-mgr)" repl-mod))
-                                (lambda (res err)
-                                  (test-assert "mcp-mgr handle accessible" (not err))
-                                  (test-equal "mcp-mgr handle is manager" "=> #t" res)))
-
+              (call-with-values
+                (lambda ()
+                  (eval-scheme-code "(registry? reg)" repl-mod))
+                (lambda (res err)
+                  (test-assert "reg handle accessible" (not err))
+                  (test-equal "reg handle is registry" "=> #t" res)))
+              (call-with-values
+                (lambda ()
+                  (eval-scheme-code "(journal? jrn)" repl-mod))
+                (lambda (res err)
+                  (test-assert "jrn handle accessible" (not err))
+                  (test-equal "jrn handle is journal" "=> #t" res)))
+              (call-with-values
+                (lambda ()
+                  (eval-scheme-code "(badb-config? cfg)" repl-mod))
+                (lambda (res err)
+                  (test-assert "cfg handle accessible" (not err))
+                  (test-equal "cfg handle is config" "=> #t" res)))
+              (call-with-values
+                (lambda ()
+                  (eval-scheme-code "(mcp-manager? mcp-mgr)" repl-mod))
+                (lambda (res err)
+                  (test-assert "mcp-mgr handle accessible" (not err))
+                  (test-equal "mcp-mgr handle is manager" "=> #t" res)))
               ;; Error handling: numerical overflow / division by zero
-              (call-with-values (lambda () (eval-scheme-code "(/ 1 0)" repl-mod))
-                                (lambda (res err)
-                                  (test-assert "division by zero returns error string" (string? err))
-                                  (test-assert "error mentions numerical-overflow" (string-contains err "numerical-overflow"))))
-
+              (call-with-values
+                (lambda ()
+                  (eval-scheme-code "(/ 1 0)" repl-mod))
+                (lambda (res err)
+                  (test-assert "division by zero returns error string" (string? err))
+                  (test-assert "error mentions numerical-overflow"
+                               (string-contains err "numerical-overflow"))))
               ;; Error handling: syntax error
-              (call-with-values (lambda () (eval-scheme-code "(+ 1" repl-mod))
-                                (lambda (res err)
-                                  (test-assert "incomplete syntax returns error" (string? err))
-                                  (test-assert "error mentions read-error" (string-contains err "read-error"))))))
+              (call-with-values
+                (lambda ()
+                  (eval-scheme-code "(+ 1" repl-mod))
+                (lambda (res err)
+                  (test-assert "incomplete syntax returns error" (string? err))
+                  (test-assert "error mentions read-error" (string-contains err "read-error"))))))
 
 ;;;
 ;;; 5. Shell Execution (execute-shell-command)
@@ -267,47 +280,75 @@
 ;;; 5b. Byte-exact exec log (.badb/exec-log.jsonl, BADB_EXEC_LOG override)
 ;;;
 (test-group "tui-shell-exec-log"
-            (let ((log-path "/tmp/badb-execlog-test.jsonl"))
+            (let
+                ((log-path
+                   (string-append (mkdtemp "/tmp/badb-tui-spec-XXXXXX") "/execlog.jsonl")))
               (dynamic-wind
                 (lambda ()
                   (setenv "BADB_EXEC_LOG" log-path)
-                  (catch #t (lambda () (delete-file log-path)) (lambda _ #f)))
+                  (catch #t
+                    (lambda ()
+                      (delete-file log-path))
+                    (lambda _
+                      #f)))
                 (lambda ()
                   (call-with-values
-                    (lambda () (execute-shell-command "echo 'log me'"))
-                    (lambda args #f))
-                  (test-assert "exec log written after a command"
-                               (file-exists? log-path))
-                  (test-assert "exec log line is the byte-exact command"
-                               (string-contains
-                                 (call-with-input-file log-path get-string-all)
-                                 "\"cmd\":\"echo 'log me'\""))
+                    (lambda ()
+                      (execute-shell-command "echo 'log me'"))
+                    (lambda args
+                      #f))
+                  (test-assert "exec log written after a command" (file-exists? log-path))
+                  (test-assert
+                    "exec log line is the byte-exact command"
+                    (string-contains
+                      (call-with-input-file log-path get-string-all)
+                      "\"cmd\":\"echo 'log me'\""))
                   (test-assert "exec log parses as JSON"
-                               (let ((line (car (string-split
-                                                  (call-with-input-file log-path get-string-all)
-                                                  #\newline))))
+                               (let
+                                   ((line
+                                      (car (string-split (call-with-input-file log-path get-string-all) #\newline))))
                                  (catch #t
-                                   (lambda () (json-string->scm line) #t)
-                                   (lambda _ #f)))))
+                                   (lambda ()
+                                     (json-string->scm line)
+                                     #t)
+                                   (lambda _
+                                     #f)))))
                 (lambda ()
                   (unsetenv "BADB_EXEC_LOG")
-                  (catch #t (lambda () (delete-file log-path)) (lambda _ #f)))))
+                  (catch #t
+                    (lambda ()
+                      (delete-file log-path))
+                    (lambda _
+                      #f)))))
             ;; Empty BADB_EXEC_LOG disables logging
-            (let ((log-path "/tmp/badb-execlog-disabled.jsonl"))
+            (let
+                ((log-path
+                   (string-append (mkdtemp "/tmp/badb-tui-spec-XXXXXX") "/execlog-off.jsonl")))
               (dynamic-wind
                 (lambda ()
                   (setenv "BADB_EXEC_LOG" log-path)
-                  (catch #t (lambda () (delete-file log-path)) (lambda _ #f)))
+                  (catch #t
+                    (lambda ()
+                      (delete-file log-path))
+                    (lambda _
+                      #f)))
                 (lambda ()
                   (setenv "BADB_EXEC_LOG" "")
                   (call-with-values
-                    (lambda () (execute-shell-command "echo 'not logged'"))
-                    (lambda args #f))
-                  (test-assert "empty BADB_EXEC_LOG disables the exec log"
-                               (not (file-exists? log-path))))
+                    (lambda ()
+                      (execute-shell-command "echo 'not logged'"))
+                    (lambda args
+                      #f))
+                  (test-assert
+                    "empty BADB_EXEC_LOG disables the exec log"
+                    (not (file-exists? log-path))))
                 (lambda ()
                   (unsetenv "BADB_EXEC_LOG")
-                  (catch #t (lambda () (delete-file log-path)) (lambda _ #f))))))
+                  (catch #t
+                    (lambda ()
+                      (delete-file log-path))
+                    (lambda _
+                      #f))))))
 
 ;;;
 ;;; 6. Model Thoughts and Reasoning Separation (split-thoughts-and-content)
@@ -1060,8 +1101,13 @@
 ;;; 16. Input History File Load & Append
 ;;;
 (test-group "tui-input-history-persistence"
-            (let ((path "/tmp/badb-test-tui-history.jsonl"))
-              (catch #t (lambda () (delete-file path)) (lambda _ #f))
+            (let
+                ((path (string-append (mkdtemp "/tmp/badb-tui-spec-XXXXXX") "/history.jsonl")))
+              (catch #t
+                (lambda ()
+                  (delete-file path))
+                (lambda _
+                  #f))
               (test-equal "append writes and returns #t"
                           #t
                           (append-history-file-entry! path "alpha" "chat"))
@@ -1071,29 +1117,41 @@
               (test-equal "load returns inputs oldest first"
                           '("alpha" "beta")
                           (load-history-file path))
-              (test-equal "load missing file yields empty history"
-                          '()
-                          (load-history-file "/tmp/badb-test-tui-no-such-history.jsonl"))
-              (catch #t (lambda () (delete-file path)) (lambda _ #f)))
-
+              (test-equal
+                "load missing file yields empty history"
+                '()
+                (load-history-file
+                  (string-append (mkdtemp "/tmp/badb-tui-spec-XXXXXX") "/no-such-history.jsonl")))
+              (catch #t
+                (lambda ()
+                  (delete-file path))
+                (lambda _
+                  #f)))
             ;; Load respects the 500-entry cap
-            (let ((path "/tmp/badb-test-tui-history-cap.jsonl"))
-              (catch #t (lambda () (delete-file path)) (lambda _ #f))
+            (let
+                ((path
+                   (string-append (mkdtemp "/tmp/badb-tui-spec-XXXXXX") "/history-cap.jsonl")))
+              (catch #t
+                (lambda ()
+                  (delete-file path))
+                (lambda _
+                  #f))
               (call-with-output-file path
                                      (lambda (port)
-                                       (let loop ((i 0))
-                                                 (when (< i (+ %history-max-entries 2))
-                                                   (display (history-entry->jsonl-line (format #f "cmd-~a" i) "chat" i) port)
-                                                   (newline port)
-                                                   (loop (+ i 1))))))
+                                       (let loop
+                                         ((i 0))
+                                         (when (< i (+ %history-max-entries 2))
+                                           (display (history-entry->jsonl-line (format #f "cmd-~a" i) "chat" i) port)
+                                           (newline port)
+                                           (loop (+ i 1))))))
               (let ((loaded (load-history-file path)))
-                (test-equal "load respects the entry cap"
-                            %history-max-entries
-                            (length loaded))
-                (test-equal "load drops the oldest entries beyond the cap"
-                            "cmd-2"
-                            (car loaded)))
-              (catch #t (lambda () (delete-file path)) (lambda _ #f))))
+                (test-equal "load respects the entry cap" %history-max-entries (length loaded))
+                (test-equal "load drops the oldest entries beyond the cap" "cmd-2" (car loaded)))
+              (catch #t
+                (lambda ()
+                  (delete-file path))
+                (lambda _
+                  #f))))
 
 ;;;
 ;;; 17. Chat Session Persistence (/resume)
@@ -1131,27 +1189,41 @@
                                    'content)))
 
 (test-group "tui-session-file-persistence"
-            (let ((path "/tmp/badb-test-tui-session.jsonl"))
-              (catch #t (lambda () (delete-file path)) (lambda _ #f))
+            (let
+                ((path (string-append (mkdtemp "/tmp/badb-tui-spec-XXXXXX") "/session.jsonl")))
+              (catch #t
+                (lambda ()
+                  (delete-file path))
+                (lambda _
+                  #f))
               (test-equal "persist writes and returns #t"
                           #t
-                          (persist-session-file!
-                            path
-                            `(((role . "system") (content . "big system prompt"))
-                              ((role . "user") (content . "hello"))
-                              ((role . "assistant") (content . "hi there")))))
+                          (persist-session-file! path
+                                                 `(((role . "system") (content . "big system prompt"))
+                                                   ((role . "user") (content . "hello"))
+                                                   ((role . "assistant") (content . "hi there")))))
               (let ((loaded (load-session-file path)))
                 (test-equal "load restores the turn count" 3 (length loaded))
-                (test-equal "load restores the system prompt first line"
-                            "big system prompt"
-                            (assoc-ref (car loaded) 'content))
+                (test-equal
+                  "load restores the system prompt first line"
+                  "big system prompt"
+                  (assoc-ref (car loaded) 'content))
                 (test-equal "load preserves roles" "user" (assoc-ref (cadr loaded) 'role))
                 (test-equal "load preserves content" "hello" (assoc-ref (cadr loaded) 'content)))
-              (catch #t (lambda () (delete-file path)) (lambda _ #f)))
-
+              (catch #t
+                (lambda ()
+                  (delete-file path))
+                (lambda _
+                  #f)))
             ;; Malformed lines are skipped on load
-            (let ((path "/tmp/badb-test-tui-session-malformed.jsonl"))
-              (catch #t (lambda () (delete-file path)) (lambda _ #f))
+            (let
+                ((path
+                   (string-append (mkdtemp "/tmp/badb-tui-spec-XXXXXX") "/session-bad.jsonl")))
+              (catch #t
+                (lambda ()
+                  (delete-file path))
+                (lambda _
+                  #f))
               (call-with-output-file path
                                      (lambda (port)
                                        (display (turn->jsonl-line '((role . "user") (content . "good"))) port)
@@ -1161,52 +1233,105 @@
                                        (display (turn->jsonl-line '((role . "assistant") (content . "fine"))) port)
                                        (newline port)))
               (let ((loaded (load-session-file path)))
-                (test-equal "malformed lines skipped, good lines kept"
-                            2
-                            (length loaded))
-                (test-equal "kept content survives"
-                            "good"
-                            (assoc-ref (car loaded) 'content)))
-              (catch #t (lambda () (delete-file path)) (lambda _ #f)))
-
-            (test-equal "load missing session yields empty list"
-                        '()
-                        (load-session-file "/tmp/badb-test-tui-no-such-session.jsonl")))
+                (test-equal "malformed lines skipped, good lines kept" 2 (length loaded))
+                (test-equal "kept content survives" "good" (assoc-ref (car loaded) 'content)))
+              (catch #t
+                (lambda ()
+                  (delete-file path))
+                (lambda _
+                  #f)))
+            (test-equal
+              "load missing session yields empty list"
+              '()
+              (load-session-file
+                (string-append (mkdtemp "/tmp/badb-tui-spec-XXXXXX") "/no-such-session.jsonl"))))
 
 (test-group "tui-recent-session-files"
-            (let ((dir "/tmp/badb-test-tui-sessions"))
-              (catch #t (lambda () (delete-file (string-append dir "/a.jsonl"))) (lambda _ #f))
-              (catch #t (lambda () (delete-file (string-append dir "/b.jsonl"))) (lambda _ #f))
-              (catch #t (lambda () (rmdir dir)) (lambda _ #f))
-              (test-equal "missing directory yields empty list" '() (recent-session-files dir))
-              (catch #t (lambda () (mkdir dir) #t) (lambda _ #f))
-              (let ((a (string-append dir "/a.jsonl"))
-                    (b (string-append dir "/b.jsonl")))
-                (call-with-output-file a (lambda (port) (display "x" port)))
-                (call-with-output-file b (lambda (port) (display "x" port)))
+            (let
+                ((dir (mkdtemp "/tmp/badb-tui-sess-XXXXXX")))
+              (catch #t
+                (lambda ()
+                  (delete-file (string-append dir "/a.jsonl")))
+                (lambda _
+                  #f))
+              (catch #t
+                (lambda ()
+                  (delete-file (string-append dir "/b.jsonl")))
+                (lambda _
+                  #f))
+              (catch #t
+                (lambda ()
+                  (rmdir dir))
+                (lambda _
+                  #f))
+              (test-equal "missing directory yields empty list"
+                          '()
+                          (recent-session-files dir))
+              (catch #t
+                (lambda ()
+                  (mkdir dir)
+                  #t)
+                (lambda _
+                  #f))
+              (let
+                  ((a (string-append dir "/a.jsonl")) (b (string-append dir "/b.jsonl")))
+                (call-with-output-file a
+                                       (lambda (port)
+                                         (display "x" port)))
+                (call-with-output-file b
+                                       (lambda (port)
+                                         (display "x" port)))
                 (utime a 100 100)
                 (utime b 200 200)
                 (test-equal "most recently modified first"
                             (list b a)
                             (recent-session-files dir))
-                (test-equal "non-jsonl entries ignored"
-                            2
-                            (length (recent-session-files dir))))
-              (catch #t (lambda () (delete-file (string-append dir "/a.jsonl"))) (lambda _ #f))
-              (catch #t (lambda () (delete-file (string-append dir "/b.jsonl"))) (lambda _ #f))
-              (catch #t (lambda () (rmdir dir)) (lambda _ #f)))
-
+                (test-equal "non-jsonl entries ignored" 2 (length (recent-session-files dir))))
+              (catch #t
+                (lambda ()
+                  (delete-file (string-append dir "/a.jsonl")))
+                (lambda _
+                  #f))
+              (catch #t
+                (lambda ()
+                  (delete-file (string-append dir "/b.jsonl")))
+                (lambda _
+                  #f))
+              (catch #t
+                (lambda ()
+                  (rmdir dir))
+                (lambda _
+                  #f)))
             ;; Listing caps at 7 entries
-            (let ((dir "/tmp/badb-test-tui-sessions-cap"))
-              (catch #t (lambda () (system* "rm" "-rf" dir)) (lambda _ #f))
-              (catch #t (lambda () (mkdir dir) #t) (lambda _ #f))
-              (let loop ((i 0))
-                        (when (< i 9)
-                          (call-with-output-file (string-append dir "/s" (number->string i) ".jsonl")
-                                                 (lambda (port) (display "x" port)))
-                          (loop (+ i 1))))
-              (test-equal "listing capped at 7 most recent" 7 (length (recent-session-files dir)))
-              (catch #t (lambda () (system* "rm" "-rf" dir)) (lambda _ #f))))
+            (let
+                ((dir (mkdtemp "/tmp/badb-tui-sesscap-XXXXXX")))
+              (catch #t
+                (lambda ()
+                  (system* "rm" "-rf" dir))
+                (lambda _
+                  #f))
+              (catch #t
+                (lambda ()
+                  (mkdir dir)
+                  #t)
+                (lambda _
+                  #f))
+              (let loop
+                ((i 0))
+                (when (< i 9)
+                  (call-with-output-file
+                    (string-append dir "/s" (number->string i) ".jsonl")
+                    (lambda (port)
+                      (display "x" port)))
+                  (loop (+ i 1))))
+              (test-equal "listing capped at 7 most recent"
+                          7
+                          (length (recent-session-files dir)))
+              (catch #t
+                (lambda ()
+                  (system* "rm" "-rf" dir))
+                (lambda _
+                  #f))))
 
 (test-group "tui-session-helpers"
             (test-equal "truncate-string keeps short strings"
@@ -2052,62 +2177,66 @@
               (test-assert "markdown has title header"
                            (string-prefix? "# badb conversation" md))
               (test-assert "markdown has exported stamp" (string-contains md "**Exported:**"))
-              (test-assert "markdown has message count" (string-contains md "**Messages:** 2"))
+              (test-assert "markdown has message count"
+                           (string-contains md "**Messages:** 2"))
               (test-assert "user heading present" (string-contains md "## User"))
               (test-assert "assistant heading present" (string-contains md "## Assistant"))
               (test-assert "thinking blockquoted" (string-contains md "> hmm"))
               (test-assert "content recorded" (string-contains md "hi there"))
               (test-assert "tool-call heading titlecased"
                            (string-contains
-                             (format-conversation-markdown
-                               '(((role . "tool-call") (content . "read_file"))))
+                             (format-conversation-markdown '(((role . "tool-call") (content . "read_file"))))
                              "## Tool Call"))
               (test-assert "symbol role becomes heading"
                            (string-contains
                              (format-conversation-markdown '(((role . user) (content . "x"))))
                              "## User"))
               (test-assert "empty markdown is just the header"
-                           (and (string-prefix? "# badb conversation\n\n- **Exported:** "
-                                                (format-conversation-markdown '()))
-                                (string-contains (format-conversation-markdown '())
-                                                 "- **Messages:** 0\n\n"))))
-            (let* ((tmp (string-append "/tmp/badb-export-test-" (number->string (getpid))))
-                   (path (string-append tmp "/conversation.md"))
-                   (here (getcwd)))
+                           (and
+                             (string-prefix?
+                               "# badb conversation\n\n- **Exported:** "
+                               (format-conversation-markdown '()))
+                             (string-contains (format-conversation-markdown '()) "- **Messages:** 0\n\n"))))
+            (let*
+                ((tmp
+                   (string-append
+                     (mkdtemp "/tmp/badb-export-test-XXXXXX")
+                     (number->string (getpid))))
+                 (path (string-append tmp "/conversation.md"))
+                 (here (getcwd)))
               (dynamic-wind
                 (lambda ()
                   (system* "rm" "-rf" tmp)
                   (mkdir tmp))
                 (lambda ()
-                  (let ((res (export-conversation-markdown!
-                               '(((role . "user") (content . "hello")))
-                               path)))
+                  (let
+                      ((res
+                         (export-conversation-markdown! '(((role . "user") (content . "hello"))) path)))
                     (test-assert "export to explicit path returns ok" (eq? (car res) 'ok))
                     (test-assert "export echoes target path" (string=? (cdr res) path))
                     (test-assert "export file exists" (file-exists? path))
                     (test-assert "export file is pretty markdown"
                                  (string-prefix? "# badb conversation"
                                                  (call-with-input-file path get-string-all))))
-                  (test-assert "export to a directory fails gracefully"
-                               (eq? (car (export-conversation-markdown!
-                                           '(((role . "user") (content . "x")))
-                                           tmp))
-                                    'err))
+                  (test-assert
+                    "export to a directory fails gracefully"
+                    (eq?
+                      (car (export-conversation-markdown! '(((role . "user") (content . "x"))) tmp))
+                      'err))
                   (chdir tmp)
-                  (let ((res (export-conversation-markdown!
-                               '(((role . "user") (content . "hello"))))))
-                    (test-assert "default export lands in the startup directory"
-                                 (and (eq? (car res) 'ok)
-                                      (string-prefix? (string-append tmp "/") (cdr res))
-                                      (file-exists? (cdr res)))))
-                  (let* ((st (make-tui-state))
-                         (out (string-append tmp "/dispatched.md")))
+                  (let
+                      ((res (export-conversation-markdown! '(((role . "user") (content . "hello"))))))
+                    (test-assert
+                      "default export lands in the startup directory"
+                      (and (eq? (car res) 'ok)
+                           (string-prefix? (string-append tmp "/") (cdr res))
+                           (file-exists? (cdr res)))))
+                  (let*
+                      ((st (make-tui-state)) (out (string-append tmp "/dispatched.md")))
                     (tui-add-msg! st "user" "hello")
                     (tui-handle-command! st (cons "export" out) '())
                     (test-assert "/export reports the dump path"
-                                 (string-contains
-                                   (assoc-ref (last (tui-messages st)) 'content)
-                                   "dumped to"))
+                                 (string-contains (assoc-ref (last (tui-messages st)) 'content) "dumped to"))
                     (test-assert "/export wrote the file" (file-exists? out))))
                 (lambda ()
                   (chdir here)
@@ -3213,7 +3342,9 @@
 (test-group "ui-xb3-scheme-eval-policy"
             (let*
                 ((reg (make-registry))
-                 (jrn (make-journal "/tmp/badb-test-tui-xb3-jrn.jsonl"))
+                 (jrn
+                   (make-journal
+                     (string-append (mkdtemp "/tmp/badb-tui-spec-XXXXXX") "/xb3-jrn.jsonl")))
                  (rollback-mgr
                    (make-rollback-manager #:workspace-dir (getcwd) #:registry reg #:journal jrn))
                  (verifier (make-verifier))

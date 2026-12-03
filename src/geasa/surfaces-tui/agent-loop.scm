@@ -82,7 +82,8 @@ and return a notice string with placeholders and /image preview hints, or #f."
 
 (define (tui-poll-steering-input! st on-command!)
         "Drain queued mid-run safe commands via ON-COMMAND! and return 'stop,
-'urgent-steer, or #f."
+'urgent-steer, or #f.  Command failures are logged to the transcript
+instead of being silently swallowed."
         (let
             ((pending-cmds
                (with-mutex (tui-steering-mutex st)
@@ -95,8 +96,8 @@ and return a notice string with placeholders and /image preview hints, or #f."
               (catch #t
                 (lambda ()
                   (on-command! pair))
-                (lambda _
-                  #f)))
+                (lambda (key . args)
+                  (tui-add-err-msg! st (format #f "Mid-run command failed (~a): ~s" key args)))))
             pending-cmds)
           (cond
             ((tui-force-stop-requested? st) 'stop)
@@ -106,19 +107,109 @@ and return a notice string with placeholders and /image preview hints, or #f."
             (else
               ;; The urgent entry was already consumed by the react loop; clear the
               ;; flag so the continued run is not stopped again on every delta.
-              (when (tui-urgent-steer-requested? st)
-                (set-tui-urgent-steer-requested?! st #f))
+              (when (tui-urgent-steer-requested? st) (set-tui-urgent-steer-requested?! st #f))
               #f))))
 
+(define %react-stream-cache (make-weak-key-hash-table))
+
+(define %stream-rebuild-interval (quotient internal-time-units-per-second 15))
+
+(define (tui-flush-react-stream-message! st)
+        "Rebuild the in-flight ReAct streaming placeholder from the accumulated
+chunk buffers immediately (unthrottled).  Called at stream end so the
+committed card always reflects the final chunk."
+        (let
+            ((react-stream-content
+               (string-concatenate (reverse (tui-react-stream-content-chunks st))))
+             (react-stream-thoughts
+               (string-concatenate (reverse (tui-react-stream-thoughts-chunks st)))))
+          (call-with-values
+            (lambda ()
+              (split-thoughts-and-content react-stream-content))
+            (lambda (inline-th inline-ct)
+              (let*
+                  ((total-th
+                     (cond
+                       ((and (non-empty-string? react-stream-thoughts) inline-th)
+                         (string-append react-stream-thoughts "\n\n" inline-th))
+                       ((non-empty-string? react-stream-thoughts) react-stream-thoughts)
+                       (else inline-th)))
+                   (updated
+                     (cons (cons 'streaming #t)
+                           (default-collapse-message
+                             `((role . "assistant") (thoughts . ,total-th) (content . ,inline-ct))))))
+                (let ((idx (react-stream-placeholder-index st)))
+                  (if idx
+                    (set-tui-messages! st (replace-nth (tui-messages st) idx updated))
+                    ;; No placeholder yet: only append when there is something to show.
+                    (when
+                        (or (pair? (tui-react-stream-content-chunks st))
+                            (pair? (tui-react-stream-thoughts-chunks st)))
+                      (set-tui-messages! st (append (tui-messages st) (list updated)))))))))))
+
+(define
+  (tui-render-direct-stream-placeholder! st
+                                         target-cell
+                                         content-chunks
+                                         thoughts-chunks)
+  "Rebuild the direct-stream placeholder card from the accumulated chunk
+lists (one concatenation per call; callers throttle to ~15/second plus a
+final flush at stream end)."
+  (let
+      ((raw-api-content (string-concatenate (reverse content-chunks)))
+       (raw-api-thoughts (string-concatenate (reverse thoughts-chunks))))
+    (call-with-values
+      (lambda ()
+        (split-thoughts-and-content raw-api-content))
+      (lambda (inline-th inline-ct)
+        (let*
+            ((total-th
+               (cond
+                 ((and (not (string-null? raw-api-thoughts)) inline-th)
+                   (string-append raw-api-thoughts "\n\n" inline-th))
+                 ((not (string-null? raw-api-thoughts)) raw-api-thoughts)
+                 (else inline-th)))
+             (updated-msg
+               (default-collapse-message
+                 `((role . "assistant") (thoughts . ,total-th) (content . ,inline-ct)))))
+          (if (pair? target-cell)
+            (set-car! target-cell updated-msg)
+            (set-tui-messages! st
+                               (append (drop-right (tui-messages st) 1) (list updated-msg)))))))))
+
 (define (react-stream-placeholder-index st)
-        (list-index
-          (lambda (m)
-            (assoc-ref m 'streaming))
-          (tui-messages st)))
+        "Return the index of the in-flight 'streaming message in ST.  The index
+is cached per <tui-state> and validated in O(1); it is recomputed only
+when the cached position no longer holds the streaming placeholder."
+        (let*
+            ((msgs (tui-messages st))
+             (cache (hashq-ref %react-stream-cache st #f))
+             (cached (and (pair? cache) (car cache))))
+          (if
+              (and (integer? cached)
+                   (< cached (length msgs))
+                   (assoc-ref (list-ref msgs cached) 'streaming))
+            cached
+            (let
+                ((idx
+                   (list-index
+                     (lambda (m)
+                       (assoc-ref m 'streaming))
+                     msgs)))
+              (hashq-set! %react-stream-cache
+                          st
+                          (cons idx
+                                (if (pair? cache)
+                                  (cdr cache)
+                                  0)))
+              idx))))
 
 (define
   (tui-update-react-stream-message! st delta type)
-  "Update the in-flight streaming assistant card on ST with DELTA of TYPE."
+  "Update the in-flight streaming assistant card on ST with DELTA of TYPE.
+Chunks are consed onto the buffers in O(1); the expensive placeholder
+rebuild (concatenating every chunk + rescanning the transcript) is
+throttled to ~15 rebuilds per second and always flushed at stream end."
   (with-mutex (tui-render-mutex st)
               (cond
                 ((eq? type 'thought)
@@ -141,33 +232,28 @@ and return a notice string with placeholders and /image preview hints, or #f."
                                             "TOOL CALL..."))))
                 (else #f))
               (let
-                  ((react-stream-content
-                     (string-concatenate (reverse (tui-react-stream-content-chunks st))))
-                   (react-stream-thoughts
-                     (string-concatenate (reverse (tui-react-stream-thoughts-chunks st)))))
-                (call-with-values
-                  (lambda ()
-                    (split-thoughts-and-content react-stream-content))
-                  (lambda (inline-th inline-ct)
-                    (let*
-                        ((total-th
-                           (cond
-                             ((and (non-empty-string? react-stream-thoughts) inline-th)
-                               (string-append react-stream-thoughts "\n\n" inline-th))
-                             ((non-empty-string? react-stream-thoughts) react-stream-thoughts)
-                             (else inline-th)))
-                         (updated
-                           (cons (cons 'streaming #t)
-                                 (default-collapse-message
-                                   `((role . "assistant") (thoughts . ,total-th) (content . ,inline-ct)))))
-                         (idx (react-stream-placeholder-index st)))
-                      (if idx
-                        (set-tui-messages! st (replace-nth (tui-messages st) idx updated))
-                        (set-tui-messages! st (append (tui-messages st) (list updated))))))))))
+                  ((now (get-internal-real-time)) (cache (hashq-ref %react-stream-cache st #f)))
+                (when
+                    (>=
+                      (- now
+                         (if (pair? cache)
+                           (cdr cache)
+                           0))
+                      %stream-rebuild-interval)
+                  (hashq-set! %react-stream-cache
+                              st
+                              (cons
+                                (if (pair? cache)
+                                  (car cache)
+                                  #f)
+                                now))
+                  (tui-flush-react-stream-message! st)))))
 
 (define (tui-commit-react-stream-message! st)
-        "Drop the 'streaming flag from the streamed assistant card so it stays permanent."
+        "Drop the 'streaming flag from the streamed assistant card so it stays
+permanent.  The card content is flushed first so it is current."
         (with-mutex (tui-render-mutex st)
+                    (tui-flush-react-stream-message! st)
                     (set-tui-messages! st
                                        (map
                                          (lambda (m)
@@ -189,9 +275,10 @@ and return a notice string with placeholders and /image preview hints, or #f."
                                          (tui-messages st)))))
 
 (define (tui-reset-react-stream-state! st)
-        "Clear ST's accumulated stream chunk buffers."
+        "Clear ST's accumulated stream chunk buffers and the placeholder cache."
         (set-tui-react-stream-content-chunks! st '())
-        (set-tui-react-stream-thoughts-chunks! st '()))
+        (set-tui-react-stream-thoughts-chunks! st '())
+        (hashq-remove! %react-stream-cache st))
 
 (define (tui-throttled-stream-render! st)
         "Rate-limit streaming repaints to ~15fps on ST."
@@ -525,7 +612,7 @@ and set urgent-steer-requested?."
                                                    `((role . "assistant") (thoughts . #f) (content . "")))))))
         (tui-render! st)
         (let
-            ((raw-api-thoughts "") (raw-api-content "") (again? #f))
+            ((content-chunks '()) (thoughts-chunks '()) (last-rebuild 0) (again? #f))
           (catch #t
             (lambda ()
               (let
@@ -549,36 +636,45 @@ and set urgent-steer-requested?."
                                             (lambda ()
                                               (determine-step-content delta))
                                             (lambda (ct rc)
-                                              (set! raw-api-content (string-append raw-api-content ct))
-                                              (set! raw-api-thoughts (string-append raw-api-thoughts (or rc ""))))))
-                                        ((eq? chunk-type 'thought)
-                                          (set! raw-api-thoughts (string-append raw-api-thoughts delta)))
-                                        (else (set! raw-api-content (string-append raw-api-content delta))))
-                                      (call-with-values
-                                        (lambda ()
-                                          (split-thoughts-and-content raw-api-content))
-                                        (lambda (inline-th inline-ct)
-                                          (let*
-                                              ((total-th
-                                                 (cond
-                                                   ((and (not (string-null? raw-api-thoughts)) inline-th)
-                                                     (string-append raw-api-thoughts "\n\n" inline-th))
-                                                   ((not (string-null? raw-api-thoughts)) raw-api-thoughts)
-                                                   (else inline-th)))
-                                               (updated-msg
-                                                 (default-collapse-message
-                                                   `((role . "assistant") (thoughts . ,total-th) (content . ,inline-ct)))))
-                                            (if (pair? target-cell)
-                                              (set-car! target-cell updated-msg)
-                                              (set-tui-messages! st
-                                                                 (append (drop-right (tui-messages st) 1) (list updated-msg))))
-                                            (tui-throttled-stream-render! st)
-                                            #t)))))))
+                                              (set! content-chunks (cons (or ct "") content-chunks))
+                                              (set! thoughts-chunks (cons (or rc "") thoughts-chunks)))))
+                                        ((eq? chunk-type 'thought) (set! thoughts-chunks (cons delta thoughts-chunks)))
+                                        (else (set! content-chunks (cons delta content-chunks))))
+                                      (let ((now (get-internal-real-time)))
+                                        (when
+                                            (>= (- now last-rebuild) %stream-rebuild-interval)
+                                          (set! last-rebuild now)
+                                          (call-with-values
+                                            (lambda ()
+                                              (split-thoughts-and-content (string-concatenate (reverse content-chunks))))
+                                            (lambda (inline-th inline-ct)
+                                              (let*
+                                                  ((raw-api-thoughts (string-concatenate (reverse thoughts-chunks)))
+                                                   (total-th
+                                                     (cond
+                                                       ((and (not (string-null? raw-api-thoughts)) inline-th)
+                                                         (string-append raw-api-thoughts "\n\n" inline-th))
+                                                       ((not (string-null? raw-api-thoughts)) raw-api-thoughts)
+                                                       (else inline-th)))
+                                                   (updated-msg
+                                                     (default-collapse-message
+                                                       `((role . "assistant") (thoughts . ,total-th) (content . ,inline-ct)))))
+                                                (if (pair? target-cell)
+                                                  (set-car! target-cell updated-msg)
+                                                  (set-tui-messages! st
+                                                                     (append (drop-right (tui-messages st) 1) (list updated-msg))))
+                                                (tui-throttled-stream-render! st)
+                                                #t)))))))))
                               #:max-tokens
                               (or (badb-config-model-max-tokens (tui-cfg st)) 4096))
+                (tui-render-direct-stream-placeholder! st
+                                                       (last-pair (tui-messages st))
+                                                       content-chunks
+                                                       thoughts-chunks)
                 (set-tui-llm-history! st
                                       (append (tui-llm-history st)
-                                              `(((role . "assistant") (content . ,raw-api-content)))))
+                                              `(((role . "assistant")
+                                                 (content . ,(string-concatenate (reverse content-chunks)))))))
                 (when
                     (and (tui-urgent-steer-requested? st)
                          (not (tui-force-stop-requested? st))
@@ -595,18 +691,25 @@ and set urgent-steer-requested?."
                   (set-tui-urgent-steer-requested?! st #f)
                   (set! again? #t))))
             (lambda (key . args)
-              (when
-                  (and (string? raw-api-content)
-                       (not (string-null? (string-trim-both raw-api-content))))
-                (set-tui-llm-history! st
-                                      (append (tui-llm-history st)
-                                              (list
-                                                (append
-                                                  `((role . "assistant")
-                                                    ,@(if (non-empty-string? raw-api-thoughts)
-                                                        `((reasoning_content . ,raw-api-thoughts))
-                                                        '()))
-                                                  `((content . ,raw-api-content)))))))
+              (let
+                  ((raw-api-content (string-concatenate (reverse content-chunks)))
+                   (raw-api-thoughts (string-concatenate (reverse thoughts-chunks))))
+                (tui-render-direct-stream-placeholder! st
+                                                       (last-pair (tui-messages st))
+                                                       content-chunks
+                                                       thoughts-chunks)
+                (when
+                    (and (string? raw-api-content)
+                         (not (string-null? (string-trim-both raw-api-content))))
+                  (set-tui-llm-history! st
+                                        (append (tui-llm-history st)
+                                                (list
+                                                  (append
+                                                    `((role . "assistant")
+                                                      ,@(if (non-empty-string? raw-api-thoughts)
+                                                          `((reasoning_content . ,raw-api-thoughts))
+                                                          '()))
+                                                    `((content . ,raw-api-content))))))))
               (tui-add-err-msg! st (format #f "Stream error (~a): ~s" key args))))
           (if again?
             'urgent-continue

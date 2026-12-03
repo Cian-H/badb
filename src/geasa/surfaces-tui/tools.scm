@@ -81,17 +81,17 @@
                (geasa capabilities-git plugin)
                #:use-module
                (geasa capabilities-lsp plugin)
+               #:use-module
+               (geasa surfaces-geis-updater plugin)
                #:export
-               (spec-tool-format-failure spec-tool-lock
-                                         spec-tool-verify
-                                         spec-tool-list-locked-specs
-                                         spec-tool-status
-                                         register-spec-tools!
-                                         build-geis-add-prompt
-                                         exec-shell-tool-impl
-                                         geis-tui-enabled?
-                                         register-builtin-tui-tools!
-                                         auto-start-mcp-servers!))
+               (spec-tool-lock spec-tool-verify
+                               spec-tool-status
+                               register-spec-tools!
+                               build-geis-add-prompt
+                               exec-shell-tool-impl
+                               geis-tui-enabled?
+                               register-builtin-tui-tools!
+                               auto-start-mcp-servers!))
 
 ;;;
 ;;; Kernel-Owned Spec Gate Tools
@@ -354,7 +354,8 @@ FEATURE-ID into the kernel-owned locked spec store."
                                                                         (catch #t
                                                                           (lambda ()
                                                                             (discover-and-mount-project-geasa! reg #:workspace (getcwd))
-                                                                            (mount-bundle-workflows! reg #:workspace (getcwd)))
+                                                                            (mount-bundle-workflows! reg #:workspace (getcwd))
+                                                                            (clear-local-mod-cache!))
                                                                           (lambda (key . err-args)
                                                                             (format (current-error-port)
                                                                                     "warning: project geasa mount failed: ~s ~s~%"
@@ -536,13 +537,13 @@ unbounded raw search on the next turn."
   (when
       (and (procedure? handoff-runner)
            (geis-tui-enabled? "surfaces-tui-handoff" workspace))
-    (register-tui-handoff-tool! reg #:config config #:runner handoff-runner)
-    (when
-        (geis-tui-enabled? "runtimes-editor" workspace)
-      (register-editor-tools! reg))
-    (when
-        (geis-tui-enabled? "capabilities-tui-git" workspace)
-      (register-tui-git-tools! reg)))
+    (register-tui-handoff-tool! reg #:config config #:runner handoff-runner))
+  (when
+      (geis-tui-enabled? "runtimes-editor" workspace)
+    (register-editor-tools! reg))
+  (when
+      (geis-tui-enabled? "capabilities-tui-git" workspace)
+    (register-tui-git-tools! reg))
   (when
       (geis-tui-enabled? "capabilities-structural-editing" workspace)
     (register-structural-editing-tools! reg
@@ -569,13 +570,17 @@ unbounded raw search on the next turn."
     (register-subagent-tools! reg #:client client))
   (when (geis-tui-enabled? "agents-tool" workspace)
     (register-investigate-tools! reg #:client client))
-  (when (geis-tui-enabled? "agents-verify-tests" workspace)
+  (when
+      (geis-tui-enabled? "agents-verify-tests" workspace)
     (register-verify-tests-tool! reg #:client client))
-  (when (geis-tui-enabled? "agents-code-review" workspace)
+  (when
+      (geis-tui-enabled? "agents-code-review" workspace)
     (register-code-review-tool! reg #:client client))
-  (when (geis-tui-enabled? "agents-extract-chunks" workspace)
+  (when
+      (geis-tui-enabled? "agents-extract-chunks" workspace)
     (register-extract-chunks-tool! reg #:client client))
-  (when (geis-tui-enabled? "agents-verified-lookup" workspace)
+  (when
+      (geis-tui-enabled? "agents-verified-lookup" workspace)
     (register-verified-lookup-tool! reg #:client client #:workspace workspace))
   ;; 6. Sandboxed Scheme evaluation
   (when
@@ -662,7 +667,7 @@ unbounded raw search on the next turn."
                                          "PASS"
                                          "FAIL")
                                        (assoc-ref res 'exit-code)
-                                       (assoc-ref res 'output))))
+                                       (%bounded-shell-output (or cmd "./scripts/test") (assoc-ref res 'output)))))
                     '((description . "Run project test suite and return verdict")
                       (_badb_defer . #t)
                       (parameters .
@@ -872,7 +877,8 @@ unbounded raw search on the next turn."
   (catch #t
     (lambda ()
       (discover-and-mount-project-geasa! reg #:workspace workspace)
-      (mount-bundle-workflows! reg #:workspace workspace))
+      (mount-bundle-workflows! reg #:workspace workspace)
+      (clear-local-mod-cache!))
     (lambda (key . args)
       (format (current-error-port)
               "warning: project geasa mount failed: ~s ~s~%"

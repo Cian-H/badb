@@ -97,16 +97,18 @@ Returns (ok . PATH) on success or (err . MESSAGE) on failure."
             (cons 'err (format #f "Dump failed (~a): ~s" key args)))))
 
 (define (string-replace-all s needle replacement)
-        "Return S with every occurrence of NEEDLE replaced by REPLACEMENT."
-        (let ((idx (string-contains s needle)))
-          (if idx
-            (string-append (substring s 0 idx)
-                           replacement
-                           (string-replace-all
-                             (substring s (+ idx (string-length needle)))
-                             needle
-                             replacement))
-            s)))
+        "Return S with every occurrence of NEEDLE replaced by REPLACEMENT.
+Single pass: scans S once with string-contains and joins the pieces, so
+redaction over a whole transcript is linear instead of quadratic."
+        (let ((nlen (string-length needle)))
+          (if (or (not (string? s)) (zero? nlen))
+            s
+            (let loop
+              ((i 0) (acc '()))
+              (let ((idx (string-contains s needle i)))
+                (if idx
+                  (loop (+ idx nlen) (cons replacement (cons (substring s i idx) acc)))
+                  (string-join (reverse (cons (substring s i) acc)) "")))))))
 
 (define (redact-known-secrets obj secrets)
         "Return a copy of OBJ with every occurrence of each string in SECRETS

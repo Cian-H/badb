@@ -21,7 +21,8 @@
     geis-updater-entry-badge
     geis-updater-banner-text
     geis-updater-cycle-mode!
-    geis-updater-startup-notice))
+    geis-updater-startup-notice
+    clear-local-mod-cache!))
 
 (define (entry-fid entry)
         (if (pair? entry) (car entry) ""))
@@ -57,7 +58,7 @@
 
 (define (cached-locally-modified! scope fid ws)
         (let*
-            ((key (cons scope fid)) (existing (hash-get-handle %local-mod-cache key)))
+            ((key (list scope fid ws)) (existing (hash-get-handle %local-mod-cache key)))
           (if existing
             (cdr existing)
             (let
@@ -172,6 +173,7 @@
     (if (and (string? url) (string? path))
       (begin
         (geis-pkg-install! url path #:ref ref #:scope scope #:workspace workspace)
+        (clear-local-mod-cache!)
         #t)
       #f)))
 
