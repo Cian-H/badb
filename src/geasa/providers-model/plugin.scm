@@ -80,4 +80,12 @@
                  decode-structured-payload
                  clean-json-string
                  extract-finish-reason
-                 known-provider-profiles))
+                 known-provider-profiles
+                 %request-connect-timeout-seconds
+                 curl-timeout-args
+                 register-stream-killer!
+                 unregister-stream-killer!
+                 kill-stream-subprocesses!
+                 make-activity-stamped-callback
+                 spawn-stream-watchdog
+                 stop-stream-watchdog))

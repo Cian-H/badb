@@ -36,6 +36,8 @@
                (srfi srfi-1)
                #:use-module
                (srfi srfi-13)
+               #:use-module
+               (ice-9 threads)
                #:export
                (strip-internal-tool-keys format-chat-request
                                          extract-chat-delta
@@ -65,7 +67,11 @@
                                          fetch-model-context-limit
                                          valid-endpoint-uri?
                                          clean-json-string
-                                         extract-finish-reason))
+                                         extract-finish-reason
+                                         %stream-idle-report-seconds
+                                         make-activity-stamped-callback
+                                         spawn-stream-watchdog
+                                         stop-stream-watchdog))
 
 ;;;
 ;;; Chat Request Formatting
@@ -774,7 +780,15 @@ Returns (values retryable? kind provider-delay err-msg) where kind is one of
            ((and (string? body-str) (not (string-null? body-str))) body-str)
            (else (format #f "HTTP ~a error" code))))
        (provider-delay (parse-retry-delay-seconds headers body-str))
-       (combined (string-append (or body-str "") " " (or err-msg "")))
+       (combined
+         (string-append
+           (if (string? body-str)
+             body-str
+             "")
+           " "
+           (if (string? err-msg)
+             err-msg
+             "")))
        (transient-markers?
          (or provider-delay
              (string-contains-any? combined
@@ -837,7 +851,9 @@ PROVIDER-DELAY when supplied and capped at MAX-DELAY."
                   (close-port body))
                 (lambda _
                   #f))
-              text))
+              (if (string? text)
+                text
+                "")))
           (else (response-body->string body ""))))
 
 (define*
@@ -970,6 +986,73 @@ Returns the response content text string, or parsed JSON alist if raw? is #t."
             parsed
             (or (extract-chat-content parsed) parsed)))))))
 
+(define %stream-idle-report-seconds 15)
+
+(define
+  (make-activity-stamped-callback chunk-callback last-activity)
+  "Wrap CHUNK-CALLBACK so each delivered chunk stamps LAST-ACTIVITY with
+the current internal run time before the delta reaches the caller."
+  (lambda args
+    (set-car! last-activity (get-internal-real-time))
+    (apply chunk-callback args)))
+
+(define
+  (spawn-stream-watchdog should-interrupt? on-wait last-activity owner)
+  "Start a watchdog thread for OWNER's in-flight stream. When
+SHOULD-INTERRUPT? returns #t the transport subprocess is killed, so a read
+blocked on its output unblocks with EOF. After %stream-idle-report-seconds
+of silence ON-WAIT is called with the idle time in seconds. Returns a
+watchdog record, or #f when SHOULD-INTERRUPT? is not a procedure."
+  (if (procedure? should-interrupt?)
+    (let*
+        ((done? (list #f))
+         (thread
+           (call-with-new-thread
+             (lambda ()
+               (let loop
+                 ()
+                 (unless (car done?)
+                   (if
+                       (catch #t
+                         (lambda ()
+                           (should-interrupt?))
+                         (lambda _
+                           #f))
+                     (begin (set-car! done? #t) (kill-stream-subprocesses! owner))
+                     (begin
+                       (let
+                           ((idle
+                              (quotient
+                                (- (get-internal-real-time) (car last-activity))
+                                internal-time-units-per-second)))
+                         (when
+                             (and (procedure? on-wait)
+                                  (>= idle %stream-idle-report-seconds)
+                                  (zero? (modulo idle %stream-idle-report-seconds)))
+                           (catch #t
+                             (lambda ()
+                               (on-wait idle))
+                             (lambda _
+                               #f))))
+                       (sleep 1)
+                       (loop)))))))))
+      (vector thread done?))
+    #f))
+
+(define (stop-stream-watchdog watchdog)
+        "Mark WATCHDOG done and cancel its thread."
+        (when (vector? watchdog)
+          (let
+              ((thread (vector-ref watchdog 0)) (done? (vector-ref watchdog 1)))
+            (set-car! done? #t)
+            (when
+                (and (thread? thread) (not (thread-exited? thread)))
+              (catch #t
+                (lambda ()
+                  (cancel-thread thread))
+                (lambda _
+                  #f))))))
+
 (define*
   (model-stream client
                 messages
@@ -982,7 +1065,9 @@ Returns the response content text string, or parsed JSON alist if raw? is #t."
                 (http-poster #f)
                 (max-retries #f)
                 (retry-delay-sec #f)
-                (reasoning-effort (current-reasoning-effort)))
+                (reasoning-effort (current-reasoning-effort))
+                (should-interrupt? #f)
+                (on-wait #f))
   "Initiate a streaming chat request, calling (CHUNK-CALLBACK payload type)
 as SSE chunks arrive. PAYLOAD is a text delta string with TYPE 'content or
 'thought, a raw streamed tool-call fragment alist with TYPE 'tool-call
@@ -1044,17 +1129,21 @@ Returns 'done or 'eof."
                               #:error-label
                               "model-stream HTTP request failed"))
       (lambda (_response body-port)
-        (let
+        (let*
             ((port
                (if (port? body-port)
                  body-port
                  (open-input-string
                    (if (string? body-port)
                      body-port
-                     "")))))
+                     ""))))
+             (last-activity (list (get-internal-real-time)))
+             (watchdog-cell (list #f))
+             (chunk-callback (make-activity-stamped-callback chunk-callback last-activity)))
           (dynamic-wind
             (lambda ()
-              #t)
+              (set-car! watchdog-cell
+                        (spawn-stream-watchdog should-interrupt? on-wait last-activity (current-thread))))
             (lambda ()
               (let*
                   ((result
@@ -1137,6 +1226,8 @@ Returns 'done or 'eof."
                   'done
                   result)))
             (lambda ()
+              (stop-stream-watchdog (car watchdog-cell))
+              (set-car! watchdog-cell #f)
               (when (and (port? port) (not (port-closed? port))) (close-port port)))))))))
 
 ;;;

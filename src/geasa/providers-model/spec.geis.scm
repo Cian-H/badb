@@ -5,7 +5,8 @@
 
 (define-module (test test-model) #:use-module
                (srfi srfi-64)
-               #:use-module (badb spec)
+               #:use-module
+               (badb spec)
                #:use-module
                (json)
                #:use-module
@@ -21,7 +22,11 @@
                #:use-module
                (geasa providers-model plugin)
                #:use-module
-               (geasa providers-model openai))
+               (geasa providers-model openai)
+               #:use-module
+               (ice-9 threads)
+               #:use-module
+               (geasa providers-model mock))
 
 (spec-begin "providers-model")
 
@@ -274,50 +279,46 @@
 (test-group "parse-sse-line"
             ;; Normal data lines
             (test-equal "parse normal data line with space"
-                        "{\"choices\": [1]}" (parse-sse-line "data: {\"choices\": [1]}"))
-
-            (test-equal "parse normal data line without space after colon"
-                        "{\"foo\": 42}" (parse-sse-line "data:{\"foo\": 42}"))
-
-            (test-equal "parse plain text data line" "hello world" (parse-sse-line "data: hello world"))
-
-            (test-equal "parse data line with CRLF trailing" "test payload" (parse-sse-line "data: test payload\r\n"))
-
-            (test-equal "parse data line preserving secondary leading space"
-                        "  two leading spaces" (parse-sse-line "data:   two leading spaces"))
-
+                        "{\"choices\": [1]}"
+                        (parse-sse-line "data: {\"choices\": [1]}"))
+            (test-equal
+              "parse normal data line without space after colon"
+              "{\"foo\": 42}"
+              (parse-sse-line "data:{\"foo\": 42}"))
+            (test-equal "parse plain text data line"
+                        "hello world"
+                        (parse-sse-line "data: hello world"))
+            (test-equal "parse data line with CRLF trailing"
+                        "test payload"
+                        (parse-sse-line "data: test payload\r\n"))
+            (test-equal
+              "parse data line preserving secondary leading space"
+              "  two leading spaces"
+              (parse-sse-line "data:   two leading spaces"))
             ;; Empty lines and whitespace
             (test-equal "empty string returns #f" #f (parse-sse-line ""))
-
             (test-equal "whitespace string returns #f" #f (parse-sse-line "   "))
-
             (test-equal "CRLF only returns #f" #f (parse-sse-line "\r\n"))
-
             (test-equal "LF only returns #f" #f (parse-sse-line "\n"))
-
             ;; Comments (lines beginning with ':')
             (test-equal "comment line returns #f" #f (parse-sse-line ": ping"))
-
             (test-equal "bare colon returns #f" #f (parse-sse-line ":"))
-
             (test-equal "comment with no space returns #f" #f (parse-sse-line ":keepalive"))
-
             (test-equal "comment with CRLF returns #f" #f (parse-sse-line ": comment\r"))
-
             ;; Stream completion [DONE]
             (test-equal "data: [DONE] returns 'done" 'done (parse-sse-line "data: [DONE]"))
-
-            (test-equal "data: [DONE] with CRLF returns 'done" 'done (parse-sse-line "data: [DONE]\r\n"))
-
-            (test-equal "data:[DONE] without space returns 'done" 'done (parse-sse-line "data:[DONE]"))
-
+            (test-equal
+              "data: [DONE] with CRLF returns 'done"
+              'done
+              (parse-sse-line "data: [DONE]\r\n"))
+            (test-equal
+              "data:[DONE] without space returns 'done"
+              'done
+              (parse-sse-line "data:[DONE]"))
             (test-equal "bare [DONE] returns 'done" 'done (parse-sse-line "[DONE]"))
-
             ;; Other SSE event fields ignored
             (test-equal "event: field returns #f" #f (parse-sse-line "event: ping"))
-
             (test-equal "id: field returns #f" #f (parse-sse-line "id: 1234"))
-
             (test-equal "retry: field returns #f" #f (parse-sse-line "retry: 1000")))
 
 ;;;
@@ -909,42 +910,67 @@ data: [DONE]
 ;;; Request Timeout (curl transport bounding)
 ;;;
 (test-group "model-request-timeout"
-            (test-equal "default timeout is 600 seconds"
-                        600 (%request-timeout-seconds))
+            (test-equal
+              "default request deadline is 300 seconds"
+              300
+              (%request-timeout-seconds))
+            (test-equal
+              "default connect timeout is 30 seconds"
+              30
+              (%request-connect-timeout-seconds))
+            (test-equal
+              "curl timeout flags carry connect and total bounds"
+              (list "--connect-timeout" "30" "--max-time" "300")
+              (parameterize
+                ((%request-connect-timeout-seconds 30) (%request-timeout-seconds 300))
+                (curl-timeout-args)))
+            (test-equal
+              "disabled timeouts emit no curl flags"
+              '()
+              (parameterize
+                ((%request-connect-timeout-seconds 0) (%request-timeout-seconds 0))
+                (curl-timeout-args)))
             (test-equal "parameterize overrides the timeout"
-                        42 (parameterize ((%request-timeout-seconds 42))
-                                         (%request-timeout-seconds)))
-            (test-assert "timeout disabled means unbounded web-client transport"
-                         (parameterize ((%request-timeout-seconds 0))
-                                       (not (> (%request-timeout-seconds) 0))))
+                        42
+                        (parameterize ((%request-timeout-seconds 42)) (%request-timeout-seconds)))
+            (test-assert
+              "timeout disabled means unbounded web-client transport"
+              (parameterize ((%request-timeout-seconds 0))
+                            (not (> (%request-timeout-seconds) 0))))
             ;; End-to-end: a request against a listening-but-silent socket hangs;
             ;; curl --max-time cuts it and model-complete surfaces an HTTP error
             ;; within the bound instead of freezing forever.
-            (test-assert "hung endpoint surfaces as an error within the timeout"
-                         (let* ((server (socket AF_INET SOCK_STREAM 0))
-                                (_ (setsockopt server SOL_SOCKET SO_REUSEADDR 1))
-                                (_2 (bind server AF_INET INADDR_LOOPBACK 0))
-                                (_3 (listen server 1))
-                                (port (sockaddr:port (getsockname server)))
-                                (client (make-model-client
-                                          #:endpoint (format #f "http://127.0.0.1:~a/v1" port)
-                                          #:model "m"))
-                                (start (get-internal-run-time))
-                                (outcome
-                                  (parameterize ((%request-timeout-seconds 2))
-                                                (catch #t
-                                                  (lambda ()
-                                                    (model-complete client
-                                                                    '(((role . "user") (content . "hi")))
-                                                                    #:max-tokens 10
-                                                                    #:raw? #t)
-                                                    'no-error)
-                                                  (lambda args args)))))
-                           (close-port server)
-                           (format (current-error-port) "hung outcome: ~s~%" outcome)
-                           (and (pair? outcome)
-                                (< (- (get-internal-run-time) start)
-                                   (* 10 internal-time-units-per-second))))))
+            (test-assert
+              "hung endpoint surfaces as an error within the timeout"
+              (let*
+                  ((server (socket AF_INET SOCK_STREAM 0))
+                   (_ (setsockopt server SOL_SOCKET SO_REUSEADDR 1))
+                   (_2 (bind server AF_INET INADDR_LOOPBACK 0))
+                   (_3 (listen server 1))
+                   (port (sockaddr:port (getsockname server)))
+                   (client
+                     (make-model-client #:endpoint
+                                        (format #f "http://127.0.0.1:~a/v1" port)
+                                        #:model
+                                        "m"))
+                   (start (get-internal-run-time))
+                   (outcome
+                     (parameterize ((%request-timeout-seconds 2))
+                                   (catch #t
+                                     (lambda ()
+                                       (model-complete client
+                                                       '(((role . "user") (content . "hi")))
+                                                       #:max-tokens
+                                                       10
+                                                       #:raw?
+                                                       #t)
+                                       'no-error)
+                                     (lambda args
+                                       args)))))
+                (close-port server)
+                (format (current-error-port) "hung outcome: ~s~%" outcome)
+                (and (pair? outcome)
+                     (< (- (get-internal-run-time) start) (* 10 internal-time-units-per-second))))))
 
 ;;;
 ;;; 9. Streamed Tool-Call Fragments
@@ -1961,6 +1987,134 @@ data: [DONE]
                 "parameterized symbol reasoning_effort serialized"
                 "medium"
                 (assoc-ref param-parsed "reasoning_effort"))))
+
+(test-group "empty-http-error-body"
+            (call-with-values
+              (lambda ()
+                (classify-http-error 502 '() (read-char (open-input-string ""))))
+              (lambda (retryable? kind delay msg)
+                (test-assert "empty EOF body on 502 is not retryable" (not retryable?))
+                (test-equal "classified as http-error" 'http-error kind)
+                (test-equal "no delay" #f delay)
+                (test-equal "fallback error message" "HTTP 502 error" msg)))
+            (call-with-values
+              (lambda ()
+                (classify-http-error 503 '() #f))
+              (lambda (retryable? kind _delay msg)
+                (test-assert "empty #f body on 503 is retryable" retryable?)
+                (test-equal "classified as server-unavailable" 'server-unavailable kind)
+                (test-equal "fallback 503 message" "HTTP 503 error" msg)))
+            (let*
+                ((client
+                   (make-model-client #:endpoint "http://127.0.0.1:10100" #:model "mock-llm"))
+                 (calls 0)
+                 (poster
+                   (lambda* (uri #:key body headers streaming?)
+                            (set! calls (+ calls 1))
+                            (if (= calls 1)
+                              (values (build-response #:code 429) (open-input-string ""))
+                              (values (build-response #:code 200)
+                                      (open-input-string
+                                        (string-append "data: "
+                                                       (scm->json-string '((choices . #(((delta . ((content . "ok"))))))))
+                                                       "\n\ndata: [DONE]\n"))))))
+                 (chunks '()))
+              (parameterize
+                ((current-http-retry-sleeper
+                   (lambda (_s)
+                     #t)))
+                (model-stream client
+                              '(((role . "user") (content . "hi")))
+                              (lambda (d . _)
+                                (set! chunks (cons d chunks)))
+                              #:http-poster
+                              poster
+                              #:max-retries
+                              1))
+              (test-equal "empty 429 body retries and completes" 2 calls)
+              (test-equal "streamed chunk received after empty 429" '("ok") (reverse chunks))))
+
+(test-group "stream-interrupt-watchdog"
+            (test-assert
+              "a triggered watchdog kills the registered stream transport"
+              (let
+                  ((killed? (list #f)) (last-activity (list (get-internal-real-time))))
+                (register-stream-killer! (current-thread)
+                                         (lambda ()
+                                           (set-car! killed? #t)))
+                (let
+                    ((watchdog
+                       (spawn-stream-watchdog
+                         (lambda ()
+                           #t)
+                         #f
+                         last-activity
+                         (current-thread))))
+                  (let wait
+                    ((n 0))
+                    (unless (or (car killed?) (> n 100))
+                      (sleep 1)
+                      (wait (+ n 1))))
+                  (stop-stream-watchdog watchdog)
+                  (unregister-stream-killer! (current-thread))
+                  (car killed?))))
+            (test-assert
+              "a stopped watchdog never kills the transport"
+              (let
+                  ((killed? (list #f)) (last-activity (list (get-internal-real-time))))
+                (register-stream-killer! (current-thread)
+                                         (lambda ()
+                                           (set-car! killed? #t)))
+                (let
+                    ((watchdog
+                       (spawn-stream-watchdog
+                         (lambda ()
+                           #f)
+                         #f
+                         last-activity
+                         (current-thread))))
+                  (stop-stream-watchdog watchdog)
+                  (sleep 1)
+                  (unregister-stream-killer! (current-thread))
+                  (not (car killed?)))))
+            (test-assert "a disabled watchdog is inert"
+                         (not
+                           (spawn-stream-watchdog #f #f (list (get-internal-real-time)) (current-thread))))
+            (test-assert
+              "killing the stream transport unblocks a stalled curl read"
+              (let* ((server (socket AF_INET SOCK_STREAM 0))
+                     (_ (setsockopt server SOL_SOCKET SO_REUSEADDR 1))
+                     (_2 (bind server AF_INET INADDR_LOOPBACK 0))
+                     (_3 (listen server 1))
+                     (port (sockaddr:port (getsockname server)))
+                     (uri (format #f "http://127.0.0.1:~a/v1" port))
+                     (me (current-thread))
+                     (_4 (call-with-new-thread
+                           (lambda ()
+                             (sleep 2)
+                             (kill-stream-subprocesses! me))))
+                     (start (get-internal-run-time))
+                     (outcome
+                       (catch #t
+                         (lambda ()
+                           (call-with-values
+                             (lambda ()
+                               (curl-http-post uri
+                                               #:body
+                                               "{}"
+                                               #:headers
+                                               '((content-type . "application/json"))
+                                               #:streaming?
+                                               #t))
+                             (lambda (response body-port)
+                               (when (port? body-port)
+                                 (close-port body-port))
+                               (response-code response))))
+                         (lambda args
+                           args))))
+                (close-port server)
+                (and (number? outcome)
+                     (< (- (get-internal-run-time) start) (* 30 internal-time-units-per-second))))))
 
 (spec-end)
 (spec-exit)

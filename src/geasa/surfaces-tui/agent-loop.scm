@@ -352,6 +352,8 @@ and set urgent-steer-requested?."
                                       (format #f
                                               "RATE LIMITED (~as)..."
                                               (inexact->exact (ceiling (or (cdr phase) 1)))))
+                                    ((and (pair? phase) (eq? (car phase) 'waiting))
+                                      (format #f "WAITING ON MODEL (~as idle)..." (cdr phase)))
                                     (max-react-iters (format #f "REACT [~a/~a]" iter max-react-iters))
                                     (else (format #f "REACT [~a]" iter))))
             (when

@@ -26,25 +26,78 @@
                (rnrs bytevectors)
                #:use-module
                (srfi srfi-1)
+               #:use-module
+               (ice-9 threads)
                #:export
-               (%request-timeout-seconds curl-header-args
-                                         curl-collect-output!
-                                         curl-output->response
-                                         curl-http-post
-                                         gnutls-unavailable?
-                                         default-http-post
-                                         current-http-post
-                                         curl-http-get
-                                         default-http-get
-                                         current-http-get))
+               (%request-timeout-seconds
+                 %request-connect-timeout-seconds
+                 curl-timeout-args
+                 curl-header-args
+                 curl-collect-output!
+                 curl-output->response
+                 curl-http-post
+                 gnutls-unavailable?
+                 default-http-post
+                 current-http-post
+                 curl-http-get
+                 default-http-get
+                 register-stream-killer!
+                 unregister-stream-killer!
+                 kill-stream-subprocesses!
+                 current-http-get))
 
 ;;;
 ;;; HTTP Request Execution & Timeout Management
 ;;;
 (define %request-timeout-seconds
+        (make-parameter (or (and=> (getenv "BADB_REQUEST_TIMEOUT") string->number) 300)))
+
+(define %request-connect-timeout-seconds
         (make-parameter
-          (or (and=> (getenv "BADB_REQUEST_TIMEOUT") string->number)
-              600)))
+          (or (and=> (getenv "BADB_REQUEST_CONNECT_TIMEOUT") string->number) 30)))
+
+(define (curl-timeout-args)
+        "Build curl timeout flags: a bounded connect timeout plus an overall
+request deadline; either flag is omitted when its parameter is 0 or negative."
+        (let
+            ((connect (%request-connect-timeout-seconds))
+             (total (%request-timeout-seconds)))
+          (append
+            (if (and (number? connect) (> connect 0))
+              (list "--connect-timeout" (number->string (inexact->exact connect)))
+              '())
+            (if (and (number? total) (> total 0))
+              (list "--max-time" (number->string (inexact->exact total)))
+              '()))))
+
+(define %stream-killers (make-weak-key-hash-table 7))
+
+(define %stream-killers-lock (make-mutex))
+
+(define (register-stream-killer! thread killer)
+        "Register KILLER as the procedure that terminates THREAD's in-flight
+streaming HTTP transport subprocess, so a read blocked on its output pipe
+unblocks with EOF once KILLER runs."
+        (with-mutex %stream-killers-lock (hash-set! %stream-killers thread killer)))
+
+(define (unregister-stream-killer! thread)
+        "Drop any streaming transport killer registered for THREAD."
+        (with-mutex %stream-killers-lock (hash-remove! %stream-killers thread)))
+
+(define (kill-stream-subprocesses! thread)
+        "Invoke the streaming transport killer registered for THREAD, if any.
+Returns #t when a killer ran, #f when THREAD has no in-flight stream."
+        (let
+            ((killer (with-mutex %stream-killers-lock (hash-ref %stream-killers thread #f))))
+          (if (procedure? killer)
+            (begin
+              (catch #t
+                (lambda ()
+                  (killer))
+                (lambda _
+                  #f))
+              #t)
+            #f)))
 
 (define (curl-header-args headers accept)
         "Build curl -H argument pairs from HEADERS, coercing header values and
@@ -66,17 +119,24 @@ substituting ACCEPT for the accept header."
         "Wrap IN port so that closing the stream reaps the child pipeline PIDS."
         (make-soft-port
           (vector
-            (lambda (c) (write-char c in))
-            (lambda (s) (display s in))
-            (lambda () (force-output in))
-            (lambda () (read-char in))
+            (lambda (c)
+              (write-char c in))
+            (lambda (s)
+              (display s in))
             (lambda ()
+              (force-output in))
+            (lambda ()
+              (read-char in))
+            (lambda ()
+              (unregister-stream-killer! (current-thread))
               (close-port-if-open in)
               (for-each
                 (lambda (p)
                   (catch 'system-error
-                    (lambda () (waitpid p))
-                    (lambda _ #f)))
+                    (lambda ()
+                      (waitpid p))
+                    (lambda _
+                      #f)))
                 pids)))
           "r"))
 
@@ -162,11 +222,7 @@ Streams payload directly over standard input without temporary files, captures r
          (if (string? uri)
            uri
            (uri->string uri)))
-       (timeout-args
-         (let ((secs (%request-timeout-seconds)))
-           (if (and (number? secs) (> secs 0))
-             (list "--max-time" (number->string (inexact->exact secs)))
-             '())))
+       (timeout-args (curl-timeout-args))
        (header-args
          (curl-header-args headers
                            (if streaming?
@@ -190,6 +246,16 @@ Streams payload directly over standard input without temporary files, captures r
           (lambda (in out pids)
             (display body-str out)
             (close-port out)
+            (register-stream-killer! (current-thread)
+                                     (lambda ()
+                                       (for-each
+                                         (lambda (p)
+                                           (catch 'system-error
+                                             (lambda ()
+                                               (kill p SIGTERM))
+                                             (lambda _
+                                               #f)))
+                                         pids)))
             (call-with-values
               (lambda ()
                 (read-curl-stream-response-headers in))
@@ -247,16 +313,20 @@ support, so it is only usable when requests are allowed to run unbounded."
          "Execute an HTTP GET using a curl subprocess. Used as a transparent fallback
 when Guile GnuTLS is not available for HTTPS requests.
 Captures real HTTP status codes."
-         (let* ((url (if (string? uri) uri (uri->string uri)))
-                (header-args (curl-header-args headers "application/json"))
-                (cmd (append (list "curl"
-                                   "-s"
-                                   "-w"
-                                   (format #f "~a%{http_code}" #\newline)
-                                   url)
-                             header-args)))
+         (let*
+             ((url
+                (if (string? uri)
+                  uri
+                  (uri->string uri)))
+              (header-args (curl-header-args headers "application/json"))
+              (cmd
+                (append
+                  (list "curl" "-s" "-w" (format #f "~a%{http_code}" #\newline) url)
+                  (curl-timeout-args)
+                  header-args)))
            (call-with-values
-             (lambda () (pipeline (list cmd)))
+             (lambda ()
+               (pipeline (list cmd)))
              (lambda (in out pids)
                (close-port out)
                (curl-output->response (curl-collect-output! in pids))))))

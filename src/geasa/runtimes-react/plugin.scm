@@ -356,7 +356,9 @@ ENTRY is either a steering instruction string or the symbol 'interrupt."
                            #:key
                            (steering-queue #f)
                            (temperature 0.7)
-                           (tool-choice #f))
+                           (tool-choice #f)
+                           (should-interrupt? #f)
+                           (on-wait #f))
   "Run one streamed chat completion for the ReAct loop: accumulate content
 and reasoning deltas and assemble streamed tool-call fragments
 (merge-tool-call-fragment), invoking (ON-DELTA payload type) for every
@@ -428,7 +430,11 @@ of silent."
                   #:temperature
                   temperature
                   #:tool-choice
-                  tool-choice)
+                  tool-choice
+                  #:should-interrupt?
+                  should-interrupt?
+                  #:on-wait
+                  on-wait)
     (let*
         ((content (string-concatenate (reverse content-chunks)))
          (reasoning (string-concatenate (reverse reasoning-chunks)))
@@ -444,7 +450,10 @@ of silent."
                               finish-reason
                               "). Type 'Continue' to resume.]")
                c))))
-      (if interrupted?
+      (if
+          (or interrupted?
+              (and (steering-has-interrupt? steering-queue)
+                   (string-null? (string-trim-both content))))
         (values content reasoning '())
         (if complete-result
           (apply values
@@ -1720,13 +1729,34 @@ observations for calls that never ran. Return #t when a turn was appended."
                       (sleep-loop (- rem-ms chunk))))))
               (outer-sleeper seconds)))))
 
-(define (make-retry-notifier step-n on-step-fn)
-        "Return an HTTP-retry notifier that reports rate limiting to on-step hooks."
-        (lambda (attempt wait-sec code kind err-msg)
+(define
+  (make-retry-notifier step-n on-step-fn jrn)
+  "Return an HTTP-retry notifier that reports rate limiting to on-step hooks
+and journals each retry, so throttled or stalled requests stay diagnosable."
+  (lambda (attempt wait-sec code kind err-msg)
+    (when (procedure? on-step-fn)
+      (catch #t
+        (lambda ()
+          (on-step-fn step-n (cons (quote rate-limited) wait-sec)))
+        (lambda _
+          #f)))
+    (safe-journal-append! jrn
+                          (quasiquote
+                            ((feature-id . "llm-request")
+                             (checkpoint . "llm:retry")
+                             (status . "retrying")
+                             (attempt . (unquote attempt))
+                             (wait-seconds . (unquote wait-sec))
+                             (details . (unquote (format #f "HTTP ~a (~a): ~a" code kind err-msg))))))))
+
+(define (make-wait-notifier step-n on-step-fn)
+        "Return an idle-wait notifier that reports long stream silences to on-step
+hooks, so a stalled request is visible while it is still in flight."
+        (lambda (idle-secs)
           (when (procedure? on-step-fn)
             (catch #t
               (lambda ()
-                (on-step-fn step-n (cons (quote rate-limited) wait-sec)))
+                (on-step-fn step-n (cons (quote waiting) idle-secs)))
               (lambda _
                 #f)))))
 
@@ -1736,7 +1766,8 @@ observations for calls that never ran. Return #t when a turn was appended."
                             steering-q
                             interruptible-sleep
                             retry-notifier
-                            completion-delta-fn)
+                            completion-delta-fn
+                            wait-notifier)
   "Return the core streaming completion procedure for a ReAct step."
   (lambda*
     (eff-msgs eff-tools #:key (temperature #f) (tool-choice #f))
@@ -1756,7 +1787,12 @@ observations for calls that never ran. Return #t when a turn was appended."
                                #:temperature
                                (or temperature 0.7)
                                #:tool-choice
-                               tool-choice))))
+                               tool-choice
+                               #:should-interrupt?
+                               (lambda ()
+                                 (steering-has-interrupt? steering-q))
+                               #:on-wait
+                               wait-notifier))))
 
 (define
   (react-step-failure! session
@@ -1787,6 +1823,12 @@ observations for calls that never ran. Return #t when a turn was appended."
         (lambda _
           #f)))
     (set-react-session-status! session 'error)
+    (safe-journal-append! (react-session-jrn session)
+                          (quasiquote
+                            ((feature-id . "llm-request")
+                             (checkpoint . "llm:error")
+                             (status . "error")
+                             (details . (unquote err-msg)))))
     (values 'error err-msg)))
 
 (define
@@ -1926,14 +1968,17 @@ observations for calls that never ran. Return #t when a turn was appended."
            (append msgs advisories)))
        (completion-delta-fn (make-completion-delta-fn on-delta-fn stream-acc))
        (interruptible-sleep (make-interruptible-sleep steering-q))
-       (retry-notifier (make-retry-notifier (+ iter 1) on-step-fn))
+       (retry-notifier
+         (make-retry-notifier (+ iter 1) on-step-fn (react-session-jrn session)))
+       (wait-notifier (make-wait-notifier (+ iter 1) on-step-fn))
        (base-completion
          (make-model-completion-fn client
                                    max-tokens
                                    steering-q
                                    interruptible-sleep
                                    retry-notifier
-                                   completion-delta-fn))
+                                   completion-delta-fn
+                                   wait-notifier))
        (completion-fn
          (or (assoc-ref hooks 'completion)
              (lambda (base eff-msgs eff-tools)
