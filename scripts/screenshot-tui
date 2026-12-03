@@ -47,7 +47,7 @@ tui-test run --session "$SESSION" --cols "$COLS" --rows "$ROWS" \
   -- "$ROOT_DIR/scripts/badb" tui >/dev/null
 
 tui-test --session "$SESSION" expect text "badb microharness" --timeout 20000 >/dev/null
-tui-test --session "$SESSION" expect text "❯" --timeout 5000 >/dev/null
+tui-test --session "$SESSION" expect text "READY" --timeout 30000 >/dev/null
 tui-test --session "$SESSION" wait idle --timeout 2000 >/dev/null || true
 
 tui-test --session "$SESSION" screenshot "$OUT_PATH" >/dev/null

@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.03.15] - 2026-12-03
+## [2026.12.03.16] - 2026-12-03
 
 ### Bug Fixes
 
@@ -112,6 +112,7 @@ All notable changes to `badb` will be documented in this file.
 - *(docs)* Correct drift in AGENTS.md/README.md/.agents, gitignore scratch dumps
 - *(e2e)* Ephemeral fake-endpoint port, timeout scale, fail-fast TUI asserts
 - *(test)* Env hygiene, ncurses-aware skip, shared (test lib) helpers
+- *(surfaces-tui)* Attach workspace-scope/tool-kind registration metadata to built-in tools
 
 ### CI
 
