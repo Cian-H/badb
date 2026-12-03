@@ -60,33 +60,29 @@ Returns (EXIT-OK? . OUTPUT-STRING)."
             (catch #t
               (lambda ()
                 (let*
-                    ((p (pipe)) (r-port (car p)) (w-port (cdr p)) (pid (primitive-fork)))
-                  (if (= pid 0)
-                    (begin (close-port r-port)
-                           (dup2 (port->fdes w-port) 1)
-                           (dup2 (port->fdes w-port) 2)
-                           (close-port w-port)
-                           (catch #t
-                             (lambda ()
-                               (apply execlp bin bin args))
-                             (lambda _
-                               (primitive-exit 127))))
-                    (begin (close-port w-port)
-                           (let*
-                               ((out (get-string-all r-port))
-                                (_ (close-port r-port))
-                                (st (cdr (waitpid pid)))
-                                (code (status:exit-val st))
-                                (sig (status:term-sig st))
-                                (clean
-                                  (if (eof-object? out)
-                                    ""
-                                    (string-trim-both out))))
-                             (cons (and code (zero? code))
-                                   (if
-                                       (and (not (and code (zero? code))) (string-null? clean))
-                                     (format #f "semcp exited with status=~a signal=~a (no output)" code sig)
-                                     clean)))))))
+                    ((p (pipe)) (r-port (car p))
+                     (w-port (cdr p))
+                     (null-in (open-input-file "/dev/null"))
+                     ;; posix_spawn via spawn, not primitive-fork: forking a
+                     ;; multi-threaded Guile can deadlock the child before exec.
+                     (pid (spawn bin (cons bin args) #:input null-in #:output w-port #:error w-port)))
+                  (close-port null-in)
+                  (close-port w-port)
+                  (let*
+                      ((out (get-string-all r-port))
+                       (_ (close-port r-port))
+                       (st (cdr (waitpid pid)))
+                       (code (status:exit-val st))
+                       (sig (status:term-sig st))
+                       (clean
+                         (if (eof-object? out)
+                           ""
+                           (string-trim-both out))))
+                    (cons (and code (zero? code))
+                          (if
+                              (and (not (and code (zero? code))) (string-null? clean))
+                            (format #f "semcp exited with status=~a signal=~a (no output)" code sig)
+                            clean)))))
               (lambda (key . err-args)
                 (cons #f (format #f "semcp subprocess error (~a): ~s" key err-args))))
             (cons #f "semcp unavailable: binary not found on PATH"))))

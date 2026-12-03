@@ -2289,63 +2289,10 @@ runs inside an ephemeral Git worktree sandbox. When REMOTE is provided (a
   (register-subagent-tools! reg
                             #:key
                             (client #f)
-                            (journal-dir ".badb/journal/subagents")
-                            (default-allowed-tools %default-investigate-tools))
-  "Register 'investigate', 'investigate_parallel', 'subagent_transaction',
-and deferred 'remote_subagent' tools in REG."
-  (registry-attach! reg
-                    "investigate"
-                    (lambda (args)
-                      (with-tool-args args
-                                      ((prompt prompt "") (tools-raw allowed_tools #f)
-                                       (isolated-raw isolated #f)
-                                       (max-iter max_iterations #f))
-                                      (let
-                                          ((tools
-                                             (cond
-                                               ((vector? tools-raw) (vector->list tools-raw))
-                                               ((list? tools-raw) tools-raw)
-                                               (else default-allowed-tools))))
-                                        (run-subagent prompt
-                                                      #:client
-                                                      client
-                                                      #:parent-reg
-                                                      reg
-                                                      #:allowed-tools
-                                                      tools
-                                                      #:max-iterations
-                                                      max-iter
-                                                      #:worktree-isolated?
-                                                      (eq? isolated-raw #t)
-                                                      #:journal-dir
-                                                      journal-dir))))
-                    #:metadata
-                    %investigate-tool-schema)
-  (registry-attach! reg
-                    "investigate_parallel"
-                    (lambda (args)
-                      (with-tool-args args
-                                      ((queries-raw queries '()) (max-iter max_iterations #f))
-                                      (let
-                                          ((queries
-                                             (cond
-                                               ((vector? queries-raw) (vector->list queries-raw))
-                                               ((list? queries-raw) queries-raw)
-                                               ((string? queries-raw) (list queries-raw))
-                                               (else '()))))
-                                        (run-subagents-parallel queries
-                                                                #:client
-                                                                client
-                                                                #:parent-reg
-                                                                reg
-                                                                #:allowed-tools
-                                                                default-allowed-tools
-                                                                #:max-iterations
-                                                                max-iter
-                                                                #:journal-dir
-                                                                journal-dir))))
-                    #:metadata
-                    %investigate-parallel-tool-schema)
+                            (journal-dir ".badb/journal/subagents"))
+  "Register 'subagent_transaction' and deferred 'remote_subagent' tools in REG.
+'investigate' / 'investigate_parallel' are registered separately by
+agents-tool's register-investigate-tools! (single registration site)."
   (registry-attach! reg
                     "subagent_transaction"
                     (lambda (args)

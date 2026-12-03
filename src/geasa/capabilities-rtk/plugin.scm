@@ -31,16 +31,27 @@
 
 (define rtk-binary (make-parameter #f))
 
+(define %rtk-binary-cache (make-parameter #f))
+
 (define (%resolve-rtk-binary)
-        (or
-          (let ((override (rtk-binary)))
-            (and override
-                 (if (executable-file? override)
-                   override
-                   'missing)))
-          (let ((env-bin (getenv "BADB_RTK_BIN")))
-            (and (executable-file? env-bin) env-bin))
-          (find-in-path "rtk")))
+        (let*
+            ((override (rtk-binary))
+             (env-bin (getenv "BADB_RTK_BIN"))
+             (key (cons override env-bin))
+             (cached (%rtk-binary-cache)))
+          (if (and cached (equal? (car cached) key))
+            (cdr cached)
+            (let
+                ((resolved
+                   (or
+                     (and override
+                          (if (executable-file? override)
+                            override
+                            'missing))
+                     (and (executable-file? env-bin) env-bin)
+                     (find-in-path "rtk"))))
+              (%rtk-binary-cache (cons key resolved))
+              resolved))))
 
 (define (rtk-available?)
         "Return #t when the `rtk' binary is resolved and executable."

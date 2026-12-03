@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.03.6] - 2026-12-03
+## [2026.12.03.8] - 2026-12-03
 
 ### Bug Fixes
 
@@ -73,6 +73,7 @@ All notable changes to `badb` will be documented in this file.
 - *(surfaces-tui)* Collect configured secrets and pass them to debug dumps
 - *(surfaces-geis-updater)* Rename cached-locally-modified? to cached-locally-modified!
 - *(providers-model)* Make stalled LLM requests bounded, interruptible, and visible
+- *(geis)* Refresh targeted bundle verification and stabilize manifests
 
 ### CI
 
