@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.03.9] - 2026-12-03
+## [2026.12.03.10] - 2026-12-03
 
 ### Bug Fixes
 
@@ -76,6 +76,7 @@ All notable changes to `badb` will be documented in this file.
 - *(geis)* Refresh targeted bundle verification and stabilize manifests
 - *(runtimes-freshness)* Pin-check covers every pinned file
 - *(runtimes-geis-loader)* Never mount the gate's lock store as project bundles
+- *(foundation-config)* Write config files 0600 and tighten perms at read
 
 ### CI
 
