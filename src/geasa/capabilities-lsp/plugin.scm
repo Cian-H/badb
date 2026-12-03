@@ -45,24 +45,56 @@
                   (string-trim (string-take-right line (- (string-length line) (+ colon 1))))
                   (loop (cdr hs))))))))
 
-(define (%read-message! port)
-        "Read one LSP message; returns its JSON body as a string, or #f on EOF."
-        (let loop
-          ((headers '()))
-          (let ((line (%read-header-line! port)))
-            (cond
-              ((eof-object? line) #f)
-              ((string-null? line)
-                (let
-                    ((n (string->number (or (%header-value headers "content-length") "0"))))
-                  (if (and (exact-integer? n) (> n 0))
-                    (let ((bv (get-bytevector-n port n)))
-                      (if
-                          (or (eof-object? bv) (< (bytevector-length bv) n))
-                        #f
-                        (utf8->string bv)))
-                    "")))
-              (else (loop (cons line headers)))))))
+(define (%read-ready? port deadline)
+        "Return #t when PORT has input available before DEADLINE (an absolute
+internal-time-units timestamp); #f on timeout."
+        (let
+            ((remaining (- deadline (get-internal-real-time))))
+          (if (<= remaining 0)
+            #f
+            (or
+              (catch #t
+                (lambda ()
+                  (char-ready? port))
+                (lambda _
+                  #f))
+              (pair?
+                (car
+                  (select (list port)
+                          '()
+                          '()
+                          (quotient remaining internal-time-units-per-second)
+                          (modulo remaining internal-time-units-per-second))))))))
+
+(define*
+  (%read-message! port #:optional deadline)
+  "Read one LSP message; returns its JSON body as a string, or #f on EOF.
+When DEADLINE (absolute internal-time-units timestamp) is given, also
+returns #f when the message is not fully readable by then."
+  (let loop
+    ((headers '()))
+    (let
+        ((line
+           (if
+               (and deadline (not (%read-ready? port deadline)))
+             'eof
+             (%read-header-line! port deadline))))
+      (cond
+        ((eof-object? line) #f)
+        ((string-null? line)
+          (let
+              ((n (string->number (or (%header-value headers "content-length") "0"))))
+            (if (and (exact-integer? n) (> n 0))
+              (if
+                  (and deadline (not (%read-ready? port deadline)))
+                #f
+                (let ((bv (get-bytevector-n port n)))
+                  (if
+                      (or (eof-object? bv) (< (bytevector-length bv) n))
+                    #f
+                    (utf8->string bv))))
+              "")))
+        (else (loop (cons line headers)))))))
 
 (define (%lsp-write! client body)
         "Frame and send BODY (a complete JSON string) over the client output pipe."
@@ -76,13 +108,14 @@
           (put-bytevector out body-bv)
           (force-output out)))
 
+(define %lsp-next-id (make-parameter 1))
+
 (define (%lsp-request! client method params)
-        (%lsp-write! client
-                     (scm->json-string
-                       `((jsonrpc . "2.0")
-                         (id . 1)
-                         (method . ,method)
-                         (params . ,params)))))
+        (let ((id (%lsp-next-id)))
+          (%lsp-next-id (+ id 1))
+          (%lsp-write! client
+                       (scm->json-string
+                         `((jsonrpc . "2.0") (id . ,id) (method . ,method) (params . ,params))))))
 
 (define (%lsp-notify! client method params)
         (%lsp-write! client
@@ -205,7 +238,7 @@ TIMEOUT seconds elapse.  Returns the diagnostics list, or '() on timeout/EOF."
                  (lambda _
                    #t))))
           (if ready?
-            (let ((msg (%read-message! port)))
+            (let ((msg (%read-message! port deadline)))
               (cond
                 ((eof-object? msg) '())
                 ((not msg) '())
@@ -226,26 +259,51 @@ TIMEOUT seconds elapse.  Returns the diagnostics list, or '() on timeout/EOF."
 
 ;; ---- public tool surface ---------------------------------------------------
 
+(define %lang->server-cmd
+        '(("c" . ("clangd" "--log=error"))
+          ("h" . ("clangd" "--log=error"))
+          ("cpp" . ("clangd" "--log=error"))
+          ("c++" . ("clangd" "--log=error"))
+          ("objc" . ("clangd" "--log=error"))
+          ("rust" . ("rust-analyzer"))
+          ("python" . ("pylsp"))
+          ("go" . ("gopls"))
+          ("typescript" . ("typescript-language-server" "--stdio"))
+          ("javascript" . ("typescript-language-server" "--stdio"))))
+
+(define (%server-cmd-for-lang lang)
+        "Map LANG (case-insensitive) to a language-server command line, or #f
+when no server is configured for it."
+        (let ((l (string-downcase (or lang "c"))))
+          (or (assoc-ref %lang->server-cmd l)
+              (and
+                (member l '("c" "h" "cpp" "c++" "hpp" "objc" "objcpp"))
+                (list "clangd" "--log=error"))
+              #f)))
+
 (define*
   (lsp-diagnostics file-path #:key (lang "c"))
   "Analyse FILE-PATH with the configured language server and return
 diagnostics as a plain string report (one finding per line)."
   (catch #t
     (lambda ()
-      (let*
-          ((text (call-with-input-file file-path get-string-all))
-           (client (make-lsp-client! (list "clangd" "--log=error"))))
-        (dynamic-wind
-          (lambda ()
-            #t)
-          (lambda ()
-            (lsp-did-open! client file-path text lang)
-            (let ((diags (lsp-collect-diagnostics! client)))
-              (if (null? diags)
-                "no diagnostics"
-                (string-join (map %format-diagnostic diags) "\n"))))
-          (lambda ()
-            (lsp-shutdown! client)))))
+      (let ((server-cmd (%server-cmd-for-lang lang)))
+        (if server-cmd
+          (let*
+              ((text (call-with-input-file file-path get-string-all))
+               (client (make-lsp-client! server-cmd)))
+            (dynamic-wind
+              (lambda ()
+                #t)
+              (lambda ()
+                (lsp-did-open! client file-path text lang)
+                (let ((diags (lsp-collect-diagnostics! client)))
+                  (if (null? diags)
+                    "no diagnostics"
+                    (string-join (map %format-diagnostic diags) "\n"))))
+              (lambda ()
+                (lsp-shutdown! client))))
+          (format #f "lsp: no language server configured for lang ~s" lang))))
     (lambda _args
       "lsp: server unavailable or document unreadable")))
 
@@ -292,21 +350,29 @@ diagnostics as a plain string report (one finding per line)."
                     (kill pid SIGKILL)
                     (waitpid pid))))))))
 
-(define (%read-header-line! port)
-        "Read one LF-terminated LSP header line from PORT, stripping trailing CR."
-        (let lp
-          ((acc '()))
-          (let ((b (get-u8 port)))
-            (cond
-              ((eof-object? b)
-                (if (null? acc)
-                  b
-                  (utf8->string (u8-list->bytevector (reverse acc)))))
-              ((= b 10)
-                (let
-                    ((trimmed
-                       (if (and (pair? acc) (= (car acc) 13))
-                         (cdr acc)
-                         acc)))
-                  (utf8->string (u8-list->bytevector (reverse trimmed)))))
-              (else (lp (cons b acc)))))))
+(define*
+  (%read-header-line! port #:optional deadline)
+  "Read one LF-terminated LSP header line from PORT, stripping trailing CR.
+When DEADLINE (absolute internal-time-units) is given, returns an EOF
+object when no byte is readable by then."
+  (let lp
+    ((acc '()))
+    (let
+        ((b
+           (if
+               (and deadline (not (%read-ready? port deadline)))
+             'eof
+             (get-u8 port))))
+      (cond
+        ((eof-object? b)
+          (if (null? acc)
+            b
+            (utf8->string (u8-list->bytevector (reverse acc)))))
+        ((= b 10)
+          (let
+              ((trimmed
+                 (if (and (pair? acc) (= (car acc) 13))
+                   (cdr acc)
+                   acc)))
+            (utf8->string (u8-list->bytevector (reverse trimmed)))))
+        (else (lp (cons b acc)))))))
