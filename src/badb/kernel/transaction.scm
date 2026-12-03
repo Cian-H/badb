@@ -92,9 +92,31 @@
             ((procedure? journal) (journal entry))
             ((journal? journal) (journal-append! journal entry))
             (else
-              (let ((append-fn (catch #t (lambda () (module-ref (resolve-module '(badb kernel journal)) 'journal-append!))
-                                         (lambda _ #f))))
-                (when append-fn (append-fn journal entry)))))))
+              ;; Fallback for duck-typed journals: journal-append! throws on
+              ;; a non-<journal>, which must never escape the revert handler.
+              (let
+                  ((append-fn
+                     (catch #t
+                       (lambda ()
+                         (module-ref (resolve-module '(badb kernel journal)) 'journal-append!))
+                       (lambda _
+                         #f))))
+                (when append-fn
+                  (catch #t
+                    (lambda ()
+                      (append-fn journal entry))
+                    (lambda _
+                      #f))))))))
+
+(define (gate-journal-value gate-result)
+        "Journal value for the gate outcome: a skip because no locked spec
+exists is recorded distinctly from an explicit skip, so the two stay
+distinguishable in the ledger."
+        (let
+            ((g (ensure-string (assoc-ref gate-result 'gate))))
+          (if (string=? g "skipped")
+            "skipped-no-locked-spec"
+            g)))
 
 (define (ensure-forms forms)
         (cond
@@ -205,7 +227,8 @@
                                     `((checkpoint . "commit") (status . "pass")
                                       (feature-id . ,(canonical-id-string feature-id))
                                       (test-verdict . "pass")
-                                      (metadata . ,(sanitize-for-json effective-meta)))
+                                      (metadata . ,(sanitize-for-json effective-meta))
+                                      (gate . ,(gate-journal-value gate-result)))
                                     pins)))
                   (registry-attach! reg feature-id impl #:metadata updated-meta)
                   `((status . "committed") (feature-id . ,feature-id)))
