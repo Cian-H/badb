@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.03.11] - 2026-12-03
+## [2026.12.03.13] - 2026-12-03
 
 ### Bug Fixes
 
@@ -78,6 +78,7 @@ All notable changes to `badb` will be documented in this file.
 - *(runtimes-geis-loader)* Never mount the gate's lock store as project bundles
 - *(foundation-config)* Write config files 0600 and tighten perms at read
 - *(foundation-log)* Make header honest about BADB_DEBUG gating
+- *(persona-base)* Guard persona-prompt-text calls and key caches by file fingerprint
 
 ### CI
 
