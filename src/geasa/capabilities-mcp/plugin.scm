@@ -71,6 +71,7 @@
                              set-mcp-client-session-id!
                              set-mcp-client-auth!
                              current-mcp-http-post
+                             current-mcp-read-timeout
                              <mcp-manager>
                              make-mcp-manager
                              mcp-manager?
@@ -447,15 +448,54 @@ When CLIENT's protocol-version is 2026-07-28, injects per-request _meta."
          "Send a JSON-RPC 2.0 notification."
          (mcp-send-notification! client method params))
 
-(define (mcp-read-message client)
-        "Read a line from the client's input port and parse it into an SCM structure
-using json-string->scm. Skips empty lines. Returns EOF object on EOF."
-        (let loop ()
-                  (let ((line (read-line (mcp-client-in-port client))))
-                    (cond
-                      ((eof-object? line) line)
-                      ((string-every char-whitespace? line) (loop))
-                      (else (json-string->scm line))))))
+(define current-mcp-read-timeout (make-parameter 60))
+
+(define*
+  (mcp-read-message client #:key (timeout #f))
+  "Read a line from the client's input port and parse it into an SCM structure
+using json-string->scm. Skips empty lines. Returns EOF object on EOF.
+When TIMEOUT (seconds) is given, waits at most that long for the next
+line and raises 'mcp-timeout on expiry; #f (default) blocks forever."
+  (let ((port (mcp-client-in-port client)))
+    (if (not timeout)
+      (let loop
+        ()
+        (let ((line (read-line port)))
+          (cond
+            ((eof-object? line) line)
+            ((string-every char-whitespace? line) (loop))
+            (else (json-string->scm line)))))
+      (let
+          ((deadline
+             (+ (get-internal-real-time) (* internal-time-units-per-second timeout))))
+        (let loop
+          ()
+          (if (>= (get-internal-real-time) deadline)
+            (scm-error 'mcp-timeout
+                       "mcp-read-message"
+                       "timed out after ~a seconds waiting for a server message"
+                       (list timeout)
+                       #f)
+            (let
+                ((ready?
+                   (or
+                     (catch #t
+                       (lambda ()
+                         (char-ready? port))
+                       (lambda _
+                         #f))
+                     (catch #t
+                       (lambda ()
+                         (pair? (car (select (list port) '() '() 0 100000))))
+                       (lambda _
+                         #t)))))
+              (if ready?
+                (let ((line (read-line port)))
+                  (cond
+                    ((eof-object? line) line)
+                    ((string-every char-whitespace? line) (loop))
+                    (else (json-string->scm line))))
+                (loop)))))))))
 
 (define current-mcp-http-post (make-parameter #f))
 
@@ -659,7 +699,8 @@ down on -32022, and handles MRTR resultType='input_required'."
                    ((req-id (mcp-send-request! client method cur-params)))
                  (let loop
                    ()
-                   (let ((msg (mcp-read-message client)))
+                   (let
+                       ((msg (mcp-read-message client #:timeout (current-mcp-read-timeout))))
                      (cond
                        ((eof-object? msg)
                          (scm-error 'misc-error
@@ -813,10 +854,18 @@ initialization result."
     (mcp-notify client "notifications/initialized")
     result))
 
+(define %mcp-max-pages 100)
+
 (define*
-  (mcp-paginated-list client method key #:optional params)
+  (mcp-paginated-list client
+                      method
+                      key
+                      #:optional
+                      params
+                      (max-pages %mcp-max-pages))
   "Call a paginated MCP list METHOD extracting KEY.
-When PARAMS has no explicit cursor, follows nextCursor across pages."
+When PARAMS has no explicit cursor, follows nextCursor across pages,
+capped at MAX-PAGES pages (default %mcp-max-pages) to bound acc size."
   (let
       ((explicit-cursor? (and (list? params) (json-member "cursor" params))))
     (if explicit-cursor?
@@ -828,7 +877,7 @@ When PARAMS has no explicit cursor, follows nextCursor across pages."
               result))
           result))
       (let loop
-        ((cur-params params) (acc '()) (first? #t))
+        ((cur-params params) (acc '()) (first? #t) (pages 0))
         (let
             ((result (mcp-call client method cur-params)))
           (if (not (list? result))
@@ -852,15 +901,9 @@ When PARAMS has no explicit cursor, follows nextCursor across pages."
                 (let
                     ((merged (append (reverse (tools->list page)) acc)))
                   (if next-cursor
-                    (let
-                        ((base
-                           (if (list? params)
-                             (filter
-                               (lambda (p)
-                                 (not (equal? (ensure-string (car p)) "cursor")))
-                               params)
-                             '())))
-                      (loop (cons `(cursor . ,next-cursor) base) merged #f))
+                    (if (>= pages max-pages)
+                      (reverse merged)
+                      (loop (cons `(cursor . ,next-cursor) base) merged #f (+ pages 1)))
                     (reverse merged)))))))))))
 
 (define*
