@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.03.10] - 2026-12-03
+## [2026.12.03.11] - 2026-12-03
 
 ### Bug Fixes
 
@@ -76,6 +76,7 @@ All notable changes to `badb` will be documented in this file.
 - *(geis)* Refresh targeted bundle verification and stabilize manifests
 - *(agents-capabilities)* Single-register investigate tools, semcp spawn, rtk binary cache
 - *(capabilities)* Mcp read deadline/page cap/batch guard, manifest drift
+- *(capabilities-lsp)* Lang->server map, incrementing request ids, deadline-aware reads
 
 ### CI
 
