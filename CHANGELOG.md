@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to `badb` will be documented in this file.
-## [2026.12.03.12] - 2026-12-03
+## [2026.12.03.14] - 2026-12-03
 
 ### Bug Fixes
 
@@ -78,6 +78,40 @@ All notable changes to `badb` will be documented in this file.
 - *(kernel)* Make journal fallback safe; journal distinct gate skip value
 - *(cli)* Geis verify fails closed; install/pack catch bundle errors
 - *(scripts)* Validate commit-feature fid; NUL-safe git paths; guard acp-tck endpoint
+- *(surfaces-acp)* Drive workspace scoping and tool kinds from registration metadata
+- *(runtimes-freshness)* Pin-check covers every pinned file
+- *(runtimes-geis-loader)* Never mount the gate's lock store as project bundles
+- *(foundation-config)* Write config files 0600 and tighten perms at read
+- *(foundation-log)* Make header honest about BADB_DEBUG gating
+- *(persona-base)* Guard persona-prompt-text calls and key caches by file fingerprint
+- *(runtimes-geis-pkg)* Dedup local mkdir helpers into foundation-util
+- *(agents-capabilities)* Single-register investigate tools, semcp spawn, rtk binary cache
+- *(capabilities)* Mcp read deadline/page cap/batch guard, manifest drift
+- *(capabilities-lsp)* Lang->server map, incrementing request ids, deadline-aware reads
+- *(capabilities-scheme-eval)* Eval all expressions until EOF, document denylist limits
+- *(capabilities-context-index)* Dedup error-line tagging, drop unused offload-dir
+- *(agents)* Share agentic-tool-remote and normalize-string-list via agents-tool
+- *(agents-subagent)* Honor target-branch guard, delegate git tools, dedup git plumbing
+- *(agents-verified-lookup)* Unreadable files verify as UNVERIFIED, never crash
+- *(capabilities-fs-tools)* Drop dead read cache, bounded-slice reads, no format-injection tip
+- *(agents-tool)* Restore helper defines lost to a workspace reload
+- *(capabilities-mcp)* Restore base binding in paginated-list page cap
+- *(providers-model)* Keep API key out of curl argv, add stream timeout, dedupe SSE parsing
+- *(policies-systemone-gate)* Return fresh fail-open verdict copies
+- *(runtimes-react)* Per-step token estimate, no double tool exec, quit rethrow, offload cap
+- *(runtimes-context)* Optional #:used-tokens on compaction predicates
+- *(runtimes-workflows)* Kill blocked sema subprocess on workflow timeout
+- *(runtimes-loop-guard)* Prune expired masks, cap memoized signatures, drop local truncate-string
+- *(foundation-util)* Capped chunked subprocess reads, per-port pid tracking, small guards
+- *(runtimes-retry)* Platform errno constants with Linux fallback
+- *(runtimes-synthesis)* Dedupe depends.guile-modules entries
+- *(runtimes-verify)* Bounded, argv-form test-suite execution
+- *(surfaces-debug)* Single-pass secret redaction
+- *(surfaces-geis-updater)* Workspace-aware locally-modified cache
+- *(surfaces-tui)* Tool wiring nesting, git-diff arg filter, atomic session persist, streaming perf
+- *(docs)* Correct drift in AGENTS.md/README.md/.agents, gitignore scratch dumps
+- *(e2e)* Ephemeral fake-endpoint port, timeout scale, fail-fast TUI asserts
+- *(test)* Env hygiene, ncurses-aware skip, shared (test lib) helpers
 
 ### CI
 
@@ -92,6 +126,7 @@ All notable changes to `badb` will be documented in this file.
 - *(install)* Document single-file ~/.local/bin/badb and bootstrap flow (ui-2te)
 - Regenerate TUI screenshot
 - Update geasa bundle count and layout in README.md
+- *(capabilities-code-nav)* File DEV-DEBT for unsafe write path and scan recursion
 
 ### Features
 
@@ -161,6 +196,7 @@ All notable changes to `badb` will be documented in this file.
 - *(surfaces-tui)* Align BADB_GEIS_PATH docs and wire git/lsp capability tools (ui-vc0)
 - Added gortex to codebase
 - *(runtimes-geis-pkg)* Remove unused prin1-to-string helper
+- Hook-generated version/changelog bump
 
 ### Performance
 
@@ -190,6 +226,11 @@ All notable changes to `badb` will be documented in this file.
 - *(e2e)* Add CLI edge-case assertions and TUI scenarios 14-16
 - *(e2e)* Convert TUI scenarios to grouped Guile SRFI-64 suite
 - *(e2e)* Make 11-mouse theme-picker step independent of current theme
+- *(capabilities-specs)* Replace fixed /tmp dirs with mkdtemp
+
+### Style
+
+- *(agents-capabilities)* Resolve lint findings introduced by the fixes
 
 ## [0.144.9] - 2026-11-16
 
